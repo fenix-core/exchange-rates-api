@@ -1,0 +1,151 @@
+use actix_cors::Cors;
+use actix_web::http::{header, Method};
+use actix_web::{web, App, HttpResponse, HttpServer};
+use dotenv::dotenv;
+use std::env;
+use std::sync::Once;
+use log;
+
+mod models;
+
+// Declare the complete module hierarchy here.
+// Rust find src/api/root.rs, and src/api/ve/bcv/mod.rs
+mod api {
+	pub mod root; // Rust find src/api/root.rs
+	pub mod ve {
+		pub mod bcv; // Rust find src/api/ve/bcv/mod.rs
+	}
+}
+
+// import the configuration functions from their full paths.
+use crate::api::root::root_service_config;
+use crate::api::ve::bcv::bcv_service_config;
+
+// Una variable estática para asegurar que el mensaje de log de CORS se imprima solo una vez.
+static CORS_LOG_ONCE: Once = Once::new(); // ¡Nuevo!
+
+// The rest of the `main.rs` code (api_info handler, main function) is the same
+// as in the previous answer where the port was parameterized and /api was added.
+// Just make sure the api_info handler is imported from api::root and not defined here.
+
+
+fn configure_cors() -> Cors {
+	let allowed_origins_str: Option<String> = env::var("ALLOWED_ORIGINS").ok();
+
+	let cors_allow_all: Cors = Cors::default()
+		.allow_any_origin()
+		.allow_any_method()
+		.allow_any_header()
+		.max_age(3600)
+	;
+
+	match allowed_origins_str {
+		Some(origins_value) if !origins_value.is_empty() => {
+			// Checks if the wildcard ‘*’ is present
+			if origins_value.contains('*') {
+				CORS_LOG_ONCE.call_once(|| {
+					log::warn!("the `ALLOWED_ORIGINS` contains '*', CORS setup to allow all (wildcard mode).");
+				});
+				cors_allow_all
+			} else {
+				// if `ALLOWED_ORIGINS` exists and with value, each
+				CORS_LOG_ONCE.call_once(|| {
+					log::info!("Setup CORS with allow origins: {}", origins_value);
+				});
+				let mut cors: Cors = Cors::default();
+				for origin in origins_value.split(',') {
+					let trimmed_origin: &str = origin.trim();
+					if !trimmed_origin.is_empty() {
+						CORS_LOG_ONCE.call_once(|| {
+							log::info!("Origin allow: {}", trimmed_origin);
+						});
+						cors = cors.allowed_origin(trimmed_origin);
+					}
+				}
+				cors.allowed_methods(vec![
+						Method::GET,
+						Method::OPTIONS
+					])
+					.allowed_headers(vec![
+						header::ACCEPT,
+						header::AUTHORIZATION,
+						header::CONTENT_TYPE
+					])
+					.max_age(3600)
+			}
+		},
+		_ => {
+			// Else `ALLOWED_ORIGINS` not exists or is empty, allow all (develop)
+			CORS_LOG_ONCE.call_once(|| {
+				log::warn!("The `ALLOWED_ORIGINS` no found or empty. CORS setup to allow all (only DEV).");
+			});
+			cors_allow_all
+		}
+	}
+} 
+
+
+// NOTE: THE HANDLER api_info MUST BE IN src/api/root.rs
+// AND THE MAIN FUNCTION SHOULD BE LIKE THIS:
+
+// Main function that starts the server.
+#[actix_web::main]
+async fn main() -> std::io::Result<()> {
+	dotenv().ok(); // Loading environment variables
+	env_logger::init_from_env(env_logger::Env::new().default_filter_or("info")); // Configure logger
+
+	let server_port: u16 = match env::var("PORT") {
+		Ok(value_str) => {
+			match value_str.parse::<u16>() {
+				Ok(value_int) => {
+					value_int
+				},
+				Err(_) => {
+					log::warn!("The `PORT` environment variable ({}) is not a valid number. It is set to 8081 by default.", value_str);
+					8081
+				}
+			}
+		},
+		Err(_) => {
+			log::info!("The `PORT` environment variable is not defined. It is set to 8081 by default.");
+			8081
+		}
+	};
+
+	let server_ip: &'static str = "0.0.0.0";
+	log::info!("Actix Web Server listen on http://{}:{}", server_ip, server_port);
+	log::info!("Available paths:");
+	log::info!("  ├── GET /api");
+	log::info!("  ├── GET /api/ve/bcv/usd");
+	log::info!("  └── GET /api/ve/bcv/eur");
+
+
+	HttpServer::new(move || {
+		let cors_middleware: Cors = configure_cors();
+
+		App::new()
+			// .wrap(Logger::default())
+			.wrap(actix_web::middleware::Logger::default())
+			.wrap(cors_middleware)
+			// the root path response ok
+			.route("/", web::get()
+				.to(|| async {
+					HttpResponse::Ok()
+						.body("Currency Rates API RESTful")
+				})
+			)
+			.service(
+				// Mount the API root service under the prefix `/api`.
+				web::scope("/api")
+					.configure(root_service_config)
+					.service(
+						// Set up the BCV service under the prefix /api/ve/bcv
+						web::scope("/ve/bcv")
+							.configure(bcv_service_config)
+					)
+			)
+	})
+	.bind((server_ip, server_port))?
+	.run()
+	.await
+}

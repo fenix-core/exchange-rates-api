@@ -1,0 +1,85 @@
+use serde::{Serialize, Deserialize};
+
+// App Info response on `/api` path`
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct ApiInfoResponse {
+	pub version: String,
+	pub available_routes: Vec<String>,
+	pub timestamp: String,
+}
+
+
+// Currency Rate structure definition response
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct RateResponse {
+	pub currency: Option<String>,
+	pub percent_difference: Option<f64>,
+	pub amount_difference: Option<f64>,
+	pub price: Option<f64>,
+	pub price_old: Option<f64>,
+	pub source: Option<String>,
+	pub timestamp: Option<String>,
+	pub symbol: Option<String>, // `<` down, `=` same, `>` up, `?` unknown. Compared to previous one.
+}
+
+// Default implementation to RateResponse struct
+impl Default for RateResponse {
+	fn default() -> Self {
+		Self {
+			currency: None,
+			percent_difference: None,
+			amount_difference: None,
+			price: None,
+			price_old: None,
+			source: None,
+			timestamp: None,
+			symbol: None,
+		}
+	}
+}
+
+// Implement methods for the builder pattern
+impl RateResponse {
+	// Note: The methods take `self` by value and return `Self` by value.
+	// This allows method chaining.
+
+	pub fn set_currency(mut self, currency: impl Into<String>) -> Self {
+		self.currency = Some(currency.into());
+		self
+	}
+
+	pub fn set_percent_difference(mut self, percent_difference: f64) -> Self {
+		self.percent_difference = Some(percent_difference);
+		self
+	}
+
+	pub fn set_amount_difference(mut self, amount_difference: f64) -> Self {
+		self.amount_difference = Some(amount_difference);
+		self
+	}
+
+	pub fn set_price(mut self, price: f64) -> Self {
+		self.price = Some(price);
+		self
+	}
+
+	pub fn set_price_old(mut self, price_old: f64) -> Self {
+		self.price_old = Some(price_old);
+		self
+	}
+
+	pub fn set_source(mut self, source: impl Into<String>) -> Self {
+		self.source = Some(source.into());
+		self
+	}
+
+	pub fn set_timestamp(mut self, timestamp: impl Into<String>) -> Self {
+		self.timestamp = Some(timestamp.into());
+		self
+	}
+
+	pub fn set_symbol(mut self, symbol: impl Into<String>) -> Self {
+		self.symbol = Some(symbol.into());
+		self
+	}
+}
