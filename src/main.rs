@@ -9,23 +9,23 @@ use log;
 mod models;
 
 // Declare the complete module hierarchy here.
-// Rust find src/api/root.rs, and src/api/ve/bcv/mod.rs
-mod api {
-	pub mod root; // Rust find src/api/root.rs
+// Rust find src/v1/root.rs, and src/v1/ve/bcv/mod.rs
+mod v1 {
+	pub mod root; // Rust find src/v1/root.rs
 	pub mod ve {
-		pub mod bcv; // Rust find src/api/ve/bcv/mod.rs
+		pub mod bcv; // Rust find src/v1/ve/bcv/mod.rs
 	}
 }
 
 // import the configuration functions from their full paths.
-use crate::api::root::root_service_config;
-use crate::api::ve::bcv::bcv_service_config;
+use crate::v1::root::root_service_config;
+use crate::v1::ve::bcv::bcv_service_config;
 
 // Una variable estática para asegurar que el mensaje de log de CORS se imprima solo una vez.
 static CORS_LOG_ONCE: Once = Once::new(); // ¡Nuevo!
 
 // The rest of the `main.rs` code (api_info handler, main function) is the same
-// as in the previous answer where the port was parameterized and /api was added.
+// as in the previous answer where the port was parameterized and /v1 was added.
 // Just make sure the api_info handler is imported from api::root and not defined here.
 
 
@@ -85,7 +85,7 @@ fn configure_cors() -> Cors {
 } 
 
 
-// NOTE: THE HANDLER api_info MUST BE IN src/api/root.rs
+// NOTE: THE HANDLER api_info MUST BE IN src/v1/root.rs
 // AND THE MAIN FUNCTION SHOULD BE LIKE THIS:
 
 // Main function that starts the server.
@@ -115,9 +115,10 @@ async fn main() -> std::io::Result<()> {
 	let server_ip: &'static str = "0.0.0.0";
 	log::info!("Actix Web Server listen on http://{}:{}", server_ip, server_port);
 	log::info!("Available paths:");
-	log::info!("  ├── GET /api");
-	log::info!("  ├── GET /api/ve/bcv/usd");
-	log::info!("  └── GET /api/ve/bcv/eur");
+	log::info!("  ├── GET /v1");
+	log::info!("  ├── GET /v1/ve/");
+	log::info!("  ├── GET /v1/ve/bcv/usd");
+	log::info!("  └── GET /v1/ve/bcv/eur");
 
 
 	HttpServer::new(move || {
@@ -135,11 +136,11 @@ async fn main() -> std::io::Result<()> {
 				})
 			)
 			.service(
-				// Mount the API root service under the prefix `/api`.
-				web::scope("/api")
+				// Mount the API root service under the prefix `/v1`.
+				web::scope("/v1")
 					.configure(root_service_config)
 					.service(
-						// Set up the BCV service under the prefix /api/ve/bcv
+						// Set up the BCV service under the prefix /v1/ve/bcv
 						web::scope("/ve/bcv")
 							.configure(bcv_service_config)
 					)
