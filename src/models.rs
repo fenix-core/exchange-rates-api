@@ -1,6 +1,6 @@
 use serde::{Serialize, Deserialize};
 
-// App Info response on `/api` path`
+// App Info response on `/v1` path`
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct ApiInfoResponse {
 	pub version: String,

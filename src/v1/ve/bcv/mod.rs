@@ -5,9 +5,9 @@ use crate::models::RateResponse;
 const BCV_SOURCE_NAME: &str = "BCV";
 
 // Handler for dollar exchange rate inquiry
-// #[get("/usd")] // The path is now just /usd because it will be mounted in /api/ve/bcv
+// #[get("/usd")] // The path is now just /usd because it will be mounted in /v1/ve/bcv
 pub async fn get_usd_rate_handler() -> impl Responder {
-	info!("Petición recibida para /api/ve/bcv/usd");
+	info!("Request receibed for /v1/ve/bcv/usd");
 	let response: RateResponse = RateResponse::default()
 		.set_currency("USD")
 		.set_percent_difference(0.62)
@@ -24,7 +24,7 @@ pub async fn get_usd_rate_handler() -> impl Responder {
 // Handler for euro exchange rate inquiry
 // #[get("/eur")] // The route is now only /eur
 pub async fn get_eur_rate_handler() -> impl Responder {
-	info!("Petición recibida para /api/ve/bcv/eur");
+	info!("Request receibed for /v1/ve/bcv/eur");
 	let response: RateResponse = RateResponse::default()
 		.set_currency("EUR")
 		.set_source(BCV_SOURCE_NAME)
@@ -41,7 +41,7 @@ pub fn bcv_service_config(cfg: &mut web::ServiceConfig) {
 
 	// Configure USD routes
 	cfg.service(
-		web::resource("/usd") // Matches /api/ve/bcv/usd/
+		web::resource("/usd") // Matches /v1/ve/bcv/usd/
 			.route(web::get().to(get_usd_rate_handler))
 	)
 	.service(
@@ -51,7 +51,7 @@ pub fn bcv_service_config(cfg: &mut web::ServiceConfig) {
 
 	// Configure EUR routes
 	cfg.service(
-		web::resource("/eur") // Matches /api/ve/bcv/eur/
+		web::resource("/eur") // Matches /v1/ve/bcv/eur/
 			.route(web::get().to(get_eur_rate_handler))
 	)
 	.service(
