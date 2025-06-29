@@ -3,7 +3,7 @@ use actix_web::{web, HttpResponse, Responder};
 use crate::scrapers::ve::bcv_scraper;
 use log::{error, info};
 
-// Handler for Dollar exchange rate inquiry
+// Handler for `United States Dollar` exchange rate inquiry
 // #[get("/usd")] // The path is now just /usd because it will be mounted in /v1/ve/bcv
 pub async fn get_usd_rate_handler() -> impl Responder {
 	info!("Request receibed for /v1/ve/bcv/usd");
@@ -25,7 +25,7 @@ pub async fn get_usd_rate_handler() -> impl Responder {
 	}
 }
 
-// Handler for Euro exchange rate inquiry
+// Handler for `Euro` exchange rate inquiry
 // #[get("/eur")] // The route is now only /eur
 pub async fn get_eur_rate_handler() -> impl Responder {
 	info!("Request receibed for /v1/ve/bcv/eur");
@@ -46,7 +46,7 @@ pub async fn get_eur_rate_handler() -> impl Responder {
 	}
 }
 
-// Handler for Yuan exchange rate inquiry
+// Handler for `Chinese Yuan Renminbi`` exchange rate inquiry
 // #[get("/cny")] // The route is now only /cny
 pub async fn get_cny_rate_handler() -> impl Responder {
 	info!("Request receibed for /v1/ve/bcv/cny");
@@ -67,7 +67,7 @@ pub async fn get_cny_rate_handler() -> impl Responder {
 	}
 }
 
-// Handler for Rouble exchange rate inquiry
+// Handler for `Russian Rouble` exchange rate inquiry
 // #[get("/rub")] // The route is now only /rub
 pub async fn get_rub_rate_handler() -> impl Responder {
 	info!("Request receibed for /v1/ve/bcv/rub");
@@ -88,7 +88,7 @@ pub async fn get_rub_rate_handler() -> impl Responder {
 	}
 }
 
-// Handler for euro exchange rate inquiry
+// Handler for `Turkish Lira` exchange rate inquiry
 // #[get("/try")] // The route is now only /try
 pub async fn get_try_rate_handler() -> impl Responder {
 	info!("Request receibed for /v1/ve/bcv/try");
@@ -125,11 +125,11 @@ pub fn bcv_service_config(cfg: &mut web::ServiceConfig) {
 			.route(web::get().to(get_usd_rate_handler))
 	)
 	.service(
-		web::resource("/USD") // Explicitly match with trailing slash (if it's not handled by the first one)
+		web::resource("/USD")
 			.route(web::get().to(get_usd_rate_handler))
 	)
 	.service(
-		web::resource("/USD/") // Explicitly match with trailing slash (if it's not handled by the first one)
+		web::resource("/USD/")
 			.route(web::get().to(get_usd_rate_handler))
 	);
 
@@ -143,11 +143,11 @@ pub fn bcv_service_config(cfg: &mut web::ServiceConfig) {
 			.route(web::get().to(get_eur_rate_handler))
 	)
 	.service(
-		web::resource("/EUR") // Explicitly match with trailing slash (if it's not handled by the first one)
+		web::resource("/EUR")
 			.route(web::get().to(get_eur_rate_handler))
 	)
 	.service(
-		web::resource("/EUR/") // Explicitly match with trailing slash (if it's not handled by the first one)
+		web::resource("/EUR/")
 			.route(web::get().to(get_eur_rate_handler))
 	);
 
@@ -161,11 +161,11 @@ pub fn bcv_service_config(cfg: &mut web::ServiceConfig) {
 			.route(web::get().to(get_cny_rate_handler))
 	)
 	.service(
-		web::resource("/CNY") // Explicitly match with trailing slash (if it's not handled by the first one)
+		web::resource("/CNY")
 			.route(web::get().to(get_cny_rate_handler))
 	)
 	.service(
-		web::resource("/CNY/") // Explicitly match with trailing slash (if it's not handled by the first one)
+		web::resource("/CNY/")
 			.route(web::get().to(get_cny_rate_handler))
 	);
 
@@ -179,11 +179,11 @@ pub fn bcv_service_config(cfg: &mut web::ServiceConfig) {
 			.route(web::get().to(get_rub_rate_handler))
 	)
 	.service(
-		web::resource("/RUB") // Explicitly match with trailing slash (if it's not handled by the first one)
+		web::resource("/RUB")
 			.route(web::get().to(get_rub_rate_handler))
 	)
 	.service(
-		web::resource("/RUB/") // Explicitly match with trailing slash (if it's not handled by the first one)
+		web::resource("/RUB/")
 			.route(web::get().to(get_rub_rate_handler))
 	);
 
@@ -197,11 +197,11 @@ pub fn bcv_service_config(cfg: &mut web::ServiceConfig) {
 			.route(web::get().to(get_try_rate_handler))
 	)
 	.service(
-		web::resource("/TRY") // Explicitly match with trailing slash (if it's not handled by the first one)
+		web::resource("/TRY")
 			.route(web::get().to(get_try_rate_handler))
 	)
 	.service(
-		web::resource("/TRY/") // Explicitly match with trailing slash (if it's not handled by the first one)
+		web::resource("/TRY/")
 			.route(web::get().to(get_try_rate_handler))
 	);
 }
