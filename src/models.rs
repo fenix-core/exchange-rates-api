@@ -83,3 +83,19 @@ impl RateResponse {
 		self
 	}
 }
+
+
+// Represents a source of exchange rates.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SourceInfo {
+	pub name: String,
+	pub description: String,
+	pub base_url: String, // Example: where this source's rates can be found
+}
+
+// Response for the /v1/ve endpoint, listing available sources.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SourcesListResponse {
+	pub sources: Vec<SourceInfo>,
+	pub timestamp: String,
+}

@@ -1,12 +1,14 @@
 use actix_cors::Cors;
 use actix_web::http::{header, Method};
 use actix_web::{web, App, HttpResponse, HttpServer};
+use crate::app_state::AppState;
 use dotenv::dotenv;
 use std::env;
 use std::sync::Once;
 use log;
 
 mod models;
+mod app_state;
 
 // Declare the complete module hierarchy here.
 // Rust find src/v1/root.rs, and src/v1/ve/bcv/mod.rs
@@ -14,12 +16,21 @@ mod v1 {
 	pub mod root; // Rust find src/v1/root.rs
 	pub mod ve {
 		pub mod bcv; // Rust find src/v1/ve/bcv/mod.rs
+		pub mod sources;
 	}
 }
+
+// mod scrapers {
+// 	pub mod ve {
+// 		pub mod bcv_scraper;
+// 	};
+// }
+mod scrapers;
 
 // import the configuration functions from their full paths.
 use crate::v1::root::root_service_config;
 use crate::v1::ve::bcv::bcv_service_config;
+use crate::v1::ve::sources::sources_service_config;
 
 // Una variable estática para asegurar que el mensaje de log de CORS se imprima solo una vez.
 static CORS_LOG_ONCE: Once = Once::new(); // ¡Nuevo!
@@ -115,10 +126,18 @@ async fn main() -> std::io::Result<()> {
 	let server_ip: &'static str = "0.0.0.0";
 	log::info!("Actix Web Server listen on http://{}:{}", server_ip, server_port);
 	log::info!("Available paths:");
-	log::info!("  ├── GET /v1");
-	log::info!("  ├── GET /v1/ve/");
-	log::info!("  ├── GET /v1/ve/bcv/usd");
-	log::info!("  └── GET /v1/ve/bcv/eur");
+
+	// Create the application state instance once
+	let app_state = AppState::new(); // <-- Nuevo: Crea la instancia de AppState
+
+	// log::info!("  ├── GET /v1");
+	// log::info!("  ├── GET /v1/ve/");
+	// log::info!("  ├── GET /v1/ve/bcv/usd");
+	// log::info!("  └── GET /v1/ve/bcv/eur");
+	// Use the dynamic method to log available paths
+	for route in app_state.get_api_routes_from_sources() { // <-- Nuevo: Usa el método dinámico
+		log::info!("  ├── GET {}", route);
+	}
 
 
 	HttpServer::new(move || {
@@ -128,6 +147,11 @@ async fn main() -> std::io::Result<()> {
 			// .wrap(Logger::default())
 			.wrap(actix_web::middleware::Logger::default())
 			.wrap(cors_middleware)
+			.app_data(
+				web::Data::new(
+					app_state.clone()
+				)
+			)
 			// the root path response ok
 			.route("/", web::get()
 				.to(|| async {
@@ -140,9 +164,14 @@ async fn main() -> std::io::Result<()> {
 				web::scope("/v1")
 					.configure(root_service_config)
 					.service(
-						// Set up the BCV service under the prefix /v1/ve/bcv
-						web::scope("/ve/bcv")
-							.configure(bcv_service_config)
+						// Get sources `/v1/ve``
+						web::scope("/ve")
+							.configure(sources_service_config)
+							.service(
+								// Set up the BCV service under the prefix /v1/ve/bcv
+								web::scope("/bcv")
+									.configure(bcv_service_config) // Handles /v1/ve/bcv/usd, /v1/ve/bcv/eur
+							)
 					)
 			)
 	})
