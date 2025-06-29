@@ -128,7 +128,7 @@ async fn main() -> std::io::Result<()> {
 	log::info!("Available paths:");
 
 	// Create the application state instance once
-	let app_state = AppState::new(); // <-- Nuevo: Crea la instancia de AppState
+	let app_state: AppState = AppState::new(); // <-- Nuevo: Crea la instancia de AppState
 
 	// log::info!("  ├── GET /v1");
 	// log::info!("  ├── GET /v1/ve/");

@@ -16,21 +16,23 @@ pub struct AppState {
 impl AppState {
 	// Creates a new instance of `AppState` with initial data.
 	pub fn new() -> Self {
-		let mut sources = Vec::new();
+		let mut sources: Vec<SourceInfo> = Vec::new();
 
 		// Dynamically add sources here. In a real app, this might come from a config file, DB, etc.
-		sources.push(SourceInfo {
+		let bcv_source: SourceInfo = SourceInfo {
 			name: "BCV".to_string(),
 			description: "Official exchange rates from the Central Bank of Venezuela.".to_string(),
-			base_url: "/v1/ve/bcv".to_string(),
-		});
+			base_url: "/v1/ve/bcv".to_string(), // Base path for BCV rates
+		};
+		sources.push(bcv_source);
 
 		// Example for a future source:
-		// sources.push(SourceInfo {
-		// 	name: "Dolartoday".to_string(),
-		// 	description: "Unofficial dollar exchange rate from Dolartoday.".to_string(),
-		// 	base_url: "/v1/ve/dolartoday".to_string(),
-		// });
+		// let dollar_today_source: SourceInfo = SourceInfo {
+		// 	name: "BCV".to_string(),
+		// 	description: "Official exchange rates from the Central Bank of Venezuela.".to_string(),
+		// 	base_url: "/v1/ve/bcv".to_string(), // Base path for BCV rates
+		// };
+		// sources.push(dollar_today_source);
 
 		AppState {
 			available_sources: Arc::new(sources),
@@ -39,7 +41,7 @@ impl AppState {
 
 	// Generates a list of available API routes based on the configured sources.
 	pub fn get_api_routes_from_sources(&self) -> Vec<String> {
-		let mut routes = vec![
+		let mut routes: Vec<String> = vec![
 			"/".to_string(), // Root path
 			"/v1".to_string(), // API v1 root
 			"/v1/ve".to_string(), // List sources path

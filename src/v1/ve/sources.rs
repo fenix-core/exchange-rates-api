@@ -9,24 +9,24 @@ use crate::models::{SourceInfo, SourcesListResponse};
 // #[get("")] // Matches /v1/ve (when scoped under /v1/ve)
 pub async fn list_sources_handler() -> impl Responder {
 	info!("Request received for /v1/ve or /v1/ve/");
+	let mut sources: Vec<SourceInfo> = Vec::new();
 
-	let bcv_source = SourceInfo {
+	let bcv_source: SourceInfo = SourceInfo {
 		name: "BCV".to_string(),
 		description: "Official exchange rates from the Central Bank of Venezuela.".to_string(),
 		base_url: "/v1/ve/bcv".to_string(), // Base path for BCV rates
 	};
-
-	let mut sources = Vec::new();
 	sources.push(bcv_source);
 
 	// Add other sources here as they are implemented
-	// sources.push(SourceInfo {
-	//     name: "Dolartoday".to_string(),
-	//     description: "Unofficial dollar exchange rate from Dolartoday.".to_string(),
-	//     base_url: "/v1/ve/dolartoday".to_string(),
-	// });
+	// let dollar_today_source: SourceInfo = SourceInfo {
+	// 	name: "BCV".to_string(),
+	// 	description: "Official exchange rates from the Central Bank of Venezuela.".to_string(),
+	// 	base_url: "/v1/ve/bcv".to_string(), // Base path for BCV rates
+	// };
+	// sources.push(dollar_today_source);
 
-	let response = SourcesListResponse {
+	let response: SourcesListResponse = SourcesListResponse {
 		sources,
 		timestamp: Utc::now().to_rfc3339(),
 	};
