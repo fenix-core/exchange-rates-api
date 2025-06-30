@@ -1,0 +1,77 @@
+# Build stage
+FROM rust:1.79.0-slim-buster AS builder
+
+WORKDIR /app
+
+# Copy Cargo.toml and Cargo.lock to cache dependencies.
+# This is a key optimization: if these files do not change, Docker reuses this layer.
+COPY Cargo.toml Cargo.lock ./
+
+# Create a dummy file and compile it to cache the dependencies.
+# This precompiles the dependencies so they don't have to be recompiled
+# every time the source code changes.
+RUN mkdir src/
+RUN echo "fn main() {println!(\"Hello\");}" > src/main.rs
+RUN cargo build --release
+RUN rm -rf src/main.rs target/release/deps/*
+
+
+# Copy real source code
+COPY src ./src
+
+# Build your application in release mode
+RUN cargo build --release
+
+
+
+# Execution stage (smaller, safer final image)
+FROM debian:buster-20240612-slim
+
+LABEL description="API RESTful for exchange rate queries"
+
+# The argument should be duplicated at this stage
+ARG BUILD_VERSION "0.0.1"
+
+ENV \
+	RUST_LOG="info" \
+	PORT="8081" \
+	# separated by commas "google.com, amazon.com, azure.com"
+	ALLOWED_ORIGINS="*" \
+	VERSION=${BUILD_VERSION} \
+	TZ="Europe/Berlin"
+
+EXPOSE ${PORT}
+
+
+# Install any OS dependencies your Rust binary might need
+# For example, for applications that use OpenSSL:
+RUN apt-get update && \
+	apt-get install -y --no-install-recommends \
+		libssl-dev \
+		tzdata \
+		ca-certificates && \
+	echo "Set Timezone..." && \
+	echo $TZ > /etc/timezone && \
+	rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+
+# Copy the compiled binary from the 'builder' stage
+COPY --from=builder /app/target/release/exchange-currency-api .
+
+
+# Add `fenix` as user
+RUN addgroup fenix && \
+	adduser --disabled-password \
+		--gecos "" \
+		--ingroup fenix \
+		--no-create-home fenix && \
+	chown -R fenix /app/ && \
+	chmod +x /app
+
+USER fenix
+
+
+# Command to run the application when the container starts
+CMD ["./exchange-currency-api"]
