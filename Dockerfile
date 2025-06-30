@@ -1,5 +1,5 @@
 # Build stage
-FROM rust:1.79.0-slim-buster AS builder
+FROM rust:1.88.0-slim-bookworm AS builder
 
 WORKDIR /app
 
@@ -12,7 +12,7 @@ COPY Cargo.toml Cargo.lock ./
 # every time the source code changes.
 RUN mkdir src/
 RUN echo "fn main() {println!(\"Hello\");}" > src/main.rs
-RUN cargo build --release
+RUN cargo build --release --verbose
 RUN rm -rf src/main.rs target/release/deps/*
 
 
@@ -20,12 +20,12 @@ RUN rm -rf src/main.rs target/release/deps/*
 COPY src ./src
 
 # Build your application in release mode
-RUN cargo build --release
+RUN cargo build --release --verbose
 
 
 
 # Execution stage (smaller, safer final image)
-FROM debian:buster-20240612-slim
+FROM debian:bookworm-20250610-slim
 
 LABEL description="API RESTful for exchange rate queries"
 
