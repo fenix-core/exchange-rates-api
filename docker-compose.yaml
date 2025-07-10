@@ -21,3 +21,6 @@ networks:
   exchange_network:
     name: exchange_network
     driver: bridge
+  secure_proxy_network:
+    name: "secure-proxy-network"
+    external: true

@@ -6,12 +6,11 @@ on:
       - published
 
 env:
-  CARGO_TERM_COLOR: always # Configura la salida de Cargo
+  CARGO_TERM_COLOR: always # Setup Cargo output
 
 jobs:
-  # Opcional pero recomendado: un job de pre-verificación antes de construir Docker
-  # Asegura que el código es compilable y pasa pruebas antes de intentar construir la imagen
-  pre-build-check:
+  build-and-test:
+    name: Build and Test
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -19,6 +18,7 @@ jobs:
       uses: dtolnay/rust-toolchain@stable
       with:
         toolchain: stable
+        # components: rustfmt, clippy # Optional: Uncomment to install rustfmt and clippy
 
     - name: Cache Cargo build
       uses: actions/cache@v4
@@ -31,17 +31,26 @@ jobs:
         restore-keys: |
           ${{ runner.os }}-cargo-
 
-    - name: Build Release (para Docker)
-      run: cargo build --verbose --release # Compila en modo release
+    - name: Build Release
+      run: cargo build --verbose --release
 
-    - name: Run Tests (opcional, si no confías en el CI job previo)
+    - name: Run Tests
       run: cargo test --verbose
+
+    # - name: Run Clippy (Optional - Linter)
+    #   run: cargo clippy -- -D warnings # Run Clippy for code analysis
+    #   if: always() # Always run Clippy, even if the previous steps fail
+
+    # - name: Run Rustfmt (Optional - Formatter)
+    #   run: cargo fmt --all --check # Check code formatting
+    #   if: always() # Always run Rustfmt, even if the previous steps fail
+
 
   # Check secrets to push image in docker hub registry
   check-docker-secrets:
     name: Check if docker hub registry information was set on secrets
     needs:
-      - pre-build-check
+      - build-and-test
     runs-on: ubuntu-latest
     outputs:
       is_have_secrets: ${{ steps.check_secret_job.outputs.is_have_secrets }}
@@ -58,7 +67,9 @@ jobs:
             echo "is_have_secrets=false" >> $GITHUB_OUTPUT
           fi
 
-  build-and-push-alpine:
+
+  build-docker-alpine:
+    name: Build docker Alpine image
     needs:
       - check-docker-secrets
     # Skip step based on secret
@@ -89,7 +100,8 @@ jobs:
         cache-from: type=gha,scope=${{ github.workflow }}
         cache-to: type=gha,mode=max,scope=${{ github.workflow }}
 
-  build-and-push-docker:
+  build-docker-debian:
+    name: Build docker Debian image
     needs:
       - check-docker-secrets
     # Skip step based on secret
