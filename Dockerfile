@@ -25,7 +25,7 @@ RUN cargo build --release --verbose
 
 
 # Execution stage (smaller, safer final image)
-FROM debian:bookworm-20250610-slim
+FROM debian:bookworm-20250630-slim
 
 LABEL description="API RESTful for exchange rate queries"
 
@@ -58,7 +58,7 @@ WORKDIR /app
 
 
 # Copy the compiled binary from the 'builder' stage
-COPY --from=builder /app/target/release/exchange-currency-api .
+COPY --from=builder /app/target/release/exchange-rate-api .
 
 
 # Add `fenix` as user
@@ -74,4 +74,4 @@ USER fenix
 
 
 # Command to run the application when the container starts
-CMD ["./exchange-currency-api"]
+CMD ["./exchange-rate-api"]
