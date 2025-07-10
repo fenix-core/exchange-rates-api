@@ -1,0 +1,23 @@
+name: exchange-rates
+
+services:
+
+  rest-api:
+    image: fenixcoreenterprises/exchange-rates-api:0.0.003
+    container_name: rest-api
+    hostname: rest-api
+    restart: on-failure
+    environment:
+      PORT: ${PORT:-8181}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-*}
+      TZ: ${TZ:-America/Caracas}
+    ports:
+      - "${EXTERNAL_PORT:-8181}:${PORT:-8181}" # Map host port 8181 to container port 5601
+    networks:
+      - exchange_network
+
+
+networks:
+  exchange_network:
+    name: exchange_network
+    driver: bridge
