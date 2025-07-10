@@ -10,10 +10,10 @@ COPY Cargo.toml Cargo.lock ./
 # Create a dummy file and compile it to cache the dependencies.
 # This precompiles the dependencies so they don't have to be recompiled
 # every time the source code changes.
-RUN mkdir src/
-RUN echo "fn main() {println!(\"Hello\");}" > src/main.rs
-RUN cargo build --release --verbose
-RUN rm -rf src/main.rs target/release/deps/*
+RUN mkdir src/ && \
+	echo "fn main() {println!(\"Hello\");}" > src/main.rs && \
+	cargo build --release --verbose && \
+	rm -rf src/main.rs target/release/deps/*
 
 
 # Copy real source code

@@ -1,0 +1,85 @@
+# Build stage
+FROM rust:1.88.0-alpine3.20 AS builder
+
+WORKDIR /app
+
+# Install compilation dependencies for Alpine
+# This includes musl-dev for static builds and openssl-dev if OpenSSL is required
+RUN apk add --no-cache \
+	musl-dev \
+	openssl-dev \
+	pkgconf
+
+# Copy Cargo.toml and Cargo.lock to cache dependencies.
+# This is a key optimization: if these files do not change, Docker reuses this layer.
+COPY Cargo.toml Cargo.lock ./
+
+# Create a dummy file and compile it to cache the dependencies.
+# This precompiles the dependencies so they don't have to be recompiled
+# every time the source code changes.
+RUN mkdir src/ && \
+	echo "fn main() {println!(\"Hello\");}" > src/main.rs && \
+	cargo build --release --verbose && \
+	rm -rf src/main.rs target/release/deps/*
+
+# Copy real source code
+COPY src ./src
+
+# Build your application in release mode
+# For Alpine, it is crucial to build a static binary so that it does not depend on the glibc libs.
+# Use RUSTFLAGS="-C target-feature=+crt-static" to ensure this
+RUN RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --verbose
+
+
+
+# Execution stage (smaller, safer final image)
+FROM alpine:3.20
+
+LABEL description="API RESTful for exchange rate queries"
+
+# The argument should be duplicated at this stage
+ARG BUILD_VERSION "0.0.1"
+
+ENV \
+	RUST_LOG="info" \
+	PORT="8081" \
+	# separated by commas "google.com, amazon.com, azure.com"
+	ALLOWED_ORIGINS="*" \
+	VERSION=${BUILD_VERSION} \
+	TZ="Europe/Berlin"
+
+EXPOSE ${PORT}
+
+
+# Install any OS dependencies your Rust binary might need
+# For example, for applications that use OpenSSL:
+RUN apk update && \
+	apk add --no-cache \
+		openssl-libs \
+		tzdata \
+		ca-certificates && \
+	echo "Set Timezone..." && \
+	cp /usr/share/zoneinfo/$TZ /etc/localtime && \
+	echo $TZ > /etc/timezone && \
+	rm -rf /var/cache/apk/*
+
+WORKDIR /app
+
+
+# Copy the compiled binary from the 'builder' stage
+COPY --from=builder /app/target/release/exchange-rate-api .
+
+
+# Add `fenix` as user
+RUN addgroup -S fenix && \
+	adduser -S \
+		-G fenix \
+		-D fenix && \
+	chown -R fenix /app/ && \
+	chmod +x /app
+
+USER fenix
+
+
+# Command to run the application when the container starts
+CMD ["./exchange-rate-api"]
