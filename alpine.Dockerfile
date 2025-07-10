@@ -55,7 +55,7 @@ EXPOSE ${PORT}
 # For example, for applications that use OpenSSL:
 RUN apk update && \
 	apk add --no-cache \
-		openssl-libs \
+		openssl \
 		tzdata \
 		ca-certificates && \
 	echo "Set Timezone..." && \
