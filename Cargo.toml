@@ -6,7 +6,7 @@ edition = "2021"
 publish = false
 readme = "README.md"
 repository = "https://github.com/fenix-core/exchange-rate-api"
-license = "Apache-2.0"
+# license = "Apache-2.0"
 license-file = "LICENSE"
 
 [badges]
