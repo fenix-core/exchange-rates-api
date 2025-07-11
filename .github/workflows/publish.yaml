@@ -73,8 +73,7 @@ jobs:
     needs:
       - check-docker-secrets
     # Skip step based on secret
-    # if: needs.check-docker-secrets.outputs.is_have_secrets == 'true'
-    if: false
+    if: needs.check-docker-secrets.outputs.is_have_secrets == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -96,8 +95,8 @@ jobs:
         file: ./alpine.Dockerfile
         push: true
         tags: |
-          ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:latest
-          ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:${{ github.ref_name }}
+          ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:alpine
+          ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:${{ github.ref_name }}-alpine
         cache-from: type=gha,scope=${{ github.workflow }}
         cache-to: type=gha,mode=max,scope=${{ github.workflow }}
 
