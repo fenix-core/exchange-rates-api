@@ -3,7 +3,7 @@ name: exchange-rates
 services:
 
   rest-api:
-    image: fenixcoreenterprises/exchange-rates-api:0.0.003
+    image: fenixcoreenterprises/exchange-rates-api:0.0.006
     container_name: rest-api
     hostname: rest-api
     restart: on-failure
