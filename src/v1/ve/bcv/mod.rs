@@ -1,7 +1,35 @@
 // src/v1/ve/bcv/mod.rs
+
 use actix_web::{web, HttpResponse, Responder};
-use crate::scrapers::ve::bcv_scraper;
+use chrono::Utc;
+use crate::{models::RatesListResponse, scrapers::ve::bcv_scraper};
 use log::{error, info};
+
+// Handler for `United States Dollar` exchange rate inquiry
+// #[get("/")] // The path is now just /usd because it will be mounted in /v1/ve/bcv
+pub async fn get_bcv_rates_handler() -> impl Responder {
+	info!("Request receibed for /v1/ve/bcv/usd");
+	// HttpResponse::Ok().json(response)
+	match bcv_scraper::fetch_bcv_rates().await {
+		Ok(rates) => {
+			// Take the timestamp from the first rate, or fallback to current UTC
+			let timestamp: String = Utc::now().to_rfc3339();
+			let response: RatesListResponse = RatesListResponse {
+				source: bcv_scraper::SOURCE.to_string(),
+				base_url: bcv_scraper::BASE_URL.to_string(),
+				timestamp,
+				base_currency: bcv_scraper::BASE_CURRENCY.to_string(),
+				rates: rates
+			};
+			// Find rate for USD
+			HttpResponse::Ok().json(response)
+		},
+		Err(e) => {
+			error!("Failed to fetch BCV rates: {}", e);
+			HttpResponse::InternalServerError().body(format!("Failed to get USD rate: {}", e))
+		}
+	}
+}
 
 // Handler for `United States Dollar` exchange rate inquiry
 // #[get("/usd")] // The path is now just /usd because it will be mounted in /v1/ve/bcv
@@ -114,6 +142,16 @@ pub async fn get_try_rate_handler() -> impl Responder {
 pub fn bcv_service_config(cfg: &mut web::ServiceConfig) {
 	// cfg.service(get_usd_rate_handler)
 	// .service(get_eur_rate_handler);
+
+	// Configure BCV root routes
+	cfg.service(
+		web::resource("") // Matches /v1/ve/bcv/usd/
+			.route(web::get().to(get_bcv_rates_handler))
+	)
+	.service(
+		web::resource("/") // Explicitly match with trailing slash (if it's not handled by the first one)
+			.route(web::get().to(get_bcv_rates_handler))
+	);
 
 	// Configure USD routes
 	cfg.service(
