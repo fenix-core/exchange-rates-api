@@ -73,7 +73,8 @@ jobs:
     needs:
       - check-docker-secrets
     # Skip step based on secret
-    if: needs.check-docker-secrets.outputs.is_have_secrets == 'true'
+    # if: needs.check-docker-secrets.outputs.is_have_secrets == 'true'
+    if: false
     runs-on: ubuntu-latest
 
     steps:
