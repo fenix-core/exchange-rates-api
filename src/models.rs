@@ -1,3 +1,5 @@
+// src/models.rs
+
 use serde::{Serialize, Deserialize};
 
 // App Info response on `/v1` path`
@@ -12,13 +14,15 @@ pub struct ApiInfoResponse {
 // Currency Rate structure definition response
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct RateResponse {
+	pub source: Option<String>,
 	pub currency: Option<String>,
-	pub percent_difference: Option<f64>,
-	pub amount_difference: Option<f64>,
+	pub timestamp: Option<String>,
+	// TODO: change to rate and rate_old
 	pub price: Option<f64>,
 	pub price_old: Option<f64>,
-	pub source: Option<String>,
-	pub timestamp: Option<String>,
+	// TODO: Add inverted_rate
+	pub percent_difference: Option<f64>,
+	pub amount_difference: Option<f64>,
 	pub symbol: Option<String>, // `<` down, `=` same, `>` up, `?` unknown. Compared to previous one.
 }
 
@@ -84,6 +88,15 @@ impl RateResponse {
 	}
 }
 
+// Rates Available List
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct RatesListResponse {
+	pub source: String,
+	pub base_url: String,
+	pub timestamp: String,
+	pub base_currency: String,
+	pub rates: Vec<RateResponse>,
+}
 
 // Represents a source of exchange rates.
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -96,6 +109,6 @@ pub struct SourceInfo {
 // Response for the /v1/ve endpoint, listing available sources.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SourcesListResponse {
-	pub sources: Vec<SourceInfo>,
 	pub timestamp: String,
+	pub sources: Vec<SourceInfo>,
 }

@@ -9,22 +9,24 @@ use log::{info, error};
 
 use crate::models::RateResponse; // Assuming RateResponse is in src/models.rs
 
-const BCV_URL: &str = "https://www.bcv.org.ve/";
-const CURRENCY_IDS: [&str; 5] = ["dolar", "euro", "yuam", "lira", "rublo"];
+pub const SOURCE: &str = "BCV";
+pub const BASE_URL: &str = "https://www.bcv.org.ve/";
+pub const BASE_CURRENCY: &str = "VES";
+pub const CURRENCY_IDS: [&str; 5] = ["dolar", "euro", "yuan", "lira", "rublo"];
 
 // Fetches and parses the exchange rates from the BCV website.
 pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
-	info!("Fetching BCV rates from: {}", BCV_URL);
+	info!("Fetching BCV rates from: {}", BASE_URL);
 
 	let client: Client = reqwest::Client::builder()
 		.user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.4896.127 Safari/537.36")
-		// TODO: Add certs files
+		// TODO: Add certs files (This note is good, keep it for production)
 		.danger_accept_invalid_certs(true)
 		.build()
 		.map_err(|e| format!("Failed to create HTTP client: {}", e))?
 	;
 
-	let response: Response = client.get(BCV_URL)
+	let response: Response = client.get(BASE_URL)
 		.send()
 		.await
 		.map_err(|e| format!("Failed to send request to BCV: {}", e))?
@@ -56,7 +58,7 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 	// Make sure this is the ONLY block for date extraction.
 	// If you have a duplicate block above this, please remove it.
 	if let Some(date_element) = document.select(&date_selector).next() {
-		let date_text = date_element.text().collect::<String>().trim().to_string();
+		let date_text: String = date_element.text().collect::<String>().trim().to_string();
 
 		// 1. Try to parse from 'content' attribute first (most reliable)
 		if let Some(content_attr) = date_element.value().attr("content") {
@@ -82,7 +84,7 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 			// We want to parse "20 Junio 2025"
 			let parts: Vec<&str> = date_text.split(|c: char| !c.is_alphanumeric()).filter(|&s| !s.is_empty()).collect();
 			// Expected parts: ["Viernes", "20", "Junio", "2025"] or ["20", "Junio", "2025"] if no weekday
-			
+
 			// Simplified parsing by trying to find the day, month, year.
 			// This is still fragile but better than a fixed split for the *whole* string.
 			if parts.len() >= 3 {
@@ -100,7 +102,7 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 						}
 					}
 				}
-				
+
 				// If day_str is not a number, it might be the weekday, so shift
 				if day_str.parse::<u32>().is_err() && parts.len() >= 4 {
 					day_str = parts[parts.len() - 3];
@@ -123,15 +125,16 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 						// Assuming 00:00:00 UTC-4 as the time.
 						let fixed_offset = FixedOffset::west_opt(4 * 3600).unwrap_or_else(|| {
 							error!("Failed to create fixed offset for UTC-4. Using UTC.");
-							FixedOffset::west_opt(0).unwrap() // Fallback to UTC if offset creation fails
+							// handling its Option<FixedOffset> result.
+							// FixedOffset::west_opt(0).unwrap() // Fallback to UTC if offset creation fails
+							FixedOffset::east_opt(0).unwrap()
 						});
 						if let Some(datetime) = naive_date.and_hms_opt(0, 0, 0) {
-							// --- LINE CAUSING ERROR, NOW CORRECTED ---
 							extracted_timestamp = Some(
 								fixed_offset.from_local_datetime(&datetime)
-									.single() // <--- THIS IS THE KEY CHANGE
+									.single()
 									.unwrap_or_else(|| {
-										error!("Ambiguous or invalid datetime for offset. Using current UTC time.");
+										error!("Ambiguous or invalid datetime for offset. Using current UTC time as fallback for specific date.");
 										Utc::now().fixed_offset() // Fallback if `single()` fails
 									})
 									.to_rfc3339()
@@ -166,7 +169,7 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 	// `rates` was moved up to be declared only once.
 	let mut rates: Vec<RateResponse> = Vec::new();
 	for element in document.select(&currency_row_selector) {
-		let id = element.value().id();
+		let id: Option<&str> = element.value().id();
 		let currency_code_opt: Option<String> = element.select(&currency_name_selector)
 			.next()
 			.map(|e| e.text().collect::<String>().trim().to_uppercase())
@@ -175,20 +178,20 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 		let currency_value_opt: Option<f64> = element.select(&currency_value_selector)
 			.next()
 			.and_then(|e| {
-				let text = e.text().collect::<String>();
+				let text: String = e.text().collect::<String>();
 				// Replace comma with dot for decimal parsing, remove thousands separators
 				text.replace('.', "").replace(',', ".").trim().parse::<f64>().ok()
 			});
 
 		if let (Some(id_str), Some(currency_code), Some(price)) = (id, currency_code_opt, currency_value_opt) {
-			// Filter only the relevant IDs for now (dolar, euro)
+			// Filter only the relevant IDs as defined in CURRENCY_IDS constant
 			if CURRENCY_IDS.contains(&id_str) {
 				info!("Found {} ({}): {}", id_str, currency_code, price);
 
 				let rate: RateResponse = RateResponse::default()
 					.set_currency(currency_code)
 					.set_price(price)
-					.set_source("BCV")
+					.set_source("BCV".to_string())
 					.set_timestamp(extracted_timestamp.clone().unwrap()) // It's guaranteed to be Some now
 					.set_price_old(f64::default())
 					.set_amount_difference(f64::default())
@@ -201,7 +204,8 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 	}
 
 	if rates.is_empty() {
-		Err("No rates found for USD or EUR. Check selectors or page structure.".to_string())
+		// Updated error message to reflect the actual filtered IDs
+		Err(format!("No rates found for IDs {:?}. Check selectors or page structure.", CURRENCY_IDS))
 	} else {
 		Ok(rates)
 	}
