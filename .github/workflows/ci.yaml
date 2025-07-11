@@ -5,10 +5,18 @@ on:
     branches:
       - main
       - master
+    paths-ignore:
+      - '*.md'
+      - '*.Dockerfile'
+      - docker-compose.yaml
   pull_request:
     branches:
       - main
       - master
+    paths-ignore:
+      - '*.md'
+      - '*.Dockerfile'
+      - docker-compose.yaml
 
 env:
   CARGO_TERM_COLOR: always # Setup Cargo output

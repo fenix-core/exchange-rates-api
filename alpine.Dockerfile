@@ -1,14 +1,25 @@
 # Build stage
-FROM rust:1.88.0-alpine3.20 AS builder
+FROM rust:1.88.0-slim-bookworm AS builder
+# FROM rust:1.88.0-alpine3.20 AS builder
 
 WORKDIR /app
 
+# Install the target musl for cross compilation
+RUN rustup target add x86_64-unknown-linux-musl
+
 # Install compilation dependencies for Alpine
 # This includes musl-dev for static builds and openssl-dev if OpenSSL is required
-RUN apk add --no-cache \
-	musl-dev \
-	openssl-dev \
-	pkgconf
+RUN apt-get update && \
+	apt-get install -y --no-install-recommends \
+		musl-tools \
+		libssl-dev \
+		pkg-config \
+		ca-certificates && \
+	rm -rf /var/lib/apt/lists/*
+# RUN apk add --no-cache \
+# 	musl-dev \
+# 	openssl-dev \
+# 	pkgconf
 
 # Copy Cargo.toml and Cargo.lock to cache dependencies.
 # This is a key optimization: if these files do not change, Docker reuses this layer.
@@ -28,8 +39,8 @@ COPY src ./src
 # Build your application in release mode
 # For Alpine, it is crucial to build a static binary so that it does not depend on the glibc libs.
 # Use RUSTFLAGS="-C target-feature=+crt-static" to ensure this
-RUN RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --verbose
-
+RUN RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --verbose --target x86_64-unknown-linux-musl
+# RUN RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --verbose
 
 
 # Execution stage (smaller, safer final image)
@@ -67,7 +78,8 @@ WORKDIR /app
 
 
 # Copy the compiled binary from the 'builder' stage
-COPY --from=builder /app/target/release/exchange-rate-api .
+COPY --from=builder /app/target/x86_64-unknown-linux-musl/release/exchange-rate-api .
+# COPY --from=builder /app/target/release/exchange-rate-api .
 
 
 # Add `fenix` as user
