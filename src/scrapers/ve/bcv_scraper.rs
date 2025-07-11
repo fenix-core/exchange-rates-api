@@ -183,22 +183,28 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 				text.replace('.', "").replace(',', ".").trim().parse::<f64>().ok()
 			});
 
-		if let (Some(id_str), Some(currency_code), Some(price)) = (id, currency_code_opt, currency_value_opt) {
+		if let (Some(id_str), Some(currency_code), Some(rate)) = (id, currency_code_opt, currency_value_opt) {
 			// Filter only the relevant IDs as defined in CURRENCY_IDS constant
 			if CURRENCY_IDS.contains(&id_str) {
-				info!("Found {} ({}): {}", id_str, currency_code, price);
+				info!("Found {} ({}): {}", id_str, currency_code, rate);
 
-				let rate: RateResponse = RateResponse::default()
+				// value of base currency to this currency
+				let inverted_rate: f64 = 1.0 / rate;
+
+				let rate_response: RateResponse = RateResponse::default()
+					.set_source(SOURCE.to_string())
+					.set_base_currency(BASE_CURRENCY.to_string())
 					.set_currency(currency_code)
-					.set_price(price)
-					.set_source("BCV".to_string())
 					.set_timestamp(extracted_timestamp.clone().unwrap()) // It's guaranteed to be Some now
-					.set_price_old(f64::default())
+					.set_rate(rate)
+					.set_inverted_rate(inverted_rate)
+					//
+					.set_previous_rate(f64::default())
 					.set_amount_difference(f64::default())
 					.set_percent_difference(f64::default())
-					.set_symbol(String::default())
+					.set_status(String::default())
 				;
-				rates.push(rate);
+				rates.push(rate_response);
 			}
 		}
 	}

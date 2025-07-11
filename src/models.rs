@@ -16,28 +16,32 @@ pub struct ApiInfoResponse {
 pub struct RateResponse {
 	pub source: Option<String>,
 	pub currency: Option<String>,
+	pub base_currency: Option<String>,
 	pub timestamp: Option<String>,
-	// TODO: change to rate and rate_old
-	pub price: Option<f64>,
-	pub price_old: Option<f64>,
-	// TODO: Add inverted_rate
+	pub rate: Option<f64>,
+	pub inverted_rate: Option<f64>,
+	// difference
+	pub previous_rate: Option<f64>,
 	pub percent_difference: Option<f64>,
 	pub amount_difference: Option<f64>,
-	pub symbol: Option<String>, // `<` down, `=` same, `>` up, `?` unknown. Compared to previous one.
+	pub status: Option<String>, // `<` down, `=` same, `>` up, `?` unknown. Compared to previous one.
 }
 
 // Default implementation to RateResponse struct
 impl Default for RateResponse {
 	fn default() -> Self {
 		Self {
+			source: None,
+			base_currency: None,
 			currency: None,
+			timestamp: None,
+			rate: None,
+			inverted_rate: None,
+			// difference
+			previous_rate: None,
 			percent_difference: None,
 			amount_difference: None,
-			price: None,
-			price_old: None,
-			source: None,
-			timestamp: None,
-			symbol: None,
+			status: None,
 		}
 	}
 }
@@ -47,8 +51,39 @@ impl RateResponse {
 	// Note: The methods take `self` by value and return `Self` by value.
 	// This allows method chaining.
 
+	pub fn set_source(mut self, source: impl Into<String>) -> Self {
+		self.source = Some(source.into());
+		self
+	}
+
+	pub fn set_base_currency(mut self, base_currency: impl Into<String>) -> Self {
+		self.base_currency = Some(base_currency.into());
+		self
+	}
+
 	pub fn set_currency(mut self, currency: impl Into<String>) -> Self {
 		self.currency = Some(currency.into());
+		self
+	}
+
+
+	pub fn set_timestamp(mut self, timestamp: impl Into<String>) -> Self {
+		self.timestamp = Some(timestamp.into());
+		self
+	}
+
+	pub fn set_rate(mut self, rate: f64) -> Self {
+		self.rate = Some(rate);
+		self
+	}
+
+	pub fn set_inverted_rate(mut self, inverted_rate: f64) -> Self {
+		self.inverted_rate = Some(inverted_rate);
+		self
+	}
+
+	pub fn set_previous_rate(mut self, previous_rate: f64) -> Self {
+		self.previous_rate = Some(previous_rate);
 		self
 	}
 
@@ -62,28 +97,8 @@ impl RateResponse {
 		self
 	}
 
-	pub fn set_price(mut self, price: f64) -> Self {
-		self.price = Some(price);
-		self
-	}
-
-	pub fn set_price_old(mut self, price_old: f64) -> Self {
-		self.price_old = Some(price_old);
-		self
-	}
-
-	pub fn set_source(mut self, source: impl Into<String>) -> Self {
-		self.source = Some(source.into());
-		self
-	}
-
-	pub fn set_timestamp(mut self, timestamp: impl Into<String>) -> Self {
-		self.timestamp = Some(timestamp.into());
-		self
-	}
-
-	pub fn set_symbol(mut self, symbol: impl Into<String>) -> Self {
-		self.symbol = Some(symbol.into());
+	pub fn set_status(mut self, status: impl Into<String>) -> Self {
+		self.status = Some(status.into());
 		self
 	}
 }
