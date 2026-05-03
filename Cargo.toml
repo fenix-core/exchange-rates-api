@@ -13,15 +13,32 @@ license-file = "LICENSE"
 maintenance = { status = "actively-developed" }
 
 [dependencies]
-dotenv = "0.15.0" # to manage .env file
-actix-web = "4.11.0" # web framework
-actix-cors = "0.7.1" # to manage web cors
-tokio = { version = "1.4.51", features = ["full"] } # to async runtime
-serde = { version = "1.0.219", features = ["derive"] } # to JSON update/deserialize
+# Web framework: Axum 0.8 (migrated from actix-web — see .ai/decisions/0005-framework-axum.md)
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["trace", "cors", "request-id", "compression-full", "timeout"] }
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Serialization
+serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
-log = "0.4.27"
-simple_logger = "5.0.0"
-env_logger = "0.11.8"
+
+# Time
 chrono = { version = "0.4.41", features = ["serde"] }
-reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false } # to http request
-scraper = "0.23" # to parser hml/css
+
+# HTTP client + scraping
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+scraper = "0.23"
+
+# Error handling
+thiserror = "1"
+anyhow = "1"
+
+# Observability (tracing replaces log + env_logger; integrates with tower-http TraceLayer)
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# Config
+dotenv = "0.15.0"

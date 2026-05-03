@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use reqwest::{self, Client, Response, StatusCode};
 use scraper::{Html, Selector};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc, TimeZone};
-use log::{info, error};
+use tracing::{info, error};
 
 use crate::models::RateResponse; // Assuming RateResponse is in src/models.rs
 
