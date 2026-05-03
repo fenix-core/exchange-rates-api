@@ -15,6 +15,8 @@ tools: Read, Write, Edit, Bash, Grep, Glob
 
 > **Skills relacionados:** invocar `rust-best-practices` al implementar el handler; invocar `postgresql-expert` si el endpoint requiere queries no triviales.
 
+> **Convenciones de código ([ADR 0009](../decisions/0009-code-conventions.md)):** identificadores en inglés (`get_rate_handler`, no `obtener_tasa`), comentarios en inglés, mensajes log/error en inglés. Naming descriptivo: `currency_code` no `c`, `payload` específico (`CreateKeyPayload`) no genérico. RFC 7807 `detail` en inglés.
+
 ## Información requerida
 
 1. **Método HTTP:** GET, POST, PATCH, DELETE.

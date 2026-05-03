@@ -15,6 +15,8 @@ tools: Read, Write, Edit, Bash, Grep, Glob
 
 > **Skills relacionados:** invocar `rust-best-practices` al escribir el módulo del provider; invocar `postgresql-expert` para diseñar la migración con índices óptimos.
 
+> **Convenciones de código ([ADR 0009](../decisions/0009-code-conventions.md)):** identificadores + comentarios + logs en inglés. Naming descriptivo. Excepción: nombres propios de bancos/monedas (`BCV`, `BCRA`, `VES`, `dolartoday`) se escriben tal cual son oficialmente.
+
 ## Información requerida del usuario
 
 Antes de empezar, recolectar:
