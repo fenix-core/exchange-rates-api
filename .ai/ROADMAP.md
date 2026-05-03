@@ -1,0 +1,331 @@
+# Roadmap — Exchange Rates API
+
+> Plan global del proyecto: **qué** se construye, **cuándo** y **por qué**. Para detalles técnicos de **cómo** implementar cada pieza, ver [`specs/`](specs/).
+
+## Contexto
+
+`exchange-rates-api` es hoy un microservicio Rust + Actix-web stateless con **un solo proveedor** (BCV de Venezuela) que scrapea HTML en cada request. Faltan persistencia, cache, scheduler, autenticación, monetización y todo lo que convierte un scraper aislado en un SaaS multi-país. La Fase 1 incluye la migración del framework HTTP a **Axum** como Tarea 0 (ver [ADR 0005](decisions/0005-framework-axum.md)).
+
+Los `RateResponse` (en `src/models.rs`) ya declaran campos `previous_rate`, `percent_difference`, `amount_difference` y `status` — pero siempre devuelven cero porque no hay histórico para comparar. El roadmap parte de ese gap: hay que cimentar persistencia + abstracción de proveedores antes que cualquier feature comercial sea viable.
+
+Este roadmap cubre los **13 requisitos de producto**:
+
+1. Proveedores extensibles (multi-país, multi-banco, multi-fuente)
+2. Persistencia de tasas en PostgreSQL
+3. Scheduler por proveedor (cron específico)
+4. Retries con backoff configurables
+5. Indicadores de cambio (subió/bajó, % y monto vs anterior)
+6. Cache Redis
+7. Importador masivo histórico (CSV/TSV/PSV/TXT)
+8. Suscripciones (Free/Pro/Developer License con scope geográfico)
+9. Plugins PrestaShop/Shopify (key emitida por compra del plugin, no por suscripción API)
+10. App móvil + web con publicidad (o pago para quitar ads)
+11. Otras vías de monetización (≥5 propuestas)
+12. Histórico por rango de fechas con filtro de fuente
+13. Regla especial Venezuela: BCV publica jueves 16:00 (vigencia vie 00:00 → lun 07:59) y viernes 16:00 (vigencia lun 08:00 → próxima publicación)
+
+---
+
+## Política de herramientas
+
+**Solo OSS, free-tier permanente o procesadores transaccionales.** Ver [ADR 0007](decisions/0007-only-free-tools.md). En la práctica:
+
+- ✅ OSS self-hosted: PostgreSQL, Redis, Grafana stack, MinIO, etc.
+- ✅ Free tier permanente: Cloudflare (DNS/WAF), GitHub Actions, GHCR (Docker registry).
+- ✅ Procesadores fee-transaccional: Stripe, MercadoPago, BinancePay (cero costo si no hay ingresos).
+- ✅ Ad networks: AdSense, AdMob (revenue share, sin cuota fija).
+- ❌ Clerk, Auth0, Datadog, NewRelic, Sentry SaaS, Logtail, Better Uptime, etc.
+
+Cualquier dependencia/servicio nuevo se evalúa contra esta regla **antes** de adoptarlo.
+
+---
+
+## Decisiones arquitectónicas transversales
+
+### 1. Trait `ExchangeProvider`
+
+Toda fuente nueva (banco central, casa de cambio, exchange) implementa este trait. Detalle completo en [`specs/06-providers.md`](specs/06-providers.md).
+
+```rust
+#[async_trait]
+pub trait ExchangeProvider: Send + Sync {
+    fn metadata(&self) -> ProviderMetadata;
+    fn supported_currencies(&self) -> &[CurrencyCode];
+    fn schedule_hint(&self) -> ScheduleHint;
+    async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError>;
+    fn parse_bulk(&self, raw: BulkSource) -> Result<Vec<RawRate>, ProviderError>;
+    fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow;
+}
+```
+
+`ProviderRegistry` (`Arc<HashMap<String, Arc<dyn ExchangeProvider>>>`) compartido vía `AppState`. **Toda tasa monetaria usa `rust_decimal::Decimal`**, nunca `f64` — ver [`decisions/0002-decimal-precision.md`](decisions/0002-decimal-precision.md).
+
+### 2. Esquema PostgreSQL
+
+Schema completo con DDL en [`specs/02-database.md`](specs/02-database.md). Tablas principales:
+
+| Tabla | Propósito |
+|---|---|
+| `countries` | Catálogo ISO2 + timezone + holidays_calendar |
+| `currencies` | Catálogo monedas + decimales soportados |
+| `providers` | Configuración por fuente: cron, retry_policy, validity_rule (JSONB) |
+| `rates` | Histórico — UNIQUE `(provider_id, currency, published_at)` |
+| `rate_fetch_attempts` | Auditoría de retries |
+| `holidays` | Días feriados por país |
+| `users`, `plans`, `subscriptions` | Cuentas + planes |
+| `api_keys` | Keys con scopes + países permitidos |
+| `developer_licenses`, `licensed_keys` | Reventa B2B |
+| `plugin_keys` | Keys emitidas por plugins (sin suscripción API) |
+| `usage_counters` | Espejo persistente de quotas (Redis caliente) |
+| `webhooks`, `webhook_deliveries`, `alert_rules` | Eventos y alertas |
+| `bulk_imports` | Tracking importaciones |
+
+### 3. Cache Redis
+
+Detalle en [`specs/05-cache.md`](specs/05-cache.md):
+
+- `rate:{provider}:{base}:{quote}:current` → JSON, TTL = `valid_until - now()`.
+- `rate:{provider}:{base}:{quote}:{YYYY-MM-DD}` → snapshot, TTL 24h.
+- `quota:{api_key_id}:{YYYYMMDD}` y `:{YYYYMM}` → INCR + EXPIRE.
+- `lock:fetch:{provider_id}` → SETNX para evitar fetches concurrentes.
+- `auth:key:{prefix}` → cache 60s del lookup de api_key.
+
+### 4. Scheduler
+
+`tokio-cron-scheduler` con configuración **en DB** (no en código). Detalle en [`specs/07-scheduler.md`](specs/07-scheduler.md). Cada job: lock Redis → `fetch()` → si `source_hash` no cambió, reintenta con backoff exponencial → persiste → invalida cache → emite eventos.
+
+### 5. Regla de validez declarativa (genérica)
+
+`validity_rule` en JSONB permite modelar la particularidad VE jueves/viernes y otras similares **sin hardcodear**. Ejemplo completo en [`specs/13-domain-rules.md`](specs/13-domain-rules.md). Decisión racionalizada en [`decisions/0003-validity-rule-jsonb.md`](decisions/0003-validity-rule-jsonb.md).
+
+---
+
+## Fase 1 — Cimientos: persistencia + abstracción (Mes 1-2)
+
+**Objetivo:** convertir el scraper monolítico en arquitectura provider-based con persistencia y cache.
+
+### Tarea 0 — Migrar Actix-web → Axum (semana 1)
+
+**Razón:** Fase 1 va a reescribir todos los handlers de todas formas (provider trait, lectura DB/cache, decimal). Hacer el swap de framework en el mismo refactor cuesta ~15% extra; postergarlo a Fase 3+ multiplica por 5 el costo. Ver [ADR 0005](decisions/0005-framework-axum.md).
+
+- Reemplazar `actix-web` + `actix-cors` por `axum` + `tower` + `tower-http` en `Cargo.toml`.
+- Reescribir `src/main.rs` con `tokio::main`, `Router`, `axum::serve`.
+- Migrar handlers existentes (`src/v1/root.rs`, `src/v1/ve/sources.rs`, `src/v1/ve/bcv/mod.rs`) a extractors Axum (`State`, `Path`, `Json`).
+- Implementar `IntoResponse` para el tipo de error futuro `AppError`.
+- Aplicar `tower-http` layers: `TraceLayer`, `CorsLayer`, `RequestId`, `Compression`, `Timeout`.
+- Verificar paridad funcional: `cargo run` + `curl /v1/ve/bcv/usd` devuelve mismo JSON.
+- **Bench rápido:** `wrk -t4 -c100 -d10s http://localhost:8181/v1/ve/bcv/usd` para confirmar throughput aceptable.
+
+### Tarea 1 — Resto de Fase 1 (semanas 2-8)
+
+**Entregables:**
+- `src/providers/mod.rs` — trait `ExchangeProvider`, `ProviderRegistry`, errores tipados.
+- `src/providers/ve/bcv.rs` — refactor de `src/scrapers/ve/bcv_scraper.rs` implementando el trait.
+- `src/db/mod.rs` con `sqlx::PgPool`; migraciones en `migrations/` (countries, currencies, providers, rates, rate_fetch_attempts).
+- `src/cache/mod.rs` con `redis::aio::ConnectionManager`.
+- `src/repository/rates_repo.rs` — `insert_rate`, `latest_rate`, `previous_rate`, `history_range`.
+- `src/services/rate_service.rs` — calcula `previous_rate`, `percent_difference`, `amount_difference`, `status` reales.
+- `docker-compose.yaml`: añadir `postgres:16` y `redis:7` con healthchecks y volúmenes.
+- Migrar `f64` → `rust_decimal::Decimal` en `src/models.rs`.
+- Refactor handlers BCV (`src/v1/ve/bcv/mod.rs`): leer DB/cache primero, scrape solo si fallback.
+- Seeds: BCV + monedas USD/EUR/CNY/RUB/TRY + país VE.
+
+**Specs relevantes:** [01-framework](specs/01-framework.md), [02-database](specs/02-database.md), [03-orm](specs/03-orm.md), [04-rest-api](specs/04-rest-api.md), [05-cache](specs/05-cache.md), [06-providers](specs/06-providers.md).
+
+**Requisitos cubiertos:** 1, 2, 5, 6.
+
+**Verificación:** `GET /v1/ve/bcv/usd` retorna `previous_rate` y `status` reales; `docker compose up` levanta los 3 servicios; tests integración con `sqlx::test`.
+
+---
+
+## Fase 2 — Scheduler, retries e importador histórico (Mes 3-4)
+
+**Objetivo:** automatizar captura, soportar regla VE, cargar histórico masivo.
+
+**Entregables:**
+- `src/scheduler/mod.rs` con `tokio-cron-scheduler` (feature flag `SCHEDULER_ENABLED`).
+- `src/scheduler/job.rs` — wrapper genérico que aplica `retry_policy`, registra en `rate_fetch_attempts`.
+- `src/providers/validity.rs` — motor declarativo de `validity_rule`.
+- `src/importer/mod.rs` — parser unificado CSV/TSV/PSV/TXT (`csv` crate con `Reader::with_delimiter`).
+- Endpoints admin: `POST /admin/providers/{code}/import` (multipart streaming), `GET /admin/imports/{id}`.
+- CLI binario opcional `src/bin/importer.rs` para imports offline.
+- Endpoint público: `GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=`.
+- Tabla `holidays` + seeds VE.
+
+**Specs relevantes:** [07-scheduler](specs/07-scheduler.md), [08-importer](specs/08-importer.md), [13-domain-rules](specs/13-domain-rules.md).
+
+**Requisitos cubiertos:** 3, 4, 7, 12, 13.
+
+**Verificación:** scheduler dispara fetch BCV jue/vie 16:00 VE; tasa publicada jueves marca `valid_until = lunes 07:59`; import CSV con 5 años de histórico < 5 min.
+
+---
+
+## Fase 3 — Auth, planes, quotas y multi-país (Mes 5-6)
+
+**Objetivo:** monetización básica + expansión geográfica.
+
+**Entregables:**
+- `src/auth/mod.rs` — JWT con `jsonwebtoken`; hashing con `argon2`.
+- `src/auth/api_key.rs` — `prefix_secret`, hash SHA-256, lookup O(1) por prefix.
+- Extractors Axum + tower layers: `AuthApiKey`, `UserAuth` (JWT), `QuotaGuard` (middleware function).
+- Endpoints: `POST /auth/register|login|refresh`, `GET/POST/DELETE /me/keys`, `GET /me/usage`.
+- Integración Stripe **y** MercadoPago en `src/billing/`.
+- Nuevos providers: AR (BCRA), CO (Banrep), MX (Banxico), PE (BCRP), CL (BCCh) — al menos 3.
+- Estructura de rutas generalizada: `/v1/{country_iso2}/{provider_code}/{currency}`.
+
+**Specs relevantes:** [09-auth](specs/09-auth.md), [10-billing](specs/10-billing.md), [04-rest-api](specs/04-rest-api.md).
+
+**Requisitos cubiertos:** 1 (extensión a más países), 8 (Free + Pro).
+
+**Verificación:** Free recibe 429 al pasar quota; Pro ilimitado; ≥4 países activos; checkout sandbox crea suscripción.
+
+---
+
+## Fase 4 — Developer License, plugins y webhooks (Mes 7-8)
+
+**Objetivo:** habilitar reventa B2B y canales de distribución externos.
+
+**Entregables:**
+- `src/licenses/mod.rs` — Developer License: emite/revoca subkeys, scope geográfico, límite de subkeys.
+- Endpoints `/me/license/keys` (CRUD), `/me/license/usage` (desagregado por subkey).
+- `src/plugins/mod.rs` — `POST /plugins/{shopify|prestashop}/activate` valida `purchase_token`.
+- Plugin PrestaShop (módulo PHP en repo separado `exchange-rates-prestashop`).
+- Plugin Shopify (app Node/Remix en repo separado `exchange-rates-shopify`).
+- `src/webhooks/mod.rs` — registro, firma HMAC-SHA256, reintentos con backoff, dead-letter.
+- Eventos: `rate.updated`, `rate.threshold_crossed`, `provider.fetch_failed`.
+
+**Specs relevantes:** [10-billing](specs/10-billing.md), [11-webhooks](specs/11-webhooks.md).
+
+**Requisitos cubiertos:** 8 (Developer License), 9 (plugins).
+
+**Verificación:** Developer crea 10 subkeys con scope `["VE","CO"]`, una intenta `/v1/ar/...` → 403; revocación propaga a Redis < 1s; webhook firma HMAC verificable.
+
+---
+
+## Fase 5 — Frontend web, mobile y publicidad (Mes 9-10)
+
+**Objetivo:** canales de consumo masivo + monetización por ads.
+
+**Entregables (repos separados):**
+- **Web** (Next.js o Leptos): landing, dashboard, gráficos históricos, calculadora, comparativa entre fuentes. AdSense / Ezoic; flag `ad_free` por usuario pagado.
+- **Mobile** (Flutter recomendado): widget home screen, notificaciones push (FCM) suscritas a `alert_rules`, AdMob, IAP para versión sin ads.
+- Endpoint `GET /v1/public/widget/{country}/{provider}` optimizado (CDN-friendly, ETag).
+- SEO: sitemap dinámico, OG tags, schema.org `ExchangeRateSpecification`.
+
+**Requisitos cubiertos:** 10.
+
+**Verificación:** Lighthouse > 90; app en TestFlight + Play Internal; widget embebible con 1 línea de `<iframe>`.
+
+---
+
+## Fase 6 — Monetización avanzada, observabilidad y hardening (Mes 11-12)
+
+**Objetivo:** consolidar ingresos diversificados + producción robusta.
+
+**Entregables técnicos:**
+- Observabilidad: `tracing` + OpenTelemetry → Grafana/Loki/Tempo; métricas Prometheus vía `axum-prometheus` + `tower-http::trace::TraceLayer`.
+- Rate limiting global pre-auth con `tower_governor` (Tower layer).
+- Cloudflare DNS + proxy mode (DDoS gratis); HSTS, CSP estrictas via Traefik middleware.
+- Backup diario PG + Redis a host externo via rsync (sin object storage por ahora; ver [ADR 0008](decisions/0008-infrastructure.md)).
+- Tests de carga con `k6` (objetivo: 5k req/s endpoint cacheado).
+- API `/v2` con breaking changes (e.g., rates como decimal string).
+- Documentación: `utoipa` → OpenAPI + Swagger UI en `/docs`.
+- Status page público.
+
+**Entregables negocio:**
+- Lanzamiento de ≥3 nuevas líneas de monetización (ver siguiente sección).
+- Programa de afiliados con tracking en `referrals`.
+- Bot Telegram/Discord (`teloxide`) para alertas premium.
+
+**Specs relevantes:** [12-observability](specs/12-observability.md).
+
+**Requisitos cubiertos:** 11 + hardening.
+
+**Verificación:** SLO 99.9% medido; OpenAPI público; ≥3 streams adicionales generando ingresos > 0.
+
+---
+
+## Otras vías de monetización (req. 11)
+
+1. **Data licensing histórica B2B** — dumps CSV/Parquet (5/10/20 años) a fintechs, casas de cambio, investigadores. Pricing por país/años. Entrega vía link directo desde el VPS o, si llega volumen, evaluar Cloudflare R2 (free tier permanente).
+2. **Widgets white-label embebibles** — `<script src="cdn.api.tld/widget.js" data-key="...">` personalizable. Cobro mensual por dominio.
+3. **Bot Telegram/WhatsApp/Discord premium** — alertas, conversiones, comparativas. Freemium: 5 alertas gratis, ilimitado USD 2.99/mes.
+4. **Afiliación a remesadoras y exchanges** — comparativa "mejor tasa para enviar USD→VES hoy" con links afiliados (Reserve, Zinli, Binance P2P, Wise, Western Union). Comisión por conversión.
+5. **API de conversión enriquecida** — `POST /v1/convert` con fees de remesadoras, predicción ML (ARIMA simple), recomendación de timing. Endpoint pago.
+6. **Reportes B2B mensuales en PDF** — análisis de volatilidad por país, comparativas, tendencias. USD 49/mes para contadores, importadores, ecommerce.
+7. **Marketplace de proveedores comunitarios** — terceros publican scrapers que cumplen el trait, reciben revenue share del consumo.
+8. **Tier Enterprise** — USD 499+/mes con IP whitelisting, soporte 24/7, SLA 99.95%, on-premise opcional.
+9. **Conectores contables** — Profit Plus, SAP B1, Odoo, QuickBooks. Cobro por instalación + mantenimiento anual.
+10. **Sponsorship de fuentes** — exchanges/casas de cambio pagan por destacarse en comparativas (con disclosure).
+
+---
+
+## Stack Rust recomendado
+
+| Necesidad | Crate |
+|---|---|
+| Web framework | `axum 0.8` (migración en Fase 1 Tarea 0 — ver [ADR 0005](decisions/0005-framework-axum.md)) |
+| HTTP middleware | `tower 0.5` + `tower-http 0.6` (TraceLayer, CORS, RequestId, Compression, Timeout) |
+| Reverse proxy / LB | Traefik v3 (TLS Let's Encrypt auto, Docker provider, métricas Prometheus nativas) — ver [ADR 0008](decisions/0008-infrastructure.md) |
+| Hosting | Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) — single VPS, 2+ replicas API |
+| Container registry | GHCR primary + Docker Hub mirror (CI dual-push via GitHub Actions) |
+| Zero-downtime deploys | `docker-rollout` (CLI OSS para compose) |
+| DB | `sqlx 0.8` con `postgres`, `runtime-tokio-rustls`, `macros`, `migrate`, `rust_decimal` |
+| Cache | `redis 0.27` con `tokio-comp`, `connection-manager` |
+| Scheduler | `tokio-cron-scheduler` |
+| Scraping | `reqwest 0.12` + `scraper` (ya en uso) |
+| Decimal | `rust_decimal` + `rust_decimal_macros` |
+| Auth | `jsonwebtoken`, `argon2`, `uuid` |
+| Importer | `csv`, `tokio::io::AsyncBufReadExt` para streaming |
+| Webhooks | `reqwest` + `hmac` + `sha2` |
+| Observability | `tracing`, `tracing-subscriber`, `opentelemetry`, `axum-prometheus`, `tower-http::trace` |
+| Docs OpenAPI | `utoipa` + `utoipa-axum` + `utoipa-swagger-ui` (Swagger UI en `/docs`) |
+| RSQL filtering | `rsql-rs` (parsear `?filter=...` a `sqlx::QueryBuilder`) |
+| Bot Telegram | `teloxide` |
+| Email | `lettre` |
+| Pagos | `stripe-rust` + cliente custom MercadoPago |
+
+---
+
+## Riesgos y preguntas abiertas
+
+1. **Legalidad del scraping** — revisar TOS de BCV y demás bancos centrales. Tener fallback manual si bloquean IP.
+2. **Pagos en VE** — Stripe no opera en VE. Decidir entre MercadoPago, Stripe vía LLC USA, BinancePay, criptos, Reserve. Define la entidad legal.
+3. **Pricing concreto** — propuesta inicial: Free 1k req/mes, Pro USD 15/mes ilimitado fair-use, Developer USD 99/mes con 50 subkeys.
+4. **Modelo plugins** — Shopify cobra 20% revenue share, PrestaShop addons one-time. ¿Subscription o pago único + mantenimiento?
+5. **Decimal precision** — ¿4, 8 o 12 decimales por moneda? Cripto requiere más; fiat 4-6 basta.
+6. **Multi-tenant DB** — ¿single DB compartida o schema por cliente Enterprise? Decidir antes de Fase 4.
+7. **Backups/retención** — política GDPR-friendly aunque VE no aplique (clientes EU futuros).
+8. **Mobile** — Flutter (time-to-market) vs nativo (widget homescreen rico) vs Tauri Mobile.
+9. **Mantenimiento de plugins PHP/JS** — repos en stack distinto. ¿Outsource o aprender?
+10. **Costos infra** — Hetzner/Contabo (~USD 20-40/mes) vs cloud managed (USD 200+).
+11. **Licencia OSS** — el repo tiene Apache 2.0. Si se monetiza, considerar BUSL o split (core OSS, cloud propietario).
+
+---
+
+## Archivos críticos a modificar (Fase 1)
+
+- `src/main.rs` — **Tarea 0:** rewrite a Axum (`tokio::main`, `Router`, `axum::serve`); luego: registrar pool DB, Redis, scheduler, layers auth, registry de proveedores.
+- `src/scrapers/ve/bcv_scraper.rs` — refactor a `src/providers/ve/bcv.rs` implementando trait.
+- `src/models.rs` — `f64` → `Decimal`; separar dominio (`RawRate`) de DTO (`RateResponse`); derivar `IntoResponse` o usar `Json<T>` wrappers.
+- `src/app_state.rs` — añadir `PgPool`, `RedisConn`, `ProviderRegistry`; `Clone` requerido por `with_state`.
+- `src/v1/ve/bcv/mod.rs` — handlers reescritos como funciones Axum con extractors; leen DB/cache primero.
+- `src/v1/ve/sources.rs` — generalizar a `src/v1/sources.rs` (multi-país) y migrar a Axum.
+- `src/error.rs` — nuevo: `AppError` + `IntoResponse` impl con problem+json.
+- `Cargo.toml` — **remover** `actix-web`, `actix-cors`; **agregar** `axum`, `tower`, `tower-http`, `sqlx`, `redis`, `tokio-cron-scheduler`, `rust_decimal`, `utoipa`, `utoipa-axum`, `utoipa-swagger-ui`.
+- `docker-compose.yaml` — añadir `postgres:16` y `redis:7` con healthchecks.
+- Crear `migrations/` (sqlx CLI).
+- Crear `.env.example` con variables nuevas.
+
+---
+
+## Verificación end-to-end por fase
+
+| Fase | Cómo verificar |
+|---|---|
+| **1** | `docker compose up` → `curl /v1/ve/bcv/usd` devuelve `previous_rate`, `status`, `percent_difference` reales. Tests `cargo test --features integration`. |
+| **2** | Insertar provider con cron `0 16 * * THU`, esperar disparo; CSV de 1825 filas (5 años) importa < 5 min; `/history?from=...&to=...` devuelve serie. |
+| **3** | Crear usuario Free → 1001 requests → 429; checkout MercadoPago sandbox crea subscription Pro; `/v1/ar/bcra/usd` devuelve tasa real. |
+| **4** | Developer crea 10 subkeys con scope `["VE","CO"]`, una intenta `/v1/ar/...` → 403; revocar key → siguiente request → 401 en < 1s. |
+| **5** | Lighthouse mobile > 90; instalar app en device físico, recibir notificación push de alerta. |
+| **6** | `k6 run load.js` → p95 < 50ms en endpoint cacheado a 5k rps; Grafana muestra métricas; `/docs` muestra Swagger UI completo. |

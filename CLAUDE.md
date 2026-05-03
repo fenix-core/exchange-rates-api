@@ -1,0 +1,60 @@
+# exchange-rates-api
+
+API REST en Rust + Axum (planeado) / Actix-web (actual) para servir tasas de cambio multi-país (BCV, BCRA, Banrep, etc.) con persistencia, cache, scheduler, autenticación, planes de suscripción y webhooks.
+
+**Estado actual:** PoC con un solo proveedor (BCV Venezuela), stateless, scrapea HTML on-demand. Plan completo de evolución a SaaS en [`.ai/ROADMAP.md`](.ai/ROADMAP.md).
+
+## Documentación viva del proyecto
+
+Todo el contexto para asistencia IA vive en [`.ai/`](.ai/). **Empezar por [`.ai/README.md`](.ai/README.md)** — explica la estructura. El índice navegable está en [`.ai/context/MEMORY.md`](.ai/context/MEMORY.md).
+
+| Necesito | Archivo |
+|---|---|
+| Plan global del producto (qué y cuándo) | [`.ai/ROADMAP.md`](.ai/ROADMAP.md) |
+| Specs técnicas por área (cómo implementar) | [`.ai/specs/`](.ai/specs/) |
+| Estado actual del repo HOY | [`.ai/context/current-state.md`](.ai/context/current-state.md) |
+| Decisiones arquitectónicas congeladas | [`.ai/decisions/`](.ai/decisions/) |
+| Playbooks: agregar proveedor / endpoint / migración | [`.ai/playbooks/`](.ai/playbooks/) |
+
+## Skills externos (gestionados por `npx skills add`)
+
+Los skills viven canónicamente en [`.agents/skills/`](.agents/skills/) y Claude Code los descubre vía symlinks en [`.claude/skills/`](.claude/skills/). El estado está trackeado en `skills-lock.json` al root.
+
+| Skill | Cuándo invocar |
+|---|---|
+| [`rust-best-practices`](.agents/skills/rust-best-practices/SKILL.md) | Al escribir/refactorizar Rust (borrowing, error handling, performance, testing) |
+| [`postgresql-expert`](.agents/skills/postgresql-expert/SKILL.md) | Al diseñar schema, índices, queries complejas, EXPLAIN, replicación |
+
+Para agregar más: ver [`.ai/skills.md`](.ai/skills.md) — catálogo recomendado por fase con comandos exactos. Sintaxis general: `npx skills add <org>/<repo> --skill <name> --agent claude-code`.
+
+## Stack
+
+- **Lenguaje:** Rust 2021
+- **HTTP:** Axum 0.8 + Tower (migración pendiente desde Actix-web 4 — ver [ADR 0005](.ai/decisions/0005-framework-axum.md))
+- **DB:** PostgreSQL 16 + sqlx (planeado)
+- **Cache:** Redis 7 (planeado)
+- **Scheduler:** tokio-cron-scheduler (planeado)
+- **Decimal:** rust_decimal + NUMERIC(28,12) (obligatorio para money — ver [ADR 0002](.ai/decisions/0002-decimal-precision.md))
+- **API docs:** Swagger UI vía utoipa (planeado)
+- **Filtering:** RSQL para query params complejos (planeado)
+
+## Convenciones rápidas
+
+- **Idioma:** español en docs, inglés en código.
+- **Errores:** `thiserror` + `IntoResponse` Axum → respuestas RFC 7807 problem+json.
+- **Tests:** `#[sqlx::test]` con DB efímera por test.
+- **Decimal:** nunca `f64` para money. Siempre `rust_decimal::Decimal`.
+- **Validity rules:** declarativas en JSONB, no hardcoded ([ADR 0003](.ai/decisions/0003-validity-rule-jsonb.md)).
+- **Tablas:** PK `{tabla}_id` + `uuid` + `is_active` + `status` siempre, índices en FKs y columnas de filtrado ([ADR 0006](.ai/decisions/0006-table-convention.md)).
+- **Herramientas:** solo OSS, free-tier permanente o procesadores fee-transaccional. Sin trials ni SaaS paid ([ADR 0007](.ai/decisions/0007-only-free-tools.md)).
+- **Infra:** Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) + Docker Compose + **Traefik v3** + 2 replicas + zero-downtime via `docker-rollout`. Imágenes: **GHCR primary + Docker Hub mirror**. Ver [ADR 0008](.ai/decisions/0008-infrastructure.md) y [spec 14](.ai/specs/14-infrastructure.md).
+
+## Cómo correr
+
+```bash
+docker compose up         # cuando estén PG + Redis (Fase 1)
+cargo run                 # bind en :8181
+curl http://localhost:8181/v1/ve/bcv/usd
+```
+
+Variables de entorno en `.env` (ver `.env.example` cuando exista en Fase 1).

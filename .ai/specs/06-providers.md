@@ -1,0 +1,244 @@
+# Spec 06 — Providers (trait `ExchangeProvider`)
+
+## Filosofía
+
+Cada fuente (banco central, banco comercial, casa de cambio, exchange, agregador) implementa el trait `ExchangeProvider`. El núcleo del sistema (handlers, scheduler, importer) no conoce a las fuentes individuales — todo va por trait objects.
+
+**Agregar un proveedor nuevo = crear un módulo que implementa el trait + insertar fila en `providers`.** No requiere tocar handlers ni scheduler.
+
+## Layout
+
+```
+src/providers/
+├── mod.rs              # trait, registry, errores, tipos compartidos
+├── validity.rs         # motor declarativo de validity_rule
+├── ve/
+│   ├── mod.rs
+│   └── bcv.rs          # BCV (Banco Central de Venezuela)
+├── ar/
+│   ├── mod.rs
+│   └── bcra.rs         # BCRA (Banco Central de la República Argentina)
+├── co/
+│   └── banrep.rs
+├── mx/
+│   └── banxico.rs
+└── pe/
+    └── bcrp.rs
+```
+
+## Trait
+
+```rust
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+
+#[async_trait]
+pub trait ExchangeProvider: Send + Sync {
+    /// Metadata estática (NO hace I/O).
+    fn metadata(&self) -> ProviderMetadata;
+
+    /// Lista de monedas que este provider expone.
+    fn supported_currencies(&self) -> &[CurrencyCode];
+
+    /// Cron por defecto + timezone. Puede ser sobrescrito por DB.
+    fn schedule_hint(&self) -> ScheduleHint;
+
+    /// Obtiene tasas de la fuente (HTTP scrape, API, etc).
+    /// El scheduler envuelve esto con retry policy y locking.
+    async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError>;
+
+    /// Parsea un archivo en bulk (CSV/TSV/PSV/TXT) específico de la fuente.
+    /// Distintos providers pueden tener formatos distintos.
+    fn parse_bulk(&self, raw: BulkSource) -> Result<Vec<RawRate>, ProviderError>;
+
+    /// Calcula la ventana de validez de una tasa publicada.
+    /// La implementación default lee `validity_rule` de DB y aplica el motor genérico.
+    fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow {
+        ValidityWindow::immediate(published_at)
+    }
+}
+```
+
+## Tipos
+
+```rust
+pub struct ProviderMetadata {
+    pub code: String,                  // "ve_bcv"
+    pub name: String,                  // "Banco Central de Venezuela"
+    pub country_iso2: String,          // "VE"
+    pub kind: ProviderKind,
+    pub base_currency: CurrencyCode,   // "VES"
+    pub base_url: Option<String>,
+}
+
+pub struct ScheduleHint {
+    pub cron: String,                  // "0 16 * * THU,FRI"
+    pub timezone: String,              // "America/Caracas"
+}
+
+pub struct FetchContext {
+    pub now: DateTime<Utc>,
+    pub previous_hashes: HashMap<CurrencyCode, String>,  // para detectar "no cambió"
+    pub timeout: Duration,
+    pub user_agent: String,
+}
+
+pub struct RawRate {
+    pub currency: CurrencyCode,
+    pub rate: Decimal,
+    pub inverted_rate: Option<Decimal>,
+    pub published_at: DateTime<Utc>,
+    pub source_hash: String,
+    pub raw: serde_json::Value,        // payload original (HTML snippet, JSON crudo)
+}
+
+pub enum BulkSource {
+    File(PathBuf),
+    Stream(Box<dyn AsyncRead + Send + Unpin>),
+    InMemory(Vec<u8>),
+}
+
+pub struct ValidityWindow {
+    pub valid_from: DateTime<Utc>,
+    pub valid_until: Option<DateTime<Utc>>,
+}
+
+#[derive(thiserror::Error, Debug)]
+pub enum ProviderError {
+    #[error("network error: {0}")]
+    Network(#[from] reqwest::Error),
+    #[error("parse error: {0}")]
+    Parse(String),
+    #[error("rate not found in source")]
+    NotFound,
+    #[error("source returned no change since previous fetch")]
+    NoChange,
+    #[error("source rate-limited us")]
+    RateLimited { retry_after_s: u64 },
+    #[error("source schema changed unexpectedly")]
+    SchemaChanged(String),
+    #[error("invalid bulk file format: {0}")]
+    InvalidBulkFormat(String),
+}
+```
+
+## Registry
+
+```rust
+pub struct ProviderRegistry {
+    inner: Arc<HashMap<String, Arc<dyn ExchangeProvider>>>,
+}
+
+impl ProviderRegistry {
+    /// Bootstrap lee la tabla `providers` y registra solo los activos.
+    pub async fn bootstrap(db: &PgPool) -> Self {
+        let mut map: HashMap<String, Arc<dyn ExchangeProvider>> = HashMap::new();
+
+        // Cada implementación se compila en el binario y se registra explícitamente:
+        map.insert("ve_bcv".into(), Arc::new(ve::bcv::BcvProvider::new()));
+        map.insert("ar_bcra".into(), Arc::new(ar::bcra::BcraProvider::new()));
+        // ... etc
+
+        Self { inner: Arc::new(map) }
+    }
+
+    pub fn get(&self, code: &str) -> Option<Arc<dyn ExchangeProvider>> {
+        self.inner.get(code).cloned()
+    }
+
+    pub fn list_codes(&self) -> Vec<String> {
+        self.inner.keys().cloned().collect()
+    }
+}
+```
+
+## Retry policy (consumida por scheduler)
+
+`providers.retry_policy` JSONB:
+
+```json
+{
+  "max_attempts": 4,
+  "base_delay_s": 60,
+  "max_delay_s": 1800,
+  "jitter": true
+}
+```
+
+```rust
+pub struct RetryPolicy {
+    pub max_attempts: u32,
+    pub base_delay_s: u64,
+    pub max_delay_s: u64,
+    pub jitter: bool,
+}
+
+impl RetryPolicy {
+    pub fn delay_for_attempt(&self, attempt: u32) -> Duration {
+        let exp = self.base_delay_s.saturating_mul(2u64.pow(attempt - 1));
+        let capped = exp.min(self.max_delay_s);
+        let with_jitter = if self.jitter {
+            (capped as f64 * (0.5 + rand::random::<f64>() * 0.5)) as u64
+        } else { capped };
+        Duration::from_secs(with_jitter)
+    }
+}
+```
+
+## Ejemplo: implementación BCV
+
+```rust
+pub struct BcvProvider { client: reqwest::Client }
+
+#[async_trait]
+impl ExchangeProvider for BcvProvider {
+    fn metadata(&self) -> ProviderMetadata {
+        ProviderMetadata {
+            code: "ve_bcv".into(),
+            name: "Banco Central de Venezuela".into(),
+            country_iso2: "VE".into(),
+            kind: ProviderKind::CentralBank,
+            base_currency: "VES".into(),
+            base_url: Some("https://www.bcv.org.ve/".into()),
+        }
+    }
+
+    fn supported_currencies(&self) -> &[CurrencyCode] {
+        &["USD", "EUR", "CNY", "RUB", "TRY"]
+    }
+
+    fn schedule_hint(&self) -> ScheduleHint {
+        ScheduleHint {
+            cron: "0 16,16 * * THU,FRI".into(),  // jue/vie 16:00
+            timezone: "America/Caracas".into(),
+        }
+    }
+
+    async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
+        let html = self.client.get(self.metadata().base_url.unwrap())
+            .timeout(ctx.timeout)
+            .send().await?
+            .text().await?;
+        let doc = scraper::Html::parse_document(&html);
+        // ... parser CSS selectors ... → Vec<RawRate>
+    }
+
+    fn parse_bulk(&self, raw: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
+        // formato esperado: CSV con columnas: date,currency,rate
+        // ver spec 08-importer.md
+    }
+}
+```
+
+## Convenciones
+
+- **Codes:** `{country_iso2_lower}_{provider_short}`. Ej: `ve_bcv`, `ar_bcra`, `co_banrep`, `mx_banxico`.
+- Un provider **NO** decide si publica — sólo expone `fetch()`. La lógica de "es horario de fetch" la maneja el scheduler.
+- Un provider **NO** persiste — devuelve `Vec<RawRate>`. La capa de servicio decide qué hacer con los datos.
+- Un provider **NO** maneja cache — eso es transversal.
+- Si la fuente no cambió → devolver `Err(ProviderError::NoChange)` (no `Ok(vec![])`). Permite al scheduler distinguir.
+
+## Checklist para agregar un proveedor
+
+Ver [`playbooks/new-provider.md`](../playbooks/new-provider.md).

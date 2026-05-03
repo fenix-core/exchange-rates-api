@@ -1,0 +1,251 @@
+# Spec 13 — Reglas de dominio (validity windows)
+
+## Problema
+
+La tasa publicada por un proveedor **no siempre vale desde el momento de su publicación**. Cada país y fuente tiene reglas distintas. La más particular conocida es **Venezuela / BCV**:
+
+- **Jueves 16:00 (hora VE)**: BCV publica la tasa que estará vigente desde el **viernes 00:00** hasta el **lunes 07:59** (cubre vie/sab/dom y madrugada del lunes).
+- **Viernes 16:00 (hora VE)**: BCV publica la tasa que estará vigente desde el **lunes 08:00** hasta la **próxima publicación** (típicamente jueves 16:00 de la semana siguiente, salvo feriados).
+
+Otros casos similares:
+- Argentina BCRA publica diario hábil 13:00 ART; tasa vale ese mismo día hábil.
+- Costa Rica BCR publica diario 16:00 CR; tasa vale el día siguiente hábil.
+- Bolivia BCB tasa fija por períodos largos.
+
+**No queremos hardcodear esto.** Necesitamos un motor declarativo que interprete reglas almacenadas en `providers.validity_rule` (JSONB).
+
+## Schema declarativo
+
+`providers.validity_rule` es un JSONB con esta forma:
+
+```json
+{
+  "type": "publish_for_window",
+  "timezone": "America/Caracas",
+  "publish_windows": [
+    {
+      "publish_at": {"dow": "THU", "at": "16:00"},
+      "valid_from": {"dow": "FRI", "at": "00:00"},
+      "valid_until": {"dow": "MON", "at": "07:59:59"}
+    },
+    {
+      "publish_at": {"dow": "FRI", "at": "16:00"},
+      "valid_from": {"dow": "MON", "at": "08:00"},
+      "valid_until": {"next_publish": true}
+    }
+  ],
+  "holidays_calendar": "VE",
+  "holiday_behavior": "shift_forward"
+}
+```
+
+### Campos
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `type` | enum | `immediate`, `next_business_day`, `publish_for_window`, `fixed_period` |
+| `timezone` | IANA tz | Timezone de referencia para todas las horas |
+| `publish_windows[]` | array | Reglas; se elige la cuyo `publish_at` matchee el `published_at` |
+| `publish_windows[].publish_at` | DowAt | Cuándo se espera la publicación (matching) |
+| `publish_windows[].valid_from` | DowAt o offset | Cuándo empieza la vigencia |
+| `publish_windows[].valid_until` | DowAt o `{next_publish:true}` | Cuándo termina (opcional) |
+| `holidays_calendar` | string | Código del calendario en `holidays` |
+| `holiday_behavior` | enum | `shift_forward`, `shift_backward`, `skip` |
+
+### `DowAt`
+
+```json
+{"dow": "THU", "at": "16:00"}
+```
+
+`dow` ∈ `MON,TUE,WED,THU,FRI,SAT,SUN`. `at` en formato `HH:MM` o `HH:MM:SS`.
+
+Alternativa con offset relativo:
+
+```json
+{"days_after_publish": 1, "at": "08:00"}
+```
+
+## Tipos de regla
+
+### `immediate`
+
+Tasa vale desde `published_at` hasta la próxima publicación. Default si no hay regla.
+
+```json
+{"type": "immediate", "timezone": "UTC"}
+```
+
+### `next_business_day`
+
+Tasa publicada hoy vale el siguiente día hábil. Útil para BCR Costa Rica.
+
+```json
+{
+  "type": "next_business_day",
+  "timezone": "America/Costa_Rica",
+  "valid_from_at": "00:00",
+  "valid_until_at": "23:59:59",
+  "holidays_calendar": "CR"
+}
+```
+
+### `publish_for_window`
+
+El caso VE. Múltiples ventanas posibles según el día/hora de publicación.
+
+### `fixed_period`
+
+Tasa vale por X días o hasta una fecha específica. Útil para Bolivia, Cuba con tasas fijas.
+
+```json
+{
+  "type": "fixed_period",
+  "timezone": "America/La_Paz",
+  "duration_days": 30
+}
+```
+
+## Implementación del motor
+
+`src/providers/validity.rs`:
+
+```rust
+use chrono::{DateTime, Utc, Weekday, NaiveTime, TimeZone};
+use chrono_tz::Tz;
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ValidityRule {
+    Immediate(ImmediateRule),
+    NextBusinessDay(NextBusinessDayRule),
+    PublishForWindow(PublishForWindowRule),
+    FixedPeriod(FixedPeriodRule),
+}
+
+pub struct ValidityWindow {
+    pub valid_from: DateTime<Utc>,
+    pub valid_until: Option<DateTime<Utc>>,
+}
+
+impl ValidityRule {
+    pub fn compute_window(
+        &self,
+        published_at: DateTime<Utc>,
+        holidays: &HolidaysCalendar,
+    ) -> ValidityWindow {
+        match self {
+            ValidityRule::Immediate(_) => ValidityWindow {
+                valid_from: published_at,
+                valid_until: None,
+            },
+            ValidityRule::NextBusinessDay(r) => {
+                let local = r.tz().from_utc_datetime(&published_at.naive_utc());
+                let mut next = local.date_naive().succ_opt().unwrap();
+                while holidays.is_holiday(next) || is_weekend(next) {
+                    next = next.succ_opt().unwrap();
+                }
+                let from = r.tz().from_local_datetime(&next.and_time(r.valid_from_at)).unwrap();
+                let until = r.tz().from_local_datetime(&next.and_time(r.valid_until_at)).unwrap();
+                ValidityWindow {
+                    valid_from: from.with_timezone(&Utc),
+                    valid_until: Some(until.with_timezone(&Utc)),
+                }
+            }
+            ValidityRule::PublishForWindow(r) => {
+                let local = r.tz().from_utc_datetime(&published_at.naive_utc());
+                let weekday = local.weekday();
+                let time = local.time();
+                let window = r.publish_windows.iter()
+                    .find(|w| w.publish_at.matches(weekday, time))
+                    .expect("no matching publish window for published_at");
+                window.compute(local, &r.tz(), holidays)
+            }
+            ValidityRule::FixedPeriod(r) => ValidityWindow {
+                valid_from: published_at,
+                valid_until: Some(published_at + chrono::Duration::days(r.duration_days)),
+            },
+        }
+    }
+}
+```
+
+## Casos especiales: feriados
+
+Si dentro de la ventana `valid_from..valid_until` hay un feriado, el comportamiento depende de `holiday_behavior`:
+
+- `shift_forward`: extiende `valid_until` al siguiente día hábil.
+- `shift_backward`: corta `valid_until` al día hábil anterior (raro).
+- `skip`: no aplica — el feriado simplemente está dentro de la ventana, la tasa sigue vigente.
+
+Para Venezuela (BCV) la convención es **`shift_forward`**: si el lunes es feriado, la tasa publicada el viernes vale hasta el martes 07:59.
+
+## Ejemplos completos por país
+
+### Venezuela BCV
+
+```json
+{
+  "type": "publish_for_window",
+  "timezone": "America/Caracas",
+  "holidays_calendar": "VE",
+  "holiday_behavior": "shift_forward",
+  "publish_windows": [
+    {
+      "publish_at": {"dow": "THU", "at": "16:00"},
+      "valid_from": {"dow": "FRI", "at": "00:00"},
+      "valid_until": {"dow": "MON", "at": "07:59:59"}
+    },
+    {
+      "publish_at": {"dow": "FRI", "at": "16:00"},
+      "valid_from": {"dow": "MON", "at": "08:00"},
+      "valid_until": {"next_publish": true}
+    }
+  ]
+}
+```
+
+### Argentina BCRA
+
+```json
+{
+  "type": "immediate",
+  "timezone": "America/Argentina/Buenos_Aires",
+  "holidays_calendar": "AR"
+}
+```
+
+### Costa Rica BCR
+
+```json
+{
+  "type": "next_business_day",
+  "timezone": "America/Costa_Rica",
+  "valid_from_at": "00:00",
+  "valid_until_at": "23:59:59",
+  "holidays_calendar": "CR"
+}
+```
+
+### Bolivia BCB
+
+```json
+{
+  "type": "fixed_period",
+  "timezone": "America/La_Paz",
+  "duration_days": 30
+}
+```
+
+## Tests críticos
+
+- Publicación jueves 16:00 VE → `valid_from` = viernes 00:00 VE en UTC = `04:00 UTC`.
+- Publicación viernes 16:00 VE en semana con lunes feriado → `valid_from` = lunes 08:00 VE, `valid_until` extendido al martes 07:59.
+- Publicación inesperada miércoles 10:00 VE (corrección manual) → no matchea ningún window → fallback a `immediate`.
+- Cambio de horario verano/invierno → resolver con `chrono-tz` correctamente (UTC offset cambia).
+
+## Referencias
+
+- ADR de la decisión: [`decisions/0003-validity-rule-jsonb.md`](../decisions/0003-validity-rule-jsonb.md).
+- Uso por scheduler: [`07-scheduler.md`](07-scheduler.md).
+- Uso por importer: [`08-importer.md`](08-importer.md).
