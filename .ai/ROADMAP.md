@@ -100,148 +100,250 @@ Detalle en [`specs/05-cache.md`](specs/05-cache.md):
 
 ---
 
-## Fase 1 — Cimientos: persistencia + abstracción (Mes 1-2)
+> **Nota sobre el reordenamiento (2026-05-03):** la secuencia de fases se reordenó para priorizar **producto funcional gratis primero**, luego **canales de consumo (web + mobile con ads)** que generan ingresos antes de monetizar la API directamente, y finalmente la complejidad de **billing por capas** (limits → flat → ciclos → distribuidor → ad-free).
 
-**Objetivo:** convertir el scraper monolítico en arquitectura provider-based con persistencia y cache.
+## Fase 1 — Free functional API (Mes 1-3)
 
-### Tarea 0 — Migrar Actix-web → Axum (semana 1)
+**Objetivo:** API gratuita, sin límites, operativa y funcional. Foundation técnica completa SIN auth ni billing.
 
-**Razón:** Fase 1 va a reescribir todos los handlers de todas formas (provider trait, lectura DB/cache, decimal). Hacer el swap de framework en el mismo refactor cuesta ~15% extra; postergarlo a Fase 3+ multiplica por 5 el costo. Ver [ADR 0005](decisions/0005-framework-axum.md).
+### Tarea 0 — Migrar Actix-web → Axum ✅ COMPLETADO (2026-05-03)
 
-- Reemplazar `actix-web` + `actix-cors` por `axum` + `tower` + `tower-http` en `Cargo.toml`.
-- Reescribir `src/main.rs` con `tokio::main`, `Router`, `axum::serve`.
-- Migrar handlers existentes (`src/v1/root.rs`, `src/v1/ve/sources.rs`, `src/v1/ve/bcv/mod.rs`) a extractors Axum (`State`, `Path`, `Json`).
-- Implementar `IntoResponse` para el tipo de error futuro `AppError`.
-- Aplicar `tower-http` layers: `TraceLayer`, `CorsLayer`, `RequestId`, `Compression`, `Timeout`.
-- Verificar paridad funcional: `cargo run` + `curl /v1/ve/bcv/usd` devuelve mismo JSON.
-- **Bench rápido:** `wrk -t4 -c100 -d10s http://localhost:8181/v1/ve/bcv/usd` para confirmar throughput aceptable.
+Ver [ADR 0005](decisions/0005-framework-axum.md). Estado: handlers migrados, `cargo build` limpio, scraping funcional. Detalles técnicos consolidados en commit dedicado.
 
-### Tarea 1 — Resto de Fase 1 (semanas 2-8)
+### Tarea 1 — Persistencia + abstracción de proveedores
 
 **Entregables:**
 - `src/providers/mod.rs` — trait `ExchangeProvider`, `ProviderRegistry`, errores tipados.
 - `src/providers/ve/bcv.rs` — refactor de `src/scrapers/ve/bcv_scraper.rs` implementando el trait.
-- `src/db/mod.rs` con `sqlx::PgPool`; migraciones en `migrations/` (countries, currencies, providers, rates, rate_fetch_attempts).
+- `src/db/mod.rs` con `sqlx::PgPool`; migraciones iniciales (countries, currencies, providers, rates, rate_fetch_attempts).
 - `src/cache/mod.rs` con `redis::aio::ConnectionManager`.
 - `src/repository/rates_repo.rs` — `insert_rate`, `latest_rate`, `previous_rate`, `history_range`.
 - `src/services/rate_service.rs` — calcula `previous_rate`, `percent_difference`, `amount_difference`, `status` reales.
-- `docker-compose.yaml`: añadir `postgres:16` y `redis:7` con healthchecks y volúmenes.
+- `docker-compose.yaml`: añadir `postgres:16` y `redis:7` con healthchecks.
 - Migrar `f64` → `rust_decimal::Decimal` en `src/models.rs`.
-- Refactor handlers BCV (`src/v1/ve/bcv/mod.rs`): leer DB/cache primero, scrape solo si fallback.
+- Refactor handlers BCV: leer DB/cache primero, scrape solo si fallback.
 - Seeds: BCV + monedas USD/EUR/CNY/RUB/TRY + país VE.
 
-**Specs relevantes:** [01-framework](specs/01-framework.md), [02-database](specs/02-database.md), [03-orm](specs/03-orm.md), [04-rest-api](specs/04-rest-api.md), [05-cache](specs/05-cache.md), [06-providers](specs/06-providers.md).
-
-**Requisitos cubiertos:** 1, 2, 5, 6.
-
-**Verificación:** `GET /v1/ve/bcv/usd` retorna `previous_rate` y `status` reales; `docker compose up` levanta los 3 servicios; tests integración con `sqlx::test`.
-
----
-
-## Fase 2 — Scheduler, retries e importador histórico (Mes 3-4)
-
-**Objetivo:** automatizar captura, soportar regla VE, cargar histórico masivo.
+### Tarea 2 — Scheduler, retries e importador histórico
 
 **Entregables:**
-- `src/scheduler/mod.rs` con `tokio-cron-scheduler` (feature flag `SCHEDULER_ENABLED`).
-- `src/scheduler/job.rs` — wrapper genérico que aplica `retry_policy`, registra en `rate_fetch_attempts`.
-- `src/providers/validity.rs` — motor declarativo de `validity_rule`.
-- `src/importer/mod.rs` — parser unificado CSV/TSV/PSV/TXT (`csv` crate con `Reader::with_delimiter`).
-- Endpoints admin: `POST /admin/providers/{code}/import` (multipart streaming), `GET /admin/imports/{id}`.
+- `src/scheduler/mod.rs` con `tokio-cron-scheduler`.
+- `src/scheduler/job.rs` — wrapper que aplica `retry_policy`, registra en `rate_fetch_attempts`.
+- `src/providers/validity.rs` — motor declarativo de `validity_rule` (regla VE jueves/viernes).
+- `src/importer/mod.rs` — parser unificado CSV/TSV/PSV/TXT.
+- Endpoints admin: `POST /admin/providers/{code}/import`, `GET /admin/imports/{id}`.
 - CLI binario opcional `src/bin/importer.rs` para imports offline.
 - Endpoint público: `GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=`.
 - Tabla `holidays` + seeds VE.
 
-**Specs relevantes:** [07-scheduler](specs/07-scheduler.md), [08-importer](specs/08-importer.md), [13-domain-rules](specs/13-domain-rules.md).
+### Tarea 3 — Multi-país (expansión geográfica)
 
-**Requisitos cubiertos:** 3, 4, 7, 12, 13.
+- Nuevos providers (al menos 3 implementados): AR (BCRA), CO (Banrep), MX (Banxico), PE (BCRP), CL (BCCh).
+- Generalizar rutas a `/v1/{country_iso2}/{provider_code}/{currency}` (parametrizado).
+- Catalogar países en tabla `countries`, providers en `providers`.
 
-**Verificación:** scheduler dispara fetch BCV jue/vie 16:00 VE; tasa publicada jueves marca `valid_until = lunes 07:59`; import CSV con 5 años de histórico < 5 min.
+**Specs relevantes:** [01-framework](specs/01-framework.md), [02-database](specs/02-database.md), [03-orm](specs/03-orm.md), [04-rest-api](specs/04-rest-api.md), [05-cache](specs/05-cache.md), [06-providers](specs/06-providers.md), [07-scheduler](specs/07-scheduler.md), [08-importer](specs/08-importer.md), [13-domain-rules](specs/13-domain-rules.md).
+
+**Requisitos cubiertos:** 1, 2, 3, 4, 5, 6, 7, 12, 13.
+
+**Verificación:**
+- `GET /v1/ve/bcv/usd` retorna tasa con `previous_rate`, `status`, `percent_difference` reales.
+- Scheduler dispara fetch BCV jue/vie 16:00 VE; tasa publicada jueves marca `valid_until = lunes 07:59`.
+- Import CSV con 5 años de histórico < 5 min.
+- ≥3 países activos con scheduler propio.
+- `/history?from=...&to=...` devuelve serie correcta.
+
+**Estado al cierre de Fase 1:** API completamente funcional, sin restricciones, abierta al público.
 
 ---
 
-## Fase 3 — Auth, planes, quotas y multi-país (Mes 5-6)
+## Fase 2 — Web frontend con publicidad (Mes 3-5, repo separado)
 
-**Objetivo:** monetización básica + expansión geográfica.
+**Objetivo:** canal de consumo masivo + primera línea de revenue (ads). Construido en repo separado `exchange-rates-web` que consume la API pública.
+
+**Entregables (repo `exchange-rates-web`):**
+- Stack: Next.js 14+ (App Router) o Leptos (si se quiere mantener Rust full-stack).
+- Landing page con SEO optimizado (sitemap dinámico, OG tags, schema.org `ExchangeRateSpecification`).
+- Dashboard de tasas con gráficos históricos (`chart.js` o `plotly`).
+- Calculadora de conversión interactiva.
+- Comparativa entre fuentes (BCV vs paralelo, BCV vs USDT, etc.).
+- Integración **AdSense / Ezoic** desde el día 1 (cero setup en este momento desde código rust).
+- Endpoint en API: `GET /v1/public/widget/{country}/{provider}` optimizado (CDN-friendly, ETag).
+- Hosting: Cloudflare Pages (free tier permanente) o Vercel free tier.
+
+**Requisitos cubiertos:** 10 (parcial — solo web, mobile en Fase 3).
+
+**Verificación:**
+- Lighthouse mobile > 90 en landing.
+- Widget embebible con 1 línea de `<iframe>`.
+- Primer dollar de revenue por ads (incluso $1 valida el funnel).
+- Tráfico orgánico medido en GA4 / Plausible / Cloudflare Analytics.
+
+---
+
+## Fase 3 — Mobile app con publicidad (Mes 4-6, repo separado, paralelo con Fase 2 final)
+
+**Objetivo:** segundo canal de consumo + segunda línea de revenue por ads. Repo separado `exchange-rates-mobile`.
+
+**Entregables (repo `exchange-rates-mobile`):**
+- Stack: **Flutter** (cross-platform, time-to-market óptimo).
+- Pantalla principal: cotizaciones del día (BCV USD, EUR, paralelo, etc.).
+- Widget home screen Android/iOS con tasa actual.
+- Calculadora de conversión.
+- Histórico (últimos 30/90/365 días) con gráfico.
+- Integración **AdMob**: banner persistente + intersticial cada N sesiones.
+- Sin auth en esta fase (consume API pública).
+- Distribución: Play Store + App Store + AAB/APK directo (LATAM).
+
+**Requisitos cubiertos:** 10 (completo: web + mobile con ads).
+
+**Verificación:**
+- App publicada en TestFlight + Play Internal.
+- AdMob aprobado y mostrando ads.
+- Primer revenue mobile (eCPM medido).
+
+---
+
+## Fase 4 — Auth + límites + trials (Mes 6-8)
+
+**Objetivo:** identificación de usuarios + cuotas configurables. **Esta fase introduce auth pero NO billing aún** — todo sigue siendo gratis con límites razonables.
 
 **Entregables:**
-- `src/auth/mod.rs` — JWT con `jsonwebtoken`; hashing con `argon2`.
-- `src/auth/api_key.rs` — `prefix_secret`, hash SHA-256, lookup O(1) por prefix.
-- Extractors Axum + tower layers: `AuthApiKey`, `UserAuth` (JWT), `QuotaGuard` (middleware function).
+- `src/auth/mod.rs` — JWT con `jsonwebtoken`; hashing con `argon2` (self-hosted, ver [ADR 0007](decisions/0007-only-free-tools.md)).
+- `src/auth/api_key.rs` — formato `xrk_live_<prefix>_<secret>`, hash SHA-256, lookup O(1) por prefix.
+- Extractors Axum: `AuthApiKey`, `UserAuth` (JWT).
 - Endpoints: `POST /auth/register|login|refresh`, `GET/POST/DELETE /me/keys`, `GET /me/usage`.
-- Integración Stripe **y** MercadoPago en `src/billing/`.
-- Nuevos providers: AR (BCRA), CO (Banrep), MX (Banxico), PE (BCRP), CL (BCCh) — al menos 3.
-- Estructura de rutas generalizada: `/v1/{country_iso2}/{provider_code}/{currency}`.
+- **Sistema de límites configurable** (en DB, modificable por admin):
+  - Por usuario, por API key, por IP (rate limit pre-auth con `tower_governor`).
+  - Daily quota (req/día) y monthly quota (req/mes), ambos configurables.
+  - Trial expiry (días) configurable — usuarios nuevos tienen N días de uso "ilimitado" antes de caer al límite gratis.
+- Middleware `QuotaGuard` — INCR Redis → si excede, devuelve 429 con `Retry-After`.
+- Plan único activo: **Free** (con quota configurable, ej. 1k req/mes).
 
-**Specs relevantes:** [09-auth](specs/09-auth.md), [10-billing](specs/10-billing.md), [04-rest-api](specs/04-rest-api.md).
+**Specs relevantes:** [09-auth](specs/09-auth.md), [04-rest-api](specs/04-rest-api.md).
 
-**Requisitos cubiertos:** 1 (extensión a más países), 8 (Free + Pro).
+**Requisitos cubiertos:** 4 (parcial — tracking de uso, sin paid plan aún).
 
-**Verificación:** Free recibe 429 al pasar quota; Pro ilimitado; ≥4 países activos; checkout sandbox crea suscripción.
+**Verificación:**
+- Usuario Free sin trial expirado → req ilimitadas durante el período trial.
+- Usuario Free con trial expirado → 1001 requests → 429.
+- Web/mobile siguen consumiendo API sin auth (endpoints públicos cacheados se mantienen abiertos para no romper UX).
 
 ---
 
-## Fase 4 — Developer License, plugins y webhooks (Mes 7-8)
+## Fase 5 — Plan pago igualitario (Mes 8-9)
 
-**Objetivo:** habilitar reventa B2B y canales de distribución externos.
+**Objetivo:** primer revenue de suscripciones API. **Un solo precio para todos los usuarios** (sin distinción dev/end-user todavía).
 
 **Entregables:**
-- `src/licenses/mod.rs` — Developer License: emite/revoca subkeys, scope geográfico, límite de subkeys.
-- Endpoints `/me/license/keys` (CRUD), `/me/license/usage` (desagregado por subkey).
-- `src/plugins/mod.rs` — `POST /plugins/{shopify|prestashop}/activate` valida `purchase_token`.
-- Plugin PrestaShop (módulo PHP en repo separado `exchange-rates-prestashop`).
-- Plugin Shopify (app Node/Remix en repo separado `exchange-rates-shopify`).
-- `src/webhooks/mod.rs` — registro, firma HMAC-SHA256, reintentos con backoff, dead-letter.
-- Eventos: `rate.updated`, `rate.threshold_crossed`, `provider.fetch_failed`.
+- Tabla `plans` con dos entradas: `free` (limited) y `pro` (ilimitado fair-use).
+- Tabla `subscriptions` + flujo de checkout.
+- Integración **Stripe** (USD global) + **MercadoPago** (LATAM/VE).
+- Webhook receivers: `POST /webhooks/stripe`, `POST /webhooks/mercadopago` con idempotencia.
+- Endpoints: `POST /me/subscription/checkout`, `POST /me/subscription/cancel`, `GET /me/subscription`.
+- Plan **Pro** (precio único, ej. $5/mes) — desbloquea uso ilimitado fair-use, sin límite geográfico (cualquier país soportado).
+- Cron diario: `subscriptions.status=past_due` → grace period 3 días → downgrade a Free automático.
 
-**Specs relevantes:** [10-billing](specs/10-billing.md), [11-webhooks](specs/11-webhooks.md).
+**Specs relevantes:** [10-billing](specs/10-billing.md).
 
-**Requisitos cubiertos:** 8 (Developer License), 9 (plugins).
+**Requisitos cubiertos:** 8 (parcial — solo Free + Pro flat).
 
-**Verificación:** Developer crea 10 subkeys con scope `["VE","CO"]`, una intenta `/v1/ar/...` → 403; revocación propaga a Redis < 1s; webhook firma HMAC verificable.
-
----
-
-## Fase 5 — Frontend web, mobile y publicidad (Mes 9-10)
-
-**Objetivo:** canales de consumo masivo + monetización por ads.
-
-**Entregables (repos separados):**
-- **Web** (Next.js o Leptos): landing, dashboard, gráficos históricos, calculadora, comparativa entre fuentes. AdSense / Ezoic; flag `ad_free` por usuario pagado.
-- **Mobile** (Flutter recomendado): widget home screen, notificaciones push (FCM) suscritas a `alert_rules`, AdMob, IAP para versión sin ads.
-- Endpoint `GET /v1/public/widget/{country}/{provider}` optimizado (CDN-friendly, ETag).
-- SEO: sitemap dinámico, OG tags, schema.org `ExchangeRateSpecification`.
-
-**Requisitos cubiertos:** 10.
-
-**Verificación:** Lighthouse > 90; app en TestFlight + Play Internal; widget embebible con 1 línea de `<iframe>`.
+**Verificación:**
+- Checkout MercadoPago sandbox crea subscription.
+- Usuario Pro consume sin tope.
+- Webhook duplicado es procesado idempotentemente.
 
 ---
 
-## Fase 6 — Monetización avanzada, observabilidad y hardening (Mes 11-12)
+## Fase 6 — Descuentos por ciclo de facturación (Mes 9-10)
 
-**Objetivo:** consolidar ingresos diversificados + producción robusta.
+**Objetivo:** mejorar conversión y cash flow vía planes prepagos con descuento.
 
-**Entregables técnicos:**
-- Observabilidad: `tracing` + OpenTelemetry → Grafana/Loki/Tempo; métricas Prometheus vía `axum-prometheus` + `tower-http::trace::TraceLayer`.
-- Rate limiting global pre-auth con `tower_governor` (Tower layer).
-- Cloudflare DNS + proxy mode (DDoS gratis); HSTS, CSP estrictas via Traefik middleware.
-- Backup diario PG + Redis a host externo via rsync (sin object storage por ahora; ver [ADR 0008](decisions/0008-infrastructure.md)).
-- Tests de carga con `k6` (objetivo: 5k req/s endpoint cacheado).
-- API `/v2` con breaking changes (e.g., rates como decimal string).
-- Documentación: `utoipa` → OpenAPI + Swagger UI en `/docs`.
-- Status page público.
+**Entregables:**
+- Extender `plans` o `subscriptions` con campo `billing_cycle` ENUM (`monthly`, `quarterly`, `semiannual`, `annual`).
+- Lógica de descuento sobre tarifa base de end-user:
+  - Mensual: 0% (precio base)
+  - Trimestral: 10% off (cobro único cada 3 meses)
+  - Semestral: 15% off (cobro único cada 6 meses)
+  - Anual: 20% off (cobro único anual)
+- Checkout UI muestra los 4 ciclos con savings calculados ("ahorrá $12 con plan anual").
+- Stripe/MercadoPago configurados con los 4 price IDs por moneda.
+- Default sugerido en checkout: **semestral** (ver [`context/financial-projections.md`](context/financial-projections.md) sección "Recomendación operativa").
 
-**Entregables negocio:**
-- Lanzamiento de ≥3 nuevas líneas de monetización (ver siguiente sección).
-- Programa de afiliados con tracking en `referrals`.
-- Bot Telegram/Discord (`teloxide`) para alertas premium.
+**Specs relevantes:** [10-billing](specs/10-billing.md), [`context/financial-projections.md`](context/financial-projections.md).
 
-**Specs relevantes:** [12-observability](specs/12-observability.md).
+**Requisitos cubiertos:** 8 (extensión — Free + Pro mensual/trimestral/semestral/anual).
 
-**Requisitos cubiertos:** 11 + hardening.
+**Verificación:**
+- Usuario contrata anual → Stripe cobra precio descontado upfront → subscription `ends_at = now + 12 months`.
+- Cancelación al medio ciclo: refund prorrateado o no refund (según política decidida).
 
-**Verificación:** SLO 99.9% medido; OpenAPI público; ≥3 streams adicionales generando ingresos > 0.
+---
+
+## Fase 7 — Tarifa distribuidor / desarrollador con mínimo de licencias (Mes 10-12)
+
+**Objetivo:** habilitar canal B2B donde devs/distribuidores compran volumen y obtienen descuento adicional.
+
+**Entregables:**
+- Tabla `developer_licenses` con scope geográfico, `min_licenses` (config global, ej. 3 o 5).
+- **Regla:** para acceder a tarifa Developer (descuento sobre Pro), el usuario debe contratar **mínimo N licencias activas** simultáneamente. Configurable vía env o tabla `settings`.
+- Tabla `licensed_keys` — subkeys emitidas por el dev a sus clientes.
+- Endpoints: `/me/license/keys` (CRUD), `/me/license/usage` (uso desagregado por subkey), `/me/license/clients` (gestión de clientes).
+- Discount escalonado opcional: 3-9 licencias = 5% off Pro, 10-49 = 15% off, 50+ = 25% off (configurable).
+- Billing agregado: el dev paga, las subkeys consumen del bucket compartido (o cada una con su propio sub-bucket).
+
+**Specs relevantes:** [10-billing](specs/10-billing.md) sección "Developer License".
+
+**Requisitos cubiertos:** 8 (Developer License completo).
+
+**Verificación:**
+- Usuario con 2 licencias intenta upgrade a Developer → bloqueado, mensaje "necesitás mínimo 3 licencias".
+- Usuario con 5 licencias → Developer pricing aplicado, descuento visible.
+- Revocar subkey → siguiente request con esa key → 401 en < 1s (cache invalidada).
+
+---
+
+## Fase 8 — App pago sin publicidad + extras (Mes 12+)
+
+**Objetivo:** monetización adicional para usuarios mobile premium + features de plataforma.
+
+**Entregables:**
+- **App pago sin ads:** in-app purchase Flutter (one-time $1.99 o $0.99/mes). Flag `ad_free=true` en cuenta sincroniza estado en backend.
+- Versión web pago sin ads: misma lógica vía web subscription.
+- **Plugins** (Shopify, PrestaShop, WooCommerce) — repos separados consumiendo API con `plugin_keys` (sin suscripción API, pago va al marketplace).
+- **Webhooks/alerts** para clientes Pro/Developer:
+  - `rate.updated`, `rate.threshold_crossed` (alert rules), `provider.fetch_failed`.
+  - Firma HMAC-SHA256, reintentos con backoff, dead-letter queue.
+- **Observabilidad completa:** `tracing` + OpenTelemetry → Grafana/Loki/Tempo; métricas Prometheus vía `axum-prometheus`.
+- Rate limiting global pre-auth con `tower_governor`.
+- Status page público (Upptime).
+- API `/v2` con breaking changes (rates como decimal string).
+- Swagger UI en `/docs` (utoipa).
+
+**Specs relevantes:** [10-billing](specs/10-billing.md), [11-webhooks](specs/11-webhooks.md), [12-observability](specs/12-observability.md).
+
+**Requisitos cubiertos:** 9 (plugins), 11 (extras de monetización), hardening.
+
+**Verificación:**
+- IAP móvil sandbox aprobado, flag `ad_free` propaga al backend.
+- Plugin Shopify de prueba consume tasa BCV.
+- Webhook firma HMAC verificable.
+- SLO 99.9% medido, Grafana muestra métricas, `/docs` Swagger UI completo.
+
+---
+
+## Resumen visual de fases
+
+| Fase | Mes | Foco | Genera revenue |
+|---|---|---|---|
+| 1 | 1-3 | API libre funcional (free, sin auth) | ❌ Solo costos |
+| 2 | 3-5 | Web frontend + ads | ✅ Ad revenue web |
+| 3 | 4-6 | Mobile app + ads (paralelo Fase 2) | ✅ Ad revenue mobile |
+| 4 | 6-8 | Auth + límites configurables + trials | ❌ (preparación) |
+| 5 | 8-9 | Plan Pro flat (precio único) | ✅ Subscriptions API |
+| 6 | 9-10 | Descuentos trimestral/semestral/anual | ✅ Mejor cash flow |
+| 7 | 10-12 | Developer/Distribuidor con min licencias | ✅ B2B revenue |
+| 8 | 12+ | App ad-free + plugins + webhooks + obs | ✅ Múltiples streams |
 
 ---
 

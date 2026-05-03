@@ -40,7 +40,11 @@ Para agregar más: ver [`.ai/skills.md`](.ai/skills.md) — catálogo recomendad
 
 ## Convenciones rápidas
 
-- **Idioma:** español en docs, inglés en código.
+- **Idioma:** ver [ADR 0009](.ai/decisions/0009-code-conventions.md). Resumen:
+  - Código (identificadores, comentarios, log/error técnicos) → **inglés siempre**.
+  - Docs en `.ai/` (specs, ADRs, playbooks, roadmap) → **español**.
+  - Excepción: nombres propios (BCV, BCRA, VES, etc.) sin traducir.
+- **Naming:** descriptivo (`index` no `i`, `currencies` no `arr`). Ver ADR 0009.
 - **Errores:** `thiserror` + `IntoResponse` Axum → respuestas RFC 7807 problem+json.
 - **Tests:** `#[sqlx::test]` con DB efímera por test.
 - **Decimal:** nunca `f64` para money. Siempre `rust_decimal::Decimal`.

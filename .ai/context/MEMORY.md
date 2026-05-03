@@ -74,6 +74,7 @@
 - **Convención de tablas:** PK `{tabla}_id` + `uuid` + `is_active` + `status` + timestamps en TODA tabla. Índices en cada FK + columnas de filtrado. Ver [`../decisions/0006-table-convention.md`](../decisions/0006-table-convention.md).
 - **Política de herramientas:** solo OSS, free-tier permanente o procesadores fee-transaccional. Excluidos: Clerk, Auth0, Datadog, Sentry SaaS, etc. Ver [`../decisions/0007-only-free-tools.md`](../decisions/0007-only-free-tools.md).
 - **Infraestructura:** Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) + Docker Compose + **Traefik v3** + 2 replicas API + zero-downtime via `docker-rollout`. Registry **GHCR primary + Docker Hub mirror** (CI dual-push). Ver [`../decisions/0008-infrastructure.md`](../decisions/0008-infrastructure.md) y [`../specs/14-infrastructure.md`](../specs/14-infrastructure.md).
+- **Convenciones código:** identificadores + comentarios + logs en **inglés**. Naming **descriptivo** (`index` > `i`, `currencies` > `arr`). Excepción: nombres propios (BCV, BCRA, VES). Docs en `.ai/` en español. READMEs mínimos. Ver [`../decisions/0009-code-conventions.md`](../decisions/0009-code-conventions.md).
 
 ## Convenciones rápidas
 

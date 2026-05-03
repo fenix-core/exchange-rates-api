@@ -63,7 +63,7 @@ exchange-rates-api/
 2. **Verificar `current-state.md`** antes de asumir qué existe — el roadmap describe lo planeado, no lo construido.
 3. **Usar las specs como contrato** — si una spec dice "siempre `Decimal`, nunca `f64`", aplicar sin negociar.
 4. **Invocar skills cuando aplique** — `rust-best-practices` para código Rust, `postgresql-expert` para SQL/schema.
-5. **Idioma:** docs en español, código y nombres en inglés.
+5. **Idioma:** docs en español, código (identificadores + comentarios + logs) en inglés. Naming descriptivo. Detalle en [ADR 0009](decisions/0009-code-conventions.md).
 
 ## Para tareas comunes
 
@@ -85,4 +85,5 @@ exchange-rates-api/
 - Convención de tablas: PK `{tabla}_id` + `uuid` + `is_active` + `status` + indexes en FKs y filtros ([ADR 0006](decisions/0006-table-convention.md))
 - Política de herramientas: solo OSS o free-tier permanente; sin trials ni paid SaaS ([ADR 0007](decisions/0007-only-free-tools.md))
 - Infraestructura: Contabo Cloud VPS 20 + Cloudflare (registrar/DNS/R2) + Docker Compose + **Traefik v3** + 2 replicas + zero-downtime. Registry **GHCR primary + Docker Hub mirror** ([ADR 0008](decisions/0008-infrastructure.md), [spec 14](specs/14-infrastructure.md))
+- Convenciones de código: inglés en código + comentarios, docs en español, naming descriptivo, README mínimo ([ADR 0009](decisions/0009-code-conventions.md))
 - Skills externos: instalar con `npx skills add`, viven en `.agents/skills/` — catálogo recomendado en [`skills.md`](skills.md)
