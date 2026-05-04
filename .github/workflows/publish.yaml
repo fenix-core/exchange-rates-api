@@ -94,6 +94,9 @@ jobs:
         context: .
         file: ./alpine.Dockerfile
         push: true
+        build-args: |
+          BUILD_VERSION=${{ github.event.release.tag_name }}
+          BUILD_DATE=${{ github.event.release.published_at }}
         tags: |
           ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:alpine
           ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:${{ github.ref_name }}-alpine
@@ -126,6 +129,9 @@ jobs:
         context: .
         file: ./debian.Dockerfile
         push: true
+        build-args: |
+          BUILD_VERSION=${{ github.event.release.tag_name }}
+          BUILD_DATE=${{ github.event.release.published_at }}
         tags: |
           ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:latest
           ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:${{ github.ref_name }}

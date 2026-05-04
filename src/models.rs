@@ -6,6 +6,7 @@ use serde::{Serialize, Deserialize};
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct ApiInfoResponse {
 	pub version: String,
+	pub version_date: String,
 	pub available_routes: Vec<String>,
 	pub timestamp: String,
 }
