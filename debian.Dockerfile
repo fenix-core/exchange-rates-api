@@ -1,6 +1,9 @@
 # Build stage
 FROM rust:1.88.0-slim-bookworm AS builder
 
+ARG BUILD_VERSION "0.0.1"
+ARG BUILD_DATE "2026-04-01T00:00:00Z"
+
 WORKDIR /app
 
 # Copy Cargo.toml and Cargo.lock to cache dependencies.
@@ -31,6 +34,7 @@ LABEL description="API RESTful for exchange rate queries"
 
 # The argument should be duplicated at this stage
 ARG BUILD_VERSION "0.0.1"
+ARG BUILD_DATE "2026-04-01T00:00:00Z"
 
 ENV \
 	RUST_LOG="info" \
@@ -38,6 +42,7 @@ ENV \
 	# separated by commas "google.com, amazon.com, azure.com"
 	ALLOWED_ORIGINS="*" \
 	VERSION=${BUILD_VERSION} \
+	VERSION_DATE=${BUILD_DATE} \
 	TZ="Europe/Berlin"
 
 EXPOSE ${PORT}
