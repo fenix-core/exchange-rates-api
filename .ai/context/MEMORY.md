@@ -9,6 +9,7 @@
 3. [`current-state.md`](current-state.md) — qué existe HOY en el repo (a diferencia de lo planeado).
 4. [`../ROADMAP.md`](../ROADMAP.md) — qué se construye y cuándo.
 5. [`../specs/00-overview.md`](../specs/00-overview.md) — índice de specs técnicas.
+6. [`../playbooks/working-with-claude.md`](../playbooks/working-with-claude.md) — reglas operativas para sesiones IA productivas.
 6. [`../skills.md`](../skills.md) — catálogo de skills externos a instalar por fase.
 
 ## Por situación

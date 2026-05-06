@@ -1,5 +1,7 @@
 # ADR 0001 — Stack tecnológico
 
+> ADR = **Architectural Decision Record**. Documento inmutable que registra una decisión arquitectónica del proyecto y su rationale. Ver [`.ai/decisions/`](../decisions/) para la lista completa.
+
 - **Status:** Aceptado
 - **Fecha:** 2026-05-02
 - **Decisión por:** Edwin (owner del proyecto)
