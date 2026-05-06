@@ -25,6 +25,7 @@ Esta carpeta contiene la documentación específica del proyecto que asiste a de
 │   └── 01..13-*.md
 │
 ├── playbooks/         ← Checklists para tareas recurrentes
+│   ├── working-with-claude.md  ← Meta-playbook para sesiones IA productivas
 │   ├── new-provider.md
 │   ├── new-endpoint.md
 │   └── new-migration.md

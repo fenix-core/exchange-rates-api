@@ -14,7 +14,8 @@ Todo el contexto para asistencia IA vive en [`.ai/`](.ai/). **Empezar por [`.ai/
 | Specs técnicas por área (cómo implementar) | [`.ai/specs/`](.ai/specs/) |
 | Estado actual del repo HOY | [`.ai/context/current-state.md`](.ai/context/current-state.md) |
 | Decisiones arquitectónicas congeladas | [`.ai/decisions/`](.ai/decisions/) |
-| Playbooks: agregar proveedor / endpoint / migración | [`.ai/playbooks/`](.ai/playbooks/) |
+| Playbooks: agregar proveedor / endpoint / migración / trabajar con IA | [`.ai/playbooks/`](.ai/playbooks/) |
+| Prompt copy-paste para arrancar sesión nueva | [`.ai/prompts/session-bootstrap.md`](.ai/prompts/session-bootstrap.md) |
 
 ## Skills externos (gestionados por `npx skills add`)
 
