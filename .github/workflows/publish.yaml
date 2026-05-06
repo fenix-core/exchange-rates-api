@@ -7,6 +7,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always # Setup Cargo output
+  DOCKER_HUB_REGISTRY: ${{ vars.DOCKER_HUB_REGISTRY || 'docker.io' }}
+  DOCKER_HUB_REPOSITORY: ${{ vars.DOCKER_HUB_REPOSITORY || format('{0}/exchange-rates-api', vars.DOCKER_HUB_USERNAME) }}
 
 jobs:
   build-and-test:
@@ -49,8 +51,8 @@ jobs:
 
 
   # Check secrets to push image in docker hub registry
-  check-docker-secrets:
-    name: Check if docker hub registry information was set on secrets
+  check-secrets-dhr:
+    name: Check if Docker Hub registry information was set on secrets
     needs:
       - build-and-test
     runs-on: ubuntu-latest
@@ -59,23 +61,23 @@ jobs:
     steps:
       - id: check_secret_job
         run: |
-          if [[ "${{ secrets.DOCKER_USERNAME }}" != "" && \
-                "${{ secrets.DOCKER_TOKEN }}" != "" ]]; \
+          if [[ "${{ vars.DOCKER_HUB_USERNAME }}" != "" && \
+                "${{ secrets.DOCKER_HUB_TOKEN }}" != "" ]]; \
           then
-            echo "Secrets to use a container registry are configured in the repo"
+            echo "Secrets/Variables to use a container registry are configured in the repo"
             echo "is_have_secrets=true" >> $GITHUB_OUTPUT
           else
-            echo "Secrets to use a container registry were not configured in the repo"
+            echo "Secrets/Variables to use a container registry were not configured in the repo"
             echo "is_have_secrets=false" >> $GITHUB_OUTPUT
           fi
 
 
-  build-docker-alpine:
-    name: Build docker Alpine image
+  push-alpine-image-dhr:
+    name: Build and push docker Alpine image
     needs:
-      - check-docker-secrets
+      - check-secrets-dhr
     # Skip step based on secret
-    if: needs.check-docker-secrets.outputs.is_have_secrets == 'true'
+    if: needs.check-secrets-dhr.outputs.is_have_secrets == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -88,14 +90,18 @@ jobs:
       - name: Check out the repo
         uses: actions/checkout@v6
 
+      - name: Push to docker repository
+        run: echo "Pushing to Docker repository ${{ env.DOCKER_HUB_REPOSITORY }}"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Login to Docker Hub
         uses: docker/login-action@v4
         with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_TOKEN }}
+          registry: ${{ env.DOCKER_HUB_REGISTRY }}
+          username: ${{ vars.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_TOKEN }}
 
       - name: Build and Push Docker image
         uses: docker/build-push-action@v7
@@ -108,18 +114,18 @@ jobs:
             BUILD_VERSION=${{ github.event.release.tag_name }}
             BUILD_DATE=${{ github.event.release.published_at }}
           tags: |
-            ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:alpine
-            ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:${{ github.ref_name }}-alpine
+            ${{ env.DOCKER_HUB_REPOSITORY }}:alpine
+            ${{ env.DOCKER_HUB_REPOSITORY }}:${{ github.ref_name }}-alpine
           cache-from: type=gha,scope=${{ github.workflow }}
           cache-to: type=gha,mode=max,scope=${{ github.workflow }}
 
 
-  build-docker-debian:
-    name: Build docker Debian image
+  push-debian-image-dhr:
+    name: Build and push docker Debian image
     needs:
-      - check-docker-secrets
+      - check-secrets-dhr
     # Skip step based on secret
-    if: needs.check-docker-secrets.outputs.is_have_secrets == 'true'
+    if: needs.check-secrets-dhr.outputs.is_have_secrets == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -132,14 +138,18 @@ jobs:
       - name: Check out the repo
         uses: actions/checkout@v6
 
+      - name: Push to docker repository
+        run: echo "Pushing to Docker repository ${{ env.DOCKER_HUB_REPOSITORY }}"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Login to Docker Hub
         uses: docker/login-action@v4
         with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_TOKEN }}
+          registry: ${{ env.DOCKER_HUB_REGISTRY }}
+          username: ${{ vars.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_TOKEN }}
 
       - name: Build and Push Docker image
         uses: docker/build-push-action@v7
@@ -152,7 +162,7 @@ jobs:
             BUILD_VERSION=${{ github.event.release.tag_name }}
             BUILD_DATE=${{ github.event.release.published_at }}
           tags: |
-            ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:latest
-            ${{ secrets.DOCKER_USERNAME }}/exchange-rates-api:${{ github.ref_name }}
+            ${{ env.DOCKER_HUB_REPOSITORY }}:latest
+            ${{ env.DOCKER_HUB_REPOSITORY }}:${{ github.ref_name }}
           cache-from: type=gha,scope=${{ github.workflow }}
           cache-to: type=gha,mode=max,scope=${{ github.workflow }}
