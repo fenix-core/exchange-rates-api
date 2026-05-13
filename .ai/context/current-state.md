@@ -87,9 +87,9 @@ TZ=America/Caracas
 
 ## Docker
 
-`docker-compose.yaml` levanta solo el servicio `rest-api` con imagen pre-built `fenixcoreenterprises/exchange-rates-api:0.0.006`. **No hay** Postgres ni Redis.
+`docker/docker-compose.yaml` con perfiles `api` (default), `database`, `cache`. Imagen rest-api: `fenixcoreenterprises/exchange-rates-api:0.0.011-alpine`. Postgres 16 y Redis 7 con healthchecks y volúmenes declarados (arrancan vía perfiles).
 
-Dockerfiles: `debian.Dockerfile`, `alpine.Dockerfile`.
+Dockerfiles: `docker/debian.Dockerfile`, `docker/alpine.Dockerfile` (build context = repo root).
 
 ## Lo que NO existe (a construir)
 

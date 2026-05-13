@@ -46,10 +46,16 @@ Salida del terminal
 2026-05-03T07:53:58.477117Z  WARN exchange_rate_api: `ALLOWED_ORIGINS` contains '*' — CORS allow-all (wildcard mode).
 ```
 
-Con Docker (Postgres + Redis incluidos cuando se libere Fase 1):
+Con Docker (stack completo en [`docker/`](docker/) con perfiles `api` (default), `database`, `cache`):
 
 ```bash
-docker compose up -d
+cd docker
+./generate_secrets.sh                          # bootstrap secrets/ desde secrets_template/
+./generate-env.sh                              # genera .env desde env_template.env (+ overwrite.env si existe)
+docker compose up -d                           # solo rest-api
+docker compose --profile database up -d        # rest-api + postgres + pgadmin
+docker compose --profile cache up -d           # rest-api + redis + redis-commander
+docker compose --profile database --profile cache up -d   # todo
 ```
 
 ## Endpoints disponibles (MVP actual)

@@ -220,7 +220,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: debian.Dockerfile
+      dockerfile: docker/debian.Dockerfile
     image: exchange-rates-api:dev
     ports:
       - "8181:8181"     # exponer al host para curl directo
@@ -502,7 +502,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ./debian.Dockerfile
+          file: ./docker/debian.Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
