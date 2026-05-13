@@ -107,7 +107,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ./alpine.Dockerfile
+          file: ./docker/alpine.Dockerfile
           platforms: ${{ matrix.platform }}
           push: true
           build-args: |
@@ -155,7 +155,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ./debian.Dockerfile
+          file: ./docker/debian.Dockerfile
           platforms: ${{ matrix.platform }}
           push: true
           build-args: |

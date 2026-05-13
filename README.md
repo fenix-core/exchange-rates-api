@@ -47,10 +47,16 @@ Terminal output
 ```
 
 
-With Docker (Postgres + Redis included once Phase 1 ships):
+With Docker (full stack lives in [`docker/`](docker/) with profiles `api` (default), `database`, `cache`):
 
 ```bash
-docker compose up -d
+cd docker
+./generate_secrets.sh                          # bootstrap secrets/ from secrets_template/
+./generate-env.sh                              # build .env from env_template.env (+ overwrite.env if present)
+docker compose up -d                           # rest-api only
+docker compose --profile database up -d        # rest-api + postgres + pgadmin
+docker compose --profile cache up -d           # rest-api + redis + redis-commander
+docker compose --profile database --profile cache up -d   # everything
 ```
 
 ## Available endpoints (current MVP)
