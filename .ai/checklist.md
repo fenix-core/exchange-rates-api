@@ -42,7 +42,7 @@ Cada subtarea lleva `[P/C]` donde:
 
 | Fase | Foco | Subtareas | Done | Pending | Estimado |
 |---|---|---|---|---|---|
-| **1** | API libre funcional | 38 | 8 | 30 | 8-12 semanas |
+| **1** | API libre funcional | 38 | 12 | 26 | 8-12 semanas |
 | **2** | Web frontend + ads | 12 | 0 | 12 | 4-6 semanas |
 | **3** | Mobile app + ads | 13 | 0 | 13 | 4-6 semanas |
 | **4** | Auth + límites | 17 | 0 | 17 | 4-6 semanas |
@@ -50,7 +50,7 @@ Cada subtarea lleva `[P/C]` donde:
 | **6** | Descuentos por ciclo | 7 | 0 | 7 | 1-2 semanas |
 | **7** | Tarifa Developer | 10 | 0 | 10 | 3-4 semanas |
 | **8** | Ad-free + plugins + obs | 16 | 0 | 16 | 6-8 semanas |
-| **TOTAL** | | **124** | **8** | **116** | **32-48 semanas** |
+| **TOTAL** | | **124** | **12** | **112** | **32-48 semanas** |
 
 > Estimados asumen ~20 hrs/semana de dev. Pueden bajar 30-50% con dedicación full-time, o subir 50-100% con interrupciones frecuentes.
 
@@ -73,10 +73,10 @@ Cada subtarea lleva `[P/C]` donde:
 
 - [x] [P0/C1] Add deps: sqlx, redis, rust_decimal, uuid, chrono-tz (2026-05-12)
 - [x] [P0/C2] `docker-compose.yaml`: add postgres:16 + redis:7 services with healthchecks + volumes (2026-05-12, moved to `docker/` with `api`/`database`/`cache` profiles + secrets + env template)
-- [ ] [P0/C1] Create `migrations/` folder with `sqlx migrate add` initial
-- [ ] [P0/C3] Migration: setup extensions (pgcrypto, citext) + `set_updated_at()` trigger function
-- [ ] [P0/C3] Migration: countries, currencies, providers (with retry_policy JSONB, validity_rule JSONB)
-- [ ] [P0/C3] Migration: rates, rate_fetch_attempts, holidays
+- [x] [P0/C1] Create `migrations/` folder with `sqlx migrate add` initial (2026-05-12, `migrations/20260513024605_initial.sql`)
+- [x] [P0/C3] Migration: setup extensions (pgcrypto, citext) + `set_updated_at()` trigger function (2026-05-12, en `migrations/20260513024605_initial.sql`)
+- [x] [P0/C3] Migration: countries, currencies, providers (with retry_policy JSONB, validity_rule JSONB) (2026-05-12, en `migrations/20260513025357_catalogs_and_providers.sql`)
+- [x] [P0/C3] Migration: rates, rate_fetch_attempts, holidays (2026-05-12, en `migrations/20260513025710_rates_attempts_holidays.sql`)
 - [ ] [P0/C2] Seeds: VE country, USD/EUR/CNY/RUB/TRY currencies, BCV provider
 - [ ] [P0/C2] Create `src/db/mod.rs` with PgPool initialization
 - [ ] [P0/C2] Create `src/cache/mod.rs` with redis ConnectionManager
