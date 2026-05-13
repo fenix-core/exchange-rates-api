@@ -1,6 +1,6 @@
 # Roadmap — Exchange Rates API
 
-> Plan global del proyecto: **qué** se construye, **cuándo** y **por qué**. Para detalles técnicos de **cómo** implementar cada pieza, ver [`specs/`](specs/).
+> Plan global del proyecto: **qué** se construye, **cuándo** y **por qué**. Para detalles técnicos de **cómo** implementar cada pieza, ver [`specs/`](specs/). Para el **tracking operacional** (subtareas con prioridad/complejidad, qué está done vs pending), ver [`checklist.md`](checklist.md).
 
 ## Contexto
 

@@ -10,7 +10,8 @@ Esta carpeta contiene la documentación específica del proyecto que asiste a de
 .ai/
 ├── CLAUDE.md          ← Brief de entrada para IA
 ├── README.md          ← Este archivo
-├── ROADMAP.md         ← Plan global del producto (qué y cuándo)
+├── ROADMAP.md         ← Plan global del producto (qué y cuándo — estratégico)
+├── checklist.md       ← Subtareas con P/C scoring para tracking operacional
 ├── skills.md          ← Catálogo de skills externos por fase (npx skills)
 │
 ├── context/           ← Hechos del dominio
@@ -45,7 +46,8 @@ Esta carpeta contiene la documentación específica del proyecto que asiste a de
 | Cuando necesites… | Ve a |
 |---|---|
 | Onboarding rápido (qué es esto) | [`CLAUDE.md`](CLAUDE.md) |
-| Saber **qué** y **cuándo** se construye | [`ROADMAP.md`](ROADMAP.md) |
+| Saber **qué** y **cuándo** se construye (estratégico) | [`ROADMAP.md`](ROADMAP.md) |
+| Elegir **qué hacer hoy** según tiempo/prioridad disponible | [`checklist.md`](checklist.md) |
 | Saber **cómo** implementar un área técnica | [`specs/`](specs/) |
 | Hechos del dominio (BCV, regla VE, etc.) | [`context/`](context/) |
 | Tarea recurrente (nuevo proveedor, endpoint, migración) | [`playbooks/`](playbooks/) |
