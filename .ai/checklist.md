@@ -42,7 +42,7 @@ Cada subtarea lleva `[P/C]` donde:
 
 | Fase | Foco | Subtareas | Done | Pending | Estimado |
 |---|---|---|---|---|---|
-| **1** | API libre funcional | 38 | 6 | 32 | 8-12 semanas |
+| **1** | API libre funcional | 38 | 7 | 31 | 8-12 semanas |
 | **2** | Web frontend + ads | 12 | 0 | 12 | 4-6 semanas |
 | **3** | Mobile app + ads | 13 | 0 | 13 | 4-6 semanas |
 | **4** | Auth + límites | 17 | 0 | 17 | 4-6 semanas |
@@ -50,7 +50,7 @@ Cada subtarea lleva `[P/C]` donde:
 | **6** | Descuentos por ciclo | 7 | 0 | 7 | 1-2 semanas |
 | **7** | Tarifa Developer | 10 | 0 | 10 | 3-4 semanas |
 | **8** | Ad-free + plugins + obs | 16 | 0 | 16 | 6-8 semanas |
-| **TOTAL** | | **124** | **6** | **118** | **32-48 semanas** |
+| **TOTAL** | | **124** | **7** | **117** | **32-48 semanas** |
 
 > Estimados asumen ~20 hrs/semana de dev. Pueden bajar 30-50% con dedicación full-time, o subir 50-100% con interrupciones frecuentes.
 
@@ -71,7 +71,7 @@ Cada subtarea lleva `[P/C]` donde:
 
 **Specs:** [02-database](specs/02-database.md), [03-orm](specs/03-orm.md), [05-cache](specs/05-cache.md), [06-providers](specs/06-providers.md). Playbooks: [new-migration](playbooks/new-migration.md), [new-provider](playbooks/new-provider.md).
 
-- [ ] [P0/C1] Add deps: sqlx, redis, rust_decimal, uuid, chrono-tz
+- [x] [P0/C1] Add deps: sqlx, redis, rust_decimal, uuid, chrono-tz (2026-05-12)
 - [ ] [P0/C2] `docker-compose.yaml`: add postgres:16 + redis:7 services with healthchecks + volumes
 - [ ] [P0/C1] Create `migrations/` folder with `sqlx migrate add` initial
 - [ ] [P0/C3] Migration: setup extensions (pgcrypto, citext) + `set_updated_at()` trigger function
