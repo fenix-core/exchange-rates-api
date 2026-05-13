@@ -10,7 +10,8 @@ Todo el contexto para asistencia IA vive en [`.ai/`](.ai/). **Empezar por [`.ai/
 
 | Necesito | Archivo |
 |---|---|
-| Plan global del producto (qué y cuándo) | [`.ai/ROADMAP.md`](.ai/ROADMAP.md) |
+| Plan global del producto (qué y cuándo, estratégico) | [`.ai/ROADMAP.md`](.ai/ROADMAP.md) |
+| Checklist operacional con prioridad/complejidad (qué hacer hoy) | [`.ai/checklist.md`](.ai/checklist.md) |
 | Specs técnicas por área (cómo implementar) | [`.ai/specs/`](.ai/specs/) |
 | Estado actual del repo HOY | [`.ai/context/current-state.md`](.ai/context/current-state.md) |
 | Decisiones arquitectónicas congeladas | [`.ai/decisions/`](.ai/decisions/) |
