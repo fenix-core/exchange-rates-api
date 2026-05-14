@@ -23,6 +23,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 use crate::app_state::AppState;
 
 mod app_state;
+mod db;
 mod error;
 mod models;
 
@@ -98,6 +99,58 @@ fn init_tracing() {
 async fn main() -> anyhow::Result<()> {
 	dotenv().ok();
 	init_tracing();
+
+	let args: Vec<String> = env::args().collect();
+	let mode = args.get(1).map(String::as_str).unwrap_or("serve");
+
+	match mode {
+		"serve" => run_serve().await,
+		"migrate" => run_migrate().await,
+		other => Err(anyhow::anyhow!(
+			"Unknown mode '{}'. Usage: exchange-rate-api [serve|migrate]",
+			other
+		)),
+	}
+}
+
+/// One-shot migration runner. Connects, applies pending migrations, exits.
+/// Fails if the database is not configured or unreachable.
+async fn run_migrate() -> anyhow::Result<()> {
+	let database_url = db::resolve_database_url()
+		.ok_or_else(|| anyhow::anyhow!("Database not configured — set `DB_URL` or `DB_HOST`+`DB_USER`+`DB_NAME`."))?;
+
+	let pool = db::connect(&database_url).await?;
+	info!("Running migrations…");
+	db::run_migrations(&pool).await?;
+	info!("Migrations applied.");
+	Ok(())
+}
+
+async fn run_serve() -> anyhow::Result<()> {
+	let _db_pool = match db::resolve_database_url() {
+		Some(database_url) => match db::connect(&database_url).await {
+			Ok(pool) => {
+				info!("PostgreSQL pool established.");
+				if db::should_run_migrations() {
+					match db::run_migrations(&pool).await {
+						Ok(_) => info!("Database migrations applied."),
+						Err(error) => warn!("Failed to run migrations: {}", error),
+					}
+				} else {
+					info!("Skipping startup migrations (`DB_MIGRATE` disabled). Run `exchange-rate-api migrate` to apply on demand.");
+				}
+				Some(pool)
+			}
+			Err(error) => {
+				warn!("Failed to connect to PostgreSQL: {} — running without persistence.", error);
+				None
+			}
+		},
+		None => {
+			info!("No database configuration found (`DB_URL` or `DB_*` vars) — running without persistence.");
+			None
+		}
+	};
 
 	let server_port: u16 = env::var("PORT")
 		.ok()

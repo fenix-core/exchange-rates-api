@@ -13,8 +13,15 @@ services:
     environment:
       PORT: ${REST_API_INTERNAL_PORT}
       ALLOWED_ORIGINS: ${REST_API_ALLOWED_ORIGINS}
-      DATABASE_URL: ${REST_API_DATABASE_URL}
-      REDIS_URL: ${REST_API_REDIS_URL}
+      # Database: DB_URL has priority; if empty, the app composes from DB_TYPE/HOST/PORT/NAME/USER/PASSWORD.
+      DB_URL: ${REST_API_DB_URL}
+      DB_TYPE: ${REST_API_DB_TYPE}
+      DB_HOST: ${REST_API_DB_HOST}
+      DB_PORT: ${REST_API_DB_PORT}
+      DB_NAME: ${REST_API_DB_NAME}
+      DB_USER: ${REST_API_DB_USER}
+      DB_PASSWORD: ${REST_API_DB_PASSWORD}
+      DB_MIGRATE: ${REST_API_DB_MIGRATE}
       RUST_LOG: ${REST_API_RUST_LOG}
       TZ: ${TIME_ZONE}
     ports:
