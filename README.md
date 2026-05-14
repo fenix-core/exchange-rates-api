@@ -20,8 +20,35 @@ Loaded from `.env`. Minimum required to run locally:
 | `ALLOWED_ORIGINS` | `*` | CORS allowed origins (comma-separated; `*` = allow-all, dev only) |
 | `RUST_LOG` | `info` | tracing log level filter |
 | `TZ` | `America/Caracas` | Server timezone |
+| `DB_URL` | *(empty)* | Full DSN. Takes priority over the discrete `DB_*` parts. |
+| `DB_TYPE` | `postgres` | URL scheme used when composing from parts (`postgres`, `mysql`, `sqlite`, …) |
+| `DB_HOST` | `localhost` | DB host |
+| `DB_PORT` | `5432` | DB port |
+| `DB_NAME` | `postgres` | Database name |
+| `DB_USER` | `postgres` | DB user |
+| `DB_PASSWORD` | `postgres` | DB password (avoid special chars — if needed, set `DB_URL` directly with a percent-encoded value) |
+| `DB_MAX_CONNECTIONS` | `10` | Pool size |
+| `DB_ACQUIRE_TIMEOUT_SECS` | `5` | Pool acquire timeout |
+| `DB_MIGRATE` | `Y` | Apply pending migrations at `serve` startup. Set to `N` to skip and run `exchange-rate-api migrate` on demand. |
 
-A complete `.env.example` will be added in Phase 1 with `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, etc.
+If `DB_URL` is empty AND the discrete parts can't form a connection, the API runs without persistence (legacy MVP mode — scrapes BCV on every request).
+
+## Operational modes
+
+The binary supports two subcommands:
+
+```bash
+exchange-rate-api              # default: serve HTTP traffic (also explicit: `exchange-rate-api serve`)
+exchange-rate-api migrate      # one-shot: apply pending migrations and exit
+```
+
+In Docker:
+
+```bash
+docker compose run --rm rest-api ./exchange-rate-api migrate
+```
+
+Templated `.env` lives at [`docker/env_template.env`](docker/env_template.env). Generate the local `.env` via [`docker/generate-env.sh`](docker/generate-env.sh).
 
 ## Run locally
 

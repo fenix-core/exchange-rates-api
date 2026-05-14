@@ -60,6 +60,17 @@ ENV \
 	PORT="8081" \
 	# separated by commas "google.com, amazon.com, azure.com"
 	ALLOWED_ORIGINS="*" \
+	# Database: DB_URL takes priority; if empty the app composes the URL from the discrete parts below.
+	# Defaults assume a local Postgres on the host network — override via docker-compose or `docker run -e`.
+	DB_URL="" \
+	DB_TYPE="postgres" \
+	DB_HOST="localhost" \
+	DB_PORT="5432" \
+	DB_NAME="postgres" \
+	DB_USER="postgres" \
+	DB_PASSWORD="postgres" \
+	# Apply pending migrations on `serve` startup. Run `./exchange-rate-api migrate` to apply on demand.
+	DB_MIGRATE="Y" \
 	VERSION=${BUILD_VERSION} \
 	VERSION_DATE=${BUILD_DATE} \
 	TZ="Europe/Berlin"
