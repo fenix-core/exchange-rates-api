@@ -651,6 +651,7 @@ name = "exchange-rate-api"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "chrono",
  "chrono-tz",

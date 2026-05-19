@@ -1,0 +1,276 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use thiserror::Error;
+use tokio::io::AsyncRead;
+
+/// Currency identifier (ISO 4217 for fiat, free-form for crypto).
+pub type CurrencyCode = String;
+
+
+
+// ====================================================================
+// Errors
+// ====================================================================
+
+#[derive(Error, Debug)]
+pub enum ProviderError {
+	#[error("network error: {0}")]
+	Network(#[from] reqwest::Error),
+
+	#[error("parse error: {0}")]
+	Parse(String),
+
+	#[error("rate not found in source")]
+	NotFound,
+
+	#[error("source returned no change since previous fetch")]
+	NoChange,
+
+	#[error("source rate-limited us (retry after {retry_after_s}s)")]
+	RateLimited { retry_after_s: u64 },
+
+	#[error("source schema changed unexpectedly: {0}")]
+	SchemaChanged(String),
+
+	#[error("invalid bulk file format: {0}")]
+	InvalidBulkFormat(String),
+}
+
+
+
+// ====================================================================
+// Provider metadata + auxiliary types
+// ====================================================================
+
+/// Classification of a rate source. Mirrors the `provider_kind` Postgres enum
+/// declared in `migrations/.._catalogs_and_providers.sql`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderKind {
+	CentralBank,
+	CommercialBank,
+	ExchangeHouse,
+	P2P,
+	Aggregator,
+}
+
+impl ProviderKind {
+	/// Wire-form used by the database `provider_kind` enum.
+	pub fn as_db_value(&self) -> &'static str {
+		match self {
+			Self::CentralBank => "central_bank",
+			Self::CommercialBank => "commercial_bank",
+			Self::ExchangeHouse => "exchange_house",
+			Self::P2P => "p2p",
+			Self::Aggregator => "aggregator",
+		}
+	}
+}
+
+#[derive(Debug, Clone)]
+pub struct ProviderMetadata {
+	/// Canonical code, e.g. `"ve_bcv"`. Format: `{country_iso2_lower}_{short_name}`.
+	pub code: String,
+	pub name: String,
+	pub country_iso2: String,
+	pub kind: ProviderKind,
+	pub base_currency: CurrencyCode,
+	pub base_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScheduleHint {
+	/// Cron expression compatible with `tokio-cron-scheduler`.
+	pub cron: String,
+	/// IANA timezone, e.g. `"America/Caracas"`.
+	pub timezone: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct FetchContext {
+	pub now: DateTime<Utc>,
+	/// Last known `source_hash` per currency, used to short-circuit
+	/// unchanged fetches by returning `ProviderError::NoChange`.
+	pub previous_hashes: HashMap<CurrencyCode, String>,
+	pub timeout: Duration,
+	pub user_agent: String,
+}
+
+impl FetchContext {
+	pub fn new(timeout: Duration, user_agent: impl Into<String>) -> Self {
+		Self {
+			now: Utc::now(),
+			previous_hashes: HashMap::new(),
+			timeout,
+			user_agent: user_agent.into(),
+		}
+	}
+}
+
+/// Single rate row produced by a provider — domain shape, decoupled from the
+/// REST DTOs in `crate::models`. Decimal precision per ADR 0002.
+#[derive(Debug, Clone)]
+pub struct RawRate {
+	pub currency: CurrencyCode,
+	pub rate: Decimal,
+	pub inverted_rate: Option<Decimal>,
+	pub published_at: DateTime<Utc>,
+	/// Stable hash of the source payload — used to detect "no change" cheaply.
+	pub source_hash: String,
+	/// Original payload (HTML snippet, raw JSON, CSV row) for auditing.
+	pub raw: serde_json::Value,
+}
+
+/// Input variants for bulk historical imports. See spec 08-importer.
+pub enum BulkSource {
+	File(PathBuf),
+	Stream(Pin<Box<dyn AsyncRead + Send + Unpin>>),
+	InMemory(Vec<u8>),
+}
+
+#[derive(Debug, Clone)]
+pub struct ValidityWindow {
+	pub valid_from: DateTime<Utc>,
+	/// `None` means "valid until the next publication" — common when a source
+	/// has no explicit expiry and the next fetch determines the boundary.
+	pub valid_until: Option<DateTime<Utc>>,
+}
+
+impl ValidityWindow {
+	/// Default window: rate is valid from `published_at` onwards until the next
+	/// publication. Used by providers that have no declared `validity_rule`.
+	pub fn immediate(published_at: DateTime<Utc>) -> Self {
+		Self {
+			valid_from: published_at,
+			valid_until: None,
+		}
+	}
+}
+
+
+
+// ====================================================================
+// Trait
+// ====================================================================
+
+/// Contract every rate source must satisfy. The HTTP layer, scheduler and
+/// importer interact with providers exclusively through this trait, so adding
+/// a new source is a matter of:
+///
+///   1. Implementing this trait in `src/providers/{country}/{name}.rs`.
+///   2. Registering the implementation in [`ProviderRegistry::from_providers`].
+///   3. Seeding a row in the `providers` table with the same `code`.
+///
+/// Providers are pure — they MUST NOT persist, cache, or decide when to fetch.
+/// Those concerns live in the service layer.
+#[async_trait]
+pub trait ExchangeProvider: Send + Sync {
+	/// Static metadata (no I/O).
+	fn metadata(&self) -> ProviderMetadata;
+
+	/// Currencies this provider can return rates for.
+	fn supported_currencies(&self) -> Vec<CurrencyCode>;
+
+	/// Default cron + timezone. Can be overridden per-provider in the DB row.
+	fn schedule_hint(&self) -> ScheduleHint;
+
+	/// Fetch fresh rates from the source. The scheduler wraps this with the
+	/// configured retry policy and distributed lock.
+	///
+	/// Implementations SHOULD return [`ProviderError::NoChange`] when the
+	/// `source_hash` matches one in `ctx.previous_hashes` — this lets the
+	/// scheduler skip re-persisting unchanged data.
+	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError>;
+
+	/// Parse a bulk historical file (format is provider-specific — see spec 08).
+	fn parse_bulk(&self, source: BulkSource) -> Result<Vec<RawRate>, ProviderError>;
+
+	/// Compute the validity window of a freshly-published rate. Default is
+	/// `immediate(published_at)`; providers with declared rules (e.g. BCV's
+	/// Thu/Fri publishing schedule) should override.
+	fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow {
+		ValidityWindow::immediate(published_at)
+	}
+}
+
+
+
+// ====================================================================
+// Registry
+// ====================================================================
+
+/// Process-wide lookup of provider implementations by code.
+///
+/// Cheap to clone — both the outer map and individual providers live behind
+/// `Arc`, so cloning bumps refcounts only.
+#[derive(Clone)]
+pub struct ProviderRegistry {
+	inner: Arc<HashMap<String, Arc<dyn ExchangeProvider>>>,
+}
+
+impl ProviderRegistry {
+	/// Build an empty registry. Used at bootstrap before any provider is
+	/// registered, or in tests.
+	pub fn empty() -> Self {
+		Self {
+			inner: Arc::new(HashMap::new()),
+		}
+	}
+
+	/// Build a registry from a list of provider implementations. Each provider
+	/// is keyed by its own `metadata().code`. Later providers with the same
+	/// code overwrite earlier ones.
+	pub fn from_providers(providers: Vec<Arc<dyn ExchangeProvider>>) -> Self {
+		let mut map: HashMap<String, Arc<dyn ExchangeProvider>> = HashMap::new();
+		for provider in providers {
+			let code = provider.metadata().code;
+			map.insert(code, provider);
+		}
+		Self {
+			inner: Arc::new(map),
+		}
+	}
+
+	pub fn get(&self, code: &str) -> Option<Arc<dyn ExchangeProvider>> {
+		self.inner.get(code).cloned()
+	}
+
+	pub fn contains(&self, code: &str) -> bool {
+		self.inner.contains_key(code)
+	}
+
+	pub fn list_codes(&self) -> Vec<String> {
+		let mut codes: Vec<String> = self.inner.keys().cloned().collect();
+		codes.sort();
+		codes
+	}
+
+	pub fn len(&self) -> usize {
+		self.inner.len()
+	}
+
+	pub fn is_empty(&self) -> bool {
+		self.inner.is_empty()
+	}
+}
+
+impl std::fmt::Debug for ProviderRegistry {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("ProviderRegistry")
+			.field("codes", &self.list_codes())
+			.finish()
+	}
+}
+
+impl Default for ProviderRegistry {
+	fn default() -> Self {
+		Self::empty()
+	}
+}

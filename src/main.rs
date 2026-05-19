@@ -30,6 +30,10 @@ mod cache;
 mod db;
 mod error;
 mod models;
+// Provider trait/types not yet consumed — concrete implementations land in the next phase tasks.
+// Remove this attribute once at least one provider impl + the scheduler/service layer wire in.
+#[allow(dead_code)]
+mod providers;
 
 mod v1 {
 	pub mod root;
@@ -166,6 +170,12 @@ async fn run_serve() -> anyhow::Result<()> {
 			None
 		}
 	};
+
+	let _provider_registry = providers::ProviderRegistry::empty();
+	info!(
+		"Provider registry initialized with {} registered provider(s).",
+		_provider_registry.len()
+	);
 
 	let server_port: u16 = env::var("PORT")
 		.ok()

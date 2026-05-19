@@ -20,6 +20,7 @@ tower-http = { version = "0.6", features = ["trace", "cors", "request-id", "comp
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
 
 # Serialization
 serde = { version = "1.0.219", features = ["derive"] }
