@@ -23,6 +23,10 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 use crate::app_state::AppState;
 
 mod app_state;
+// Cache methods are not yet consumed by handlers/repositories — suppress until the repository layer
+// lands. Remove this attribute once `Cache::*` is called from at least one production path.
+#[allow(dead_code)]
+mod cache;
 mod db;
 mod error;
 mod models;
@@ -148,6 +152,17 @@ async fn run_serve() -> anyhow::Result<()> {
 		},
 		None => {
 			info!("No database configuration found (`DB_URL` or `DB_*` vars) — running without persistence.");
+			None
+		}
+	};
+
+	let _cache = match cache::build_cache().await {
+		Ok(backend) => {
+			info!("Cache backend ready: {}.", backend.kind());
+			Some(backend)
+		}
+		Err(error) => {
+			warn!("Failed to build cache backend: {} — running without cache.", error);
 			None
 		}
 	};

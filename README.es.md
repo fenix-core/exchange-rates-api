@@ -30,8 +30,18 @@ Cargadas desde `.env`. Mínimas para correr local:
 | `DB_MAX_CONNECTIONS` | `10` | Tamaño del pool |
 | `DB_ACQUIRE_TIMEOUT_SECS` | `5` | Timeout de adquisición del pool |
 | `DB_MIGRATE` | `Y` | Aplica migraciones pendientes al arrancar `serve`. Setear `N` para saltarlas y correr `exchange-rate-api migrate` bajo demanda. |
+| `CACHE_IS_EXTERNAL` | `N` | Si `Y`, conecta a un cache externo (Redis o compatible: Valkey, DragonflyDB, KeyDB). Si `N` (default), usa el `InMemoryCache` in-process. |
+| `CACHE_URL` | *(vacío)* | DSN completo del cache. Tiene prioridad sobre las partes discretas. |
+| `CACHE_TYPE` | `redis` | Scheme usado al armar la URL desde partes |
+| `CACHE_HOST` | *(vacío)* | Host del cache (requerido cuando `CACHE_IS_EXTERNAL=Y` y `CACHE_URL` está vacío) |
+| `CACHE_PORT` | `6379` | Puerto del cache |
+| `CACHE_USER` | *(vacío)* | Usuario del cache (suele estar vacío en Redis) |
+| `CACHE_PASSWORD` | *(vacío)* | Password — misma nota de percent-encoding que `DB_PASSWORD` |
+| `CACHE_MEMORY_CLEANUP_INTERVAL_SECS` | `60` | Backend in-memory: cada cuánto la tarea de limpieza barre entradas vencidas |
 
 Si `DB_URL` está vacío Y las partes discretas no alcanzan a formar conexión, la API arranca sin persistencia (modo MVP actual — scrapea BCV en cada request).
+
+Si `CACHE_IS_EXTERNAL=Y` pero no se puede resolver una URL, la app **cae al cache in-process** y loguea un warning — no falla en el startup. Para forzar fallo, envolvé el arranque con un health-check externo.
 
 ## Modos de operación
 

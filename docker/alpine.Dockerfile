@@ -71,6 +71,14 @@ ENV \
 	DB_PASSWORD="postgres" \
 	# Apply pending migrations on `serve` startup. Run `./exchange-rate-api migrate` to apply on demand.
 	DB_MIGRATE="Y" \
+	# Cache: in-process by default. Set CACHE_IS_EXTERNAL=Y plus CACHE_URL or CACHE_HOST to attach Redis/Valkey/DragonflyDB/KeyDB.
+	CACHE_IS_EXTERNAL="N" \
+	CACHE_URL="" \
+	CACHE_TYPE="redis" \
+	CACHE_HOST="" \
+	CACHE_PORT="6379" \
+	CACHE_USER="" \
+	CACHE_PASSWORD="" \
 	VERSION=${BUILD_VERSION} \
 	VERSION_DATE=${BUILD_DATE} \
 	TZ="Europe/Berlin"

@@ -42,7 +42,7 @@ Cada subtarea lleva `[P/C]` donde:
 
 | Fase | Foco | Subtareas | Done | Pending | Estimado |
 |---|---|---|---|---|---|
-| **1** | API libre funcional | 47 | 13 | 34 | 8-12 semanas |
+| **1** | API libre funcional | 47 | 20 | 27 | 8-12 semanas |
 | **2** | Web frontend + ads | 12 | 0 | 12 | 4-6 semanas |
 | **3** | Mobile app + ads | 13 | 0 | 13 | 4-6 semanas |
 | **4** | Auth + límites | 17 | 0 | 17 | 4-6 semanas |
@@ -50,7 +50,7 @@ Cada subtarea lleva `[P/C]` donde:
 | **6** | Descuentos por ciclo | 7 | 0 | 7 | 1-2 semanas |
 | **7** | Tarifa Developer | 10 | 0 | 10 | 3-4 semanas |
 | **8** | Ad-free + plugins + obs | 16 | 0 | 16 | 6-8 semanas |
-| **TOTAL** | | **133** | **13** | **120** | **32-48 semanas** |
+| **TOTAL** | | **133** | **20** | **113** | **32-48 semanas** |
 
 > Estimados asumen ~20 hrs/semana de dev. Pueden bajar 30-50% con dedicación full-time, o subir 50-100% con interrupciones frecuentes.
 
@@ -79,14 +79,14 @@ Cada subtarea lleva `[P/C]` donde:
 - [x] [P0/C3] Migration: rates, rate_fetch_attempts, holidays (2026-05-12, en `migrations/20260513025710_rates_attempts_holidays.sql`)
 - [ ] [P0/C2] Seeds: VE country, USD/EUR/CNY/RUB/TRY currencies, BCV provider
 - [x] [P0/C2] Create `src/db/mod.rs` with PgPool initialization (2026-05-12, `connect()` + `run_migrations()`, cableado opcional en main.rs)
-- [ ] [P0/C1] Cache — Add dep: `moka = "0.12"` (feature `future`)
-- [ ] [P0/C3] Cache — Create `src/cache/` module: `mod.rs` (Cache enum + `build_cache()` + `CacheError`) + `url.rs` (`cache_type()` + `resolve_cache_url()`) + `memory.rs` (`InMemoryCache` with moka)
-- [ ] [P0/C2] Cache — Implement Cache enum methods (get/set_ex/del/incr/set_nx/expire) dispatched to InMemory + unit test (`tokio::time::pause()` for expiration)
-- [ ] [P0/C1] Cache — Wire `mod cache;` + `cache::build_cache()` in `src/main.rs` (log + `_cache` binding)
-- [ ] [P0/C2] Cache — Add `CACHE_*` envs to Dockerfiles + env_template + docker-compose passthrough + overwrite_template example
-- [ ] [P1/C1] Cache — Document `CACHE_*` in README.md + README.es.md (rows + multi-instance note)
-- [ ] [P0/C3] Cache — Backend Redis: `src/cache/redis.rs` (RedisCache wrapping `redis::aio::ConnectionManager`) + extend Cache enum with `Redis` variant + dispatch arms
-- [ ] [P0/C1] Cache — Wire `"redis"` branch in `build_cache()` (`resolve_cache_url()` + connect)
+- [x] [P0/C1] ~~Cache — Add dep: `moka = "0.12"` (feature `future`)~~ — N/A, fui DIY con `tokio::sync::RwLock<HashMap>` + tarea de cleanup (2026-05-12)
+- [x] [P0/C3] Cache — Create `src/cache/` module: `mod.rs` (Cache enum + `build_cache()`) + `url.rs` + `memory.rs` + `error.rs` (2026-05-12)
+- [~] [P0/C2] Cache — Implement Cache enum methods (get/set/set_ex/del/incr/incr_with_expire/set_nx/expire) dispatched a InMemory + Redis (2026-05-12). **Pendiente:** unit test con `tokio::time::pause()` para expiración.
+- [x] [P0/C1] Cache — Wire `mod cache;` + `cache::build_cache()` in `src/main.rs` (log + `_cache` binding) (2026-05-12)
+- [x] [P0/C2] Cache — Add `CACHE_*` envs to Dockerfiles + env_template + docker-compose passthrough (2026-05-12)
+- [x] [P1/C1] Cache — Document `CACHE_*` in README.md + README.es.md (2026-05-12)
+- [x] [P0/C3] Cache — Backend Redis: `src/cache/redis.rs` (RedisCache wrapping `redis::aio::ConnectionManager`) + extend Cache enum with `Redis` variant + dispatch arms (2026-05-12)
+- [x] [P0/C1] Cache — Wire `"redis"` branch in `build_cache()` (`resolve_cache_url()` + connect) (2026-05-12)
 - [ ] [P1/C2] Cache — Integration test Redis backend (requires running container, set/get/expire roundtrip)
 - [ ] [P1/C1] Cache — Document multi-instance warning + backend swap (Valkey/Dragonfly/KeyDB compat) in `.ai/specs/05-cache.md`
 - [ ] [P0/C5] Create `src/providers/mod.rs` — trait `ExchangeProvider`, registry, errors
