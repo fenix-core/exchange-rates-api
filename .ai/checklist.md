@@ -42,7 +42,7 @@ Cada subtarea lleva `[P/C]` donde:
 
 | Fase | Foco | Subtareas | Done | Pending | Estimado |
 |---|---|---|---|---|---|
-| **1** | API libre funcional | 47 | 21 | 26 | 8-12 semanas |
+| **1** | API libre funcional | 47 | 22 | 25 | 8-12 semanas |
 | **2** | Web frontend + ads | 12 | 0 | 12 | 4-6 semanas |
 | **3** | Mobile app + ads | 13 | 0 | 13 | 4-6 semanas |
 | **4** | Auth + límites | 17 | 0 | 17 | 4-6 semanas |
@@ -50,7 +50,7 @@ Cada subtarea lleva `[P/C]` donde:
 | **6** | Descuentos por ciclo | 7 | 0 | 7 | 1-2 semanas |
 | **7** | Tarifa Developer | 10 | 0 | 10 | 3-4 semanas |
 | **8** | Ad-free + plugins + obs | 16 | 0 | 16 | 6-8 semanas |
-| **TOTAL** | | **133** | **21** | **112** | **32-48 semanas** |
+| **TOTAL** | | **133** | **22** | **111** | **32-48 semanas** |
 
 > Estimados asumen ~20 hrs/semana de dev. Pueden bajar 30-50% con dedicación full-time, o subir 50-100% con interrupciones frecuentes.
 
@@ -95,7 +95,7 @@ Cada subtarea lleva `[P/C]` donde:
 - [ ] [P0/C3] Create `src/repository/rates_repo.rs` (insert, latest, previous, history)
 - [ ] [P1/C3] Create `src/services/rate_service.rs` (computes previous_rate, % diff, status)
 - [ ] [P0/C3] Refactor BCV handlers to read DB/cache first, scrape only as fallback
-- [ ] [P0/C1] Create `.env.example` with DATABASE_URL, REDIS_URL, etc.
+- [x] [P0/C1] ~~Create `.env.example` with DATABASE_URL, REDIS_URL, etc.~~ — cubierto por [`docker/env_template.env`](../docker/env_template.env) (2026-05-12). Workflow de env pasa por `generate-env.sh`. `/.env` agregado al `.gitignore` igual.
 - [ ] [P1/C3] Integration tests with `#[sqlx::test]` covering scrape → persist → cache → serve
 - [ ] [P2/C2] AppState refactor: add PgPool, RedisConn, ProviderRegistry
 
