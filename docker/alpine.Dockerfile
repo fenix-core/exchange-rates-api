@@ -28,13 +28,18 @@ RUN apt-get update && \
 # This is a key optimization: if these files do not change, Docker reuses this layer.
 COPY Cargo.toml Cargo.lock ./
 
-# Create a dummy file and compile it to cache the dependencies.
-# This precompiles the dependencies so they don't have to be recompiled
-# every time the source code changes.
+# Pre-compile dependencies into a cacheable layer.
+# Must use the SAME --target and RUSTFLAGS as the real build below, otherwise
+# the dep artifacts won't be reused. After compiling, remove only the
+# placeholder app's artifacts so cargo recompiles ONLY our crate next pass.
 RUN mkdir src/ && \
 	echo "fn main() {println!(\"Hello\");}" > src/main.rs && \
-	cargo build --release --verbose && \
-	rm -rf src/main.rs target/release/deps/*
+	RUSTFLAGS="-C target-feature=+crt-static" cargo build --release \
+		--target x86_64-unknown-linux-musl && \
+	rm -rf src/main.rs \
+		target/x86_64-unknown-linux-musl/release/deps/exchange_rate_api* \
+		target/x86_64-unknown-linux-musl/release/deps/exchange-rate-api* \
+		target/x86_64-unknown-linux-musl/release/exchange-rate-api*
 
 # Copy real source code and migrations.
 # `migrations/` is required because `sqlx::migrate!` embeds the .sql files at compile time.

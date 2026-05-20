@@ -10,13 +10,16 @@ WORKDIR /app
 # This is a key optimization: if these files do not change, Docker reuses this layer.
 COPY Cargo.toml Cargo.lock ./
 
-# Create a dummy file and compile it to cache the dependencies.
-# This precompiles the dependencies so they don't have to be recompiled
-# every time the source code changes.
+# Pre-compile dependencies into a cacheable layer.
+# After compiling, remove only the placeholder app's artifacts so cargo
+# recompiles ONLY our crate when real src/ arrives — deps stay cached.
 RUN mkdir src/ && \
 	echo "fn main() {println!(\"Hello\");}" > src/main.rs && \
-	cargo build --release --verbose && \
-	rm -rf src/main.rs target/release/deps/*
+	cargo build --release && \
+	rm -rf src/main.rs \
+		target/release/deps/exchange_rate_api* \
+		target/release/deps/exchange-rate-api* \
+		target/release/exchange-rate-api*
 
 
 # Copy real source code and migrations.
