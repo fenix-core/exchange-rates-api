@@ -295,6 +295,10 @@ Cada subtarea lleva `[P/C]` donde:
 - [ ] [P1/C2] GitHub Actions: `cargo test`, `cargo clippy`, `cargo fmt --check`
 - [ ] [P1/C3] CI workflow `release.yml`: build multi-arch + push GHCR + Docker Hub (ver spec 14)
 - [ ] [P1/C2] CI offline builds con `cargo sqlx prepare` + `.sqlx/` commit
+- [x] [P0/C1] `publish.yaml`: `docker/metadata-action@v6` con `flavor: latest=false` + `enable=${{ !github.event.release.prerelease }}` para que `:alpine` y `:latest` no se muevan en prereleases (2026-05-20). Tags versionados siempre suben (`vX.Y.Z-alpine`, `vX.Y.Z`). Cache GHA scope separado por flavor (`-alpine` / `-debian`).
+- [x] [P0/C1] `migrations/` agregado al `COPY` en `alpine.Dockerfile` y `debian.Dockerfile` — requerido por `sqlx::migrate!()` que embebe los `.sql` en compile-time (2026-05-20).
+- [x] [P0/C2] Fix cache de deps en Dockerfiles: dummy build de alpine ahora usa `--target x86_64-unknown-linux-musl` + `RUSTFLAGS="-C target-feature=+crt-static"` (antes compilaba para host → cache inservible); `rm -rf target/.../deps/*` reemplazado por borrado selectivo de solo los artefactos del crate placeholder, preservando deps de terceros (2026-05-20).
+- [ ] [P2/C1] `publish.yaml`: separar scope de cache GHA por matrix.platform (`-${{ matrix.platform }}`) para que `linux/amd64` y `linux/amd64/v2` no carreteen por el mismo slot.
 - [ ] [P2/C2] Dependabot config (auto-update minor versions)
 - [ ] [P2/C3] cargo-audit en CI para CVEs
 
