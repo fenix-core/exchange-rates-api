@@ -19,8 +19,10 @@ RUN mkdir src/ && \
 	rm -rf src/main.rs target/release/deps/*
 
 
-# Copy real source code
+# Copy real source code and migrations.
+# `migrations/` is required because `sqlx::migrate!` embeds the .sql files at compile time.
 COPY src ./src
+COPY migrations ./migrations
 
 # Build your application in release mode
 RUN cargo build --release --verbose
