@@ -103,6 +103,17 @@ jobs:
           username: ${{ vars.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_TOKEN }}
 
+      - name: Docker metadata (Alpine)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.DOCKER_HUB_REPOSITORY }}
+          flavor: |
+            latest=false
+          tags: |
+            type=ref,event=tag,suffix=-alpine
+            type=raw,value=alpine,enable=${{ !github.event.release.prerelease }}
+
       - name: Build and Push Docker image
         uses: docker/build-push-action@v7
         with:
@@ -113,11 +124,10 @@ jobs:
           build-args: |
             BUILD_VERSION=${{ github.event.release.tag_name }}
             BUILD_DATE=${{ github.event.release.published_at }}
-          tags: |
-            ${{ env.DOCKER_HUB_REPOSITORY }}:alpine
-            ${{ env.DOCKER_HUB_REPOSITORY }}:${{ github.ref_name }}-alpine
-          cache-from: type=gha,scope=${{ github.workflow }}
-          cache-to: type=gha,mode=max,scope=${{ github.workflow }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ github.workflow }}-alpine
+          cache-to: type=gha,mode=max,scope=${{ github.workflow }}-alpine
 
 
   push-debian-image-dhr:
@@ -151,6 +161,17 @@ jobs:
           username: ${{ vars.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_TOKEN }}
 
+      - name: Docker metadata (Debian)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.DOCKER_HUB_REPOSITORY }}
+          flavor: |
+            latest=false
+          tags: |
+            type=ref,event=tag
+            type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
+
       - name: Build and Push Docker image
         uses: docker/build-push-action@v7
         with:
@@ -161,8 +182,7 @@ jobs:
           build-args: |
             BUILD_VERSION=${{ github.event.release.tag_name }}
             BUILD_DATE=${{ github.event.release.published_at }}
-          tags: |
-            ${{ env.DOCKER_HUB_REPOSITORY }}:latest
-            ${{ env.DOCKER_HUB_REPOSITORY }}:${{ github.ref_name }}
-          cache-from: type=gha,scope=${{ github.workflow }}
-          cache-to: type=gha,mode=max,scope=${{ github.workflow }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ github.workflow }}-debian
+          cache-to: type=gha,mode=max,scope=${{ github.workflow }}-debian
