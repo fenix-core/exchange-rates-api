@@ -46,7 +46,7 @@ pub async fn get_currency_rate_handler(
 		)));
 	}
 
-	let rates = bcv_scraper::fetch_bcv_rates()
+	let mut rates = bcv_scraper::fetch_bcv_rates()
 		.await
 		.map_err(|e| {
 			error!("Failed to fetch BCV rates: {e}");
@@ -54,8 +54,7 @@ pub async fn get_currency_rate_handler(
 		})?;
 
 	rates
-		.into_iter()
-		.find(|r| r.currency.as_deref() == Some(currency_upper.as_str()))
+		.remove(&currency_upper)
 		.map(Json)
 		.ok_or_else(|| {
 			error!("{currency_upper} rate not found after scraping BCV.");

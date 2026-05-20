@@ -1,5 +1,7 @@
 // src/models.rs
 
+use std::collections::BTreeMap;
+
 use serde::{Serialize, Deserialize};
 
 // App Info response on `/v1` path`
@@ -105,13 +107,18 @@ impl RateResponse {
 }
 
 // Rates Available List
+//
+// `rates` is a map keyed by the quote currency code (e.g. "USD", "EUR") so
+// consumers can do `rates["USD"]` directly. `BTreeMap` keeps the JSON output
+// in deterministic alphabetical order — friendlier for caching and diffing
+// than `HashMap`.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct RatesListResponse {
 	pub source: String,
 	pub base_url: String,
 	pub timestamp: String,
 	pub base_currency: String,
-	pub rates: Vec<RateResponse>,
+	pub rates: BTreeMap<String, RateResponse>,
 }
 
 // Represents a source of exchange rates.

@@ -1,6 +1,6 @@
 // src/scrapers/ve/bcv_scraper.rs
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use reqwest::{self, Client, Response, StatusCode};
 use scraper::{Html, Selector};
@@ -15,7 +15,10 @@ pub const BASE_CURRENCY: &str = "VES";
 pub const CURRENCY_IDS: [&str; 5] = ["dolar", "euro", "yuan", "lira", "rublo"];
 
 // Fetches and parses the exchange rates from the BCV website.
-pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
+//
+// Returns a map keyed by the quote currency code (USD, EUR, CNY, RUB, TRY) so
+// callers can look up a single rate in O(log n) instead of scanning a Vec.
+pub async fn fetch_bcv_rates() -> Result<BTreeMap<String, RateResponse>, String> {
 	info!("Fetching BCV rates from: {}", BASE_URL);
 
 	let client: Client = reqwest::Client::builder()
@@ -165,9 +168,9 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 
 
 
-	// Iterate through each currency row (euro, yuan, lira, rublo, dolar)
-	// `rates` was moved up to be declared only once.
-	let mut rates: Vec<RateResponse> = Vec::new();
+	// Iterate through each currency row (euro, yuan, lira, rublo, dolar).
+	// Keyed by quote currency so callers can look up a single rate cheaply.
+	let mut rates: BTreeMap<String, RateResponse> = BTreeMap::new();
 	for element in document.select(&currency_row_selector) {
 		let id: Option<&str> = element.value().id();
 		let currency_code_opt: Option<String> = element.select(&currency_name_selector)
@@ -194,7 +197,7 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 				let rate_response: RateResponse = RateResponse::default()
 					.set_source(SOURCE.to_string())
 					.set_base_currency(BASE_CURRENCY.to_string())
-					.set_currency(currency_code)
+					.set_currency(currency_code.clone())
 					.set_timestamp(extracted_timestamp.clone().unwrap()) // It's guaranteed to be Some now
 					.set_rate(rate)
 					.set_inverted_rate(inverted_rate)
@@ -204,7 +207,7 @@ pub async fn fetch_bcv_rates() -> Result<Vec<RateResponse>, String> {
 					.set_percent_difference(f64::default())
 					.set_status(String::default())
 				;
-				rates.push(rate_response);
+				rates.insert(currency_code, rate_response);
 			}
 		}
 	}
