@@ -1,8 +1,10 @@
 // src/scrapers/ve/bcv_scraper.rs
 
 use std::collections::{BTreeMap, HashMap};
+use std::str::FromStr;
 
 use reqwest::{self, Client, Response, StatusCode};
+use rust_decimal::Decimal;
 use scraper::{Html, Selector};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc, TimeZone};
 use tracing::{info, error};
@@ -178,12 +180,14 @@ pub async fn fetch_bcv_rates() -> Result<BTreeMap<String, RateResponse>, String>
 			.map(|e| e.text().collect::<String>().trim().to_uppercase())
 		;
 
-		let currency_value_opt: Option<f64> = element.select(&currency_value_selector)
+		let currency_value_opt: Option<Decimal> = element.select(&currency_value_selector)
 			.next()
 			.and_then(|e| {
 				let text: String = e.text().collect::<String>();
-				// Replace comma with dot for decimal parsing, remove thousands separators
-				text.replace('.', "").replace(',', ".").trim().parse::<f64>().ok()
+				// Spanish format: dot = thousands separator, comma = decimal separator.
+				// Normalize to a parseable "1234.56" before handing to Decimal::from_str.
+				let normalized = text.replace('.', "").replace(',', ".");
+				Decimal::from_str(normalized.trim()).ok()
 			});
 
 		if let (Some(id_str), Some(currency_code), Some(rate)) = (id, currency_code_opt, currency_value_opt) {
@@ -191,8 +195,10 @@ pub async fn fetch_bcv_rates() -> Result<BTreeMap<String, RateResponse>, String>
 			if CURRENCY_IDS.contains(&id_str) {
 				info!("Found {} ({}): {}", id_str, currency_code, rate);
 
-				// value of base currency to this currency
-				let inverted_rate: f64 = 1.0 / rate;
+				// value of base currency to this currency — guard against div-by-zero.
+				let inverted_rate: Decimal = Decimal::ONE
+					.checked_div(rate)
+					.unwrap_or(Decimal::ZERO);
 
 				let rate_response: RateResponse = RateResponse::default()
 					.set_source(SOURCE.to_string())
@@ -202,9 +208,9 @@ pub async fn fetch_bcv_rates() -> Result<BTreeMap<String, RateResponse>, String>
 					.set_rate(rate)
 					.set_inverted_rate(inverted_rate)
 					//
-					.set_previous_rate(f64::default())
-					.set_amount_difference(f64::default())
-					.set_percent_difference(f64::default())
+					.set_previous_rate(Decimal::ZERO)
+					.set_amount_difference(Decimal::ZERO)
+					.set_percent_difference(Decimal::ZERO)
 					.set_status(String::default())
 				;
 				rates.insert(currency_code, rate_response);
