@@ -55,6 +55,7 @@ Para agregar más: ver [`.ai/skills.md`](.ai/skills.md) — catálogo recomendad
 - **Herramientas:** solo OSS, free-tier permanente o procesadores fee-transaccional. Sin trials ni SaaS paid ([ADR 0007](.ai/decisions/0007-only-free-tools.md)).
 - **Infra:** Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) + Docker Compose + 2 replicas + zero-downtime via `docker-rollout`. Imágenes: **GHCR primary + Docker Hub mirror**. Ver [ADR 0008](.ai/decisions/0008-infrastructure.md) y [spec 14](.ai/specs/14-infrastructure.md).
 - **Proxy 2-capas:** **nginx-proxy-manager al borde** (TLS Let's Encrypt + subdominios) + **Traefik interno per-stack** (descubre réplicas vía labels Docker). Supersede Traefik-único de ADR 0008. Ver [ADR 0010](.ai/decisions/0010-proxy-two-tier.md).
+- **Convenciones PR + ramas:** Gitflow simplificado (`feature/`, `fix/`, `chore/`, …) + Conventional Commits + título repetido en la primera línea del body. IA presenta en orden: (1) **≥3 títulos**, (2) **body completo**, (3) **≥3 ramas al final** — **cada opción en su propio bloque de código**, sin numeración. Ver [ADR 0011](.ai/decisions/0011-pr-and-branch-conventions.md).
 
 ## Cómo correr
 

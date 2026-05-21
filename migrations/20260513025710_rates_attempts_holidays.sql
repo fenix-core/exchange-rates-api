@@ -11,6 +11,15 @@
 -- expressed as base_currency → currency (e.g. USD → VES for BCV).
 -- `inverted_rate` is the precomputed reciprocal for fast lookups.
 -- NUMERIC(28, 12) per ADR 0002 — never f64 for money.
+--
+-- `contributing_sources` JSONB shape for aggregator providers (Dólar Today /
+-- Monitor Dolar VE style). NULL for single-source providers like BCV.
+-- Example:
+--   [
+--     {"source": "binance_p2p",  "weight": 0.4, "rate": "521.12"},
+--     {"source": "localbitcoins","weight": 0.3, "rate": "519.80"},
+--     {"source": "airtm",        "weight": 0.3, "rate": "522.50"}
+--   ]
 
 CREATE TYPE rates_status AS ENUM ('active', 'superseded', 'corrected', 'invalid');
 
@@ -28,6 +37,7 @@ CREATE TABLE rates (
     fetched_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     source_hash         TEXT,                                   -- detect "no change"
     raw                 JSONB,                                  -- original payload
+    contributing_sources JSONB,                                 -- for aggregator providers (e.g. Dólar Today): list of underlying sources used to compute this rate. NULL when N/A.
     is_active           BOOLEAN NOT NULL DEFAULT true,
     status              rates_status NOT NULL DEFAULT 'active',
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),

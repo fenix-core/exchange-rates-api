@@ -17,7 +17,7 @@ Cada subtarea lleva `[P/C]` donde:
 | **P0** | Blocker / crítico | El resto de la fase depende de esto |
 | **P1** | Alta | Genera revenue, desbloquea múltiples tareas, o resuelve riesgo grande |
 | **P2** | Estándar | Trabajo normal del roadmap |
-| **P3** | Nice-to-have | Mejora pero no urgente |
+| **P3** | Nice-to-have / wishlist | Mejora pero no urgente |
 
 ### Complejidad (C)
 
@@ -327,6 +327,25 @@ Cada subtarea lleva `[P/C]` donde:
 - [ ] [P1/C2] Privacy Policy + Terms of Service (web + mobile)
 - [ ] [P2/C3] GDPR-ready: data export endpoint para usuarios EU futuros
 - [ ] [P2/C3] Cookie consent banner (web)
+
+### Scheduler abstraction (wishlist)
+
+> Pensado para fase post-Fase 8 o cuando la carga de jobs justifique externalizar el cron engine.
+> Permitir swappear entre `tokio-cron-scheduler` (in-process, default) y schedulers externos
+> (dkron, rundeck, n8n, airflow, otros). El backend concreto se decide al implementar
+> con un ADR documentando criterios (carga, observabilidad, ops cost, lenguaje del equipo).
+
+- [ ] [P3/C2] Escribir ADR `0012-scheduler-backend.md` enumerando candidatos (tokio-cron-scheduler, dkron, rundeck, n8n, airflow) y criterios de selección — sin congelar elección.
+- [ ] [P3/C4] Diseñar trait `SchedulerBackend` (`schedule_job` / `cancel_job` / `list_jobs` / `name`) en `src/scheduler/mod.rs` para abstraer el motor de cron.
+- [ ] [P3/C2] Implementar `TokioCronSchedulerBackend` (default in-process, envuelve el código existente sin cambiar comportamiento).
+- [ ] [P3/C2] Selector por env: `SCHEDULER_BACKEND=tokio_cron_scheduler|dkron|rundeck|n8n|airflow` + config opcional (URL, token).
+- [ ] [P3/C3] Adaptador `DkronBackend` — distributed cron en Go, REST API.
+- [ ] [P3/C3] Adaptador `RundeckBackend` — Java-based job scheduler, REST API.
+- [ ] [P3/C3] Adaptador `N8nBackend` — webhook trigger desde n8n hacia API.
+- [ ] [P3/C4] Adaptador `AirflowBackend` — DAG trigger via REST API.
+- [ ] [P3/C3] Tabla `scheduler_config` en DB (`backend_type` enum, `connection_url`, `auth_token_encrypted`, `is_active`) para configuración persistente — alternativa a env-only, útil para multi-backend o cambios sin redeploy.
+- [ ] [P3/C2] Endpoint REST callback `POST /v1/internal/scheduler/trigger/{provider_code}` con auth HMAC para que schedulers externos disparen jobs.
+- [ ] [P3/C2] Actualizar [`specs/07-scheduler.md`](specs/07-scheduler.md) documentando los backends + tabla de pros/contras (in-process vs externo).
 
 ---
 

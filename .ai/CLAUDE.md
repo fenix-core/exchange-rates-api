@@ -86,5 +86,6 @@ exchange-rates-api/
 - Política de herramientas: solo OSS o free-tier permanente; sin trials ni paid SaaS ([ADR 0007](decisions/0007-only-free-tools.md))
 - Infraestructura: Contabo Cloud VPS 20 + Cloudflare (registrar/DNS/R2) + Docker Compose + 2 replicas + zero-downtime. Registry **GHCR primary + Docker Hub mirror** ([ADR 0008](decisions/0008-infrastructure.md), [spec 14](specs/14-infrastructure.md))
 - Proxy 2-capas: **nginx-proxy-manager al borde** (TLS + subdominios) + **Traefik interno per-stack** (balanceo de réplicas). Supersede Traefik-único de ADR 0008 ([ADR 0010](decisions/0010-proxy-two-tier.md))
+- Convenciones PR + ramas: Gitflow simplificado + Conventional Commits + título repetido en body. IA presenta en orden: **≥3 títulos** → **body** → **≥3 ramas al final**, cada opción en su propio bloque de código ([ADR 0011](decisions/0011-pr-and-branch-conventions.md))
 - Convenciones de código: inglés en código + comentarios, docs en español, naming descriptivo, README mínimo ([ADR 0009](decisions/0009-code-conventions.md))
 - Skills externos: instalar con `npx skills add`, viven en `.agents/skills/` — catálogo recomendado en [`skills.md`](skills.md)
