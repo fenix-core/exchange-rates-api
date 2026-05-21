@@ -310,13 +310,16 @@ Cada subtarea lleva `[P/C]` donde:
 
 ### Deployment
 
-- [ ] [P0/C3] Provisión VPS Contabo Cloud VPS 20 (Ubuntu 24.04) — ver [ADR 0008](decisions/0008-infrastructure.md)
-- [ ] [P0/C2] Setup Cloudflare (DNS, registrar, R2 cuenta ready)
-- [ ] [P0/C2] Setup Traefik con TLS auto Let's Encrypt
-- [ ] [P0/C3] Deploy script `deploy/deploy.sh` con docker-rollout
-- [ ] [P0/C2] Backup automatizado: cron + `pg_dump` + retención 30 días
-- [ ] [P1/C2] Disaster recovery runbook (`playbooks/disaster-recovery.md` — pendiente)
-- [ ] [P1/C2] Test de restore mensual programado
+- [x] [P0/C3] Provisión VPS Contabo Cloud VPS 20 — Ubuntu corriendo, app servida en https://rates-api.jeaninformatico.com/ (2026-05-20). Ver [ADR 0008](decisions/0008-infrastructure.md).
+- [x] [P0/C1] Cloudflare DNS + registrar de `jeaninformatico.com` apuntando al VPS (2026-05-20).
+- [ ] [P2/C2] Setup Cloudflare R2 (bucket creado + credenciales en CI) — pendiente, no urgente hasta tener exports/backups grandes.
+- [x] [P0/C2] TLS automático Let's Encrypt vía **nginx-proxy-manager** al borde (decisión per [ADR 0010](decisions/0010-proxy-two-tier.md), no Traefik). NPM ya manejaba otros subdominios del VPS (2026-05-20).
+- [ ] [P0/C3] Setup Traefik **interno** dentro del stack para balanceo de réplicas + service discovery por labels Docker. Red `secure_proxy_network` external compartida con NPM. Ver [ADR 0010](decisions/0010-proxy-two-tier.md).
+- [ ] [P1/C2] Actualizar [`specs/14-infrastructure.md`](specs/14-infrastructure.md) reflejando el modelo 2-capas (NPM al borde + Traefik per-stack) per ADR 0010.
+- [ ] [P0/C3] Deploy script `deploy/deploy.sh` con docker-rollout (requiere Traefik interno listo).
+- [ ] [P0/C2] Backup automatizado: cron + `pg_dump` + retención 30 días (aplica cuando Postgres esté en prod).
+- [ ] [P1/C2] Disaster recovery runbook (`playbooks/disaster-recovery.md` — pendiente).
+- [ ] [P1/C2] Test de restore mensual programado.
 
 ### Compliance / Legal
 

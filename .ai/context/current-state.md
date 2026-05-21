@@ -91,6 +91,17 @@ TZ=America/Caracas
 
 Dockerfiles: `docker/debian.Dockerfile`, `docker/alpine.Dockerfile` (build context = repo root).
 
+## Infraestructura en producción (snapshot 2026-05-20)
+
+- **VPS**: Contabo Cloud VPS 20 (Ubuntu, host compartido con otros proyectos del mismo dueño). Coincide con [ADR 0008](../decisions/0008-infrastructure.md).
+- **Dominio**: `jeaninformatico.com` registrado en **Cloudflare** (DNS + registrar). Subdominio `rates-api.jeaninformatico.com` apunta al VPS.
+- **App en vivo**: https://rates-api.jeaninformatico.com/ — sirve el MVP actual (scrape on-demand de BCV, sin persistencia).
+- **Proxy al borde**: nginx-proxy-manager (NPM), no Traefik. Maneja TLS Let's Encrypt + subdominios para todos los proyectos del VPS. Ver [ADR 0010](../decisions/0010-proxy-two-tier.md) que supersede la sección Traefik-at-edge del ADR 0008.
+- **Traefik interno**: ❌ aún no instalado dentro del stack `exchange-rates-api` — pendiente para cuando se activen las réplicas + zero-downtime via docker-rollout.
+- **Réplicas**: 1 (no hay balanceo todavía).
+- **Cloudflare R2**: ❌ no configurado (no urgente — entra cuando haya exports/backups grandes).
+- **Backups Postgres**: N/A todavía (Postgres no corre en prod).
+
 ## Lo que NO existe (a construir)
 
 - ❌ PostgreSQL (driver, migraciones, repositorios)

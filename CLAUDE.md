@@ -53,7 +53,8 @@ Para agregar más: ver [`.ai/skills.md`](.ai/skills.md) — catálogo recomendad
 - **Validity rules:** declarativas en JSONB, no hardcoded ([ADR 0003](.ai/decisions/0003-validity-rule-jsonb.md)).
 - **Tablas:** PK `{tabla}_id` + `uuid` + `is_active` + `status` siempre, índices en FKs y columnas de filtrado ([ADR 0006](.ai/decisions/0006-table-convention.md)).
 - **Herramientas:** solo OSS, free-tier permanente o procesadores fee-transaccional. Sin trials ni SaaS paid ([ADR 0007](.ai/decisions/0007-only-free-tools.md)).
-- **Infra:** Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) + Docker Compose + **Traefik v3** + 2 replicas + zero-downtime via `docker-rollout`. Imágenes: **GHCR primary + Docker Hub mirror**. Ver [ADR 0008](.ai/decisions/0008-infrastructure.md) y [spec 14](.ai/specs/14-infrastructure.md).
+- **Infra:** Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) + Docker Compose + 2 replicas + zero-downtime via `docker-rollout`. Imágenes: **GHCR primary + Docker Hub mirror**. Ver [ADR 0008](.ai/decisions/0008-infrastructure.md) y [spec 14](.ai/specs/14-infrastructure.md).
+- **Proxy 2-capas:** **nginx-proxy-manager al borde** (TLS Let's Encrypt + subdominios) + **Traefik interno per-stack** (descubre réplicas vía labels Docker). Supersede Traefik-único de ADR 0008. Ver [ADR 0010](.ai/decisions/0010-proxy-two-tier.md).
 
 ## Cómo correr
 

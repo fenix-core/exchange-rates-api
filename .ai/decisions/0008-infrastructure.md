@@ -1,7 +1,9 @@
 # ADR 0008 — Infraestructura, deployment y zero-downtime
 
-- **Status:** Aceptado
+- **Status:** Aceptado (parcialmente superseded por [ADR 0010](0010-proxy-two-tier.md))
 - **Fecha:** 2026-05-02
+
+> **Nota 2026-05-20:** la decisión "Traefik v3 como reverse proxy único del VPS" fue superseded por [ADR 0010](0010-proxy-two-tier.md), que adopta un modelo de 2 capas (NPM al borde + Traefik per-stack). El resto del ADR sigue vigente: Contabo VPS 20, Cloudflare DNS/R2, docker-compose, 2+ réplicas, GHCR primary + Docker Hub mirror.
 
 ## Contexto
 
