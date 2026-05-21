@@ -45,19 +45,22 @@ CREATE TYPE countries_status AS ENUM ('active', 'inactive', 'deprecated');
 CREATE TABLE countries (
     countries_id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     uuid              UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-    iso2              CHAR(2) NOT NULL UNIQUE,
+    code              CHAR(2) NOT NULL UNIQUE,         -- ISO 3166-1 alpha-2
     name              TEXT NOT NULL,
-    default_timezone  TEXT NOT NULL,             -- IANA tz, ej. "America/Caracas"
-    holidays_calendar TEXT,                      -- código del calendario en `holidays`
+    region            TEXT,                            -- macro grouping: 'LATAM', 'EU', 'NA', 'APAC', 'MEA'
+    dial_code         TEXT,                            -- código telefónico internacional, ej. '+58' (VE), '+1' (US/CA), '+598' (UY). NULL si no se setea.
+    default_timezone  TEXT NOT NULL,                   -- IANA tz, ej. "America/Caracas"
+    holidays_calendar TEXT,                            -- código del calendario en `holidays`
     is_active         BOOLEAN NOT NULL DEFAULT true,
     status            countries_status NOT NULL DEFAULT 'active',
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_countries_iso2_active ON countries(iso2) WHERE is_active;
-CREATE INDEX idx_countries_status ON countries(status);
-CREATE INDEX idx_countries_active ON countries(is_active);
+CREATE INDEX idx_countries_code_active ON countries(code) WHERE is_active;
+CREATE INDEX idx_countries_region      ON countries(region) WHERE is_active;
+CREATE INDEX idx_countries_status      ON countries(status);
+CREATE INDEX idx_countries_active      ON countries(is_active);
 
 CREATE TRIGGER trg_countries_updated_at BEFORE UPDATE ON countries
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
@@ -71,7 +74,8 @@ CREATE TYPE currencies_status AS ENUM ('active', 'inactive', 'deprecated');
 CREATE TABLE currencies (
     currencies_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     uuid           UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-    code           CHAR(3) NOT NULL UNIQUE,         -- ISO 4217 o convención cripto
+    code           CHAR(3) NOT NULL UNIQUE,         -- ISO 4217 alpha (USD, EUR, …) o convención cripto
+    iso_numeric    SMALLINT UNIQUE,                 -- ISO 4217 numérico (840 USD, 978 EUR, 928 VES). NULL para cripto.
     name           TEXT NOT NULL,
     symbol         TEXT,
     decimals       SMALLINT NOT NULL DEFAULT 4,     -- decimales para presentar
@@ -82,10 +86,11 @@ CREATE TABLE currencies (
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_currencies_code_active ON currencies(code) WHERE is_active;
-CREATE INDEX idx_currencies_status ON currencies(status);
-CREATE INDEX idx_currencies_active ON currencies(is_active);
-CREATE INDEX idx_currencies_is_crypto ON currencies(is_crypto);
+CREATE INDEX idx_currencies_code_active   ON currencies(code) WHERE is_active;
+CREATE INDEX idx_currencies_iso_numeric   ON currencies(iso_numeric) WHERE iso_numeric IS NOT NULL;
+CREATE INDEX idx_currencies_status        ON currencies(status);
+CREATE INDEX idx_currencies_active        ON currencies(is_active);
+CREATE INDEX idx_currencies_is_crypto     ON currencies(is_crypto);
 
 CREATE TRIGGER trg_currencies_updated_at BEFORE UPDATE ON currencies
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
@@ -102,6 +107,7 @@ CREATE TABLE providers (
     uuid                UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
     code                TEXT NOT NULL UNIQUE,                   -- ej. "ve_bcv", "ar_bcra"
     name                TEXT NOT NULL,
+    description         TEXT,                                   -- texto largo para UI / Swagger
     countries_id        BIGINT NOT NULL REFERENCES countries(countries_id) ON DELETE RESTRICT,
     kind                provider_kind NOT NULL,
     base_currencies_id  BIGINT NOT NULL REFERENCES currencies(currencies_id) ON DELETE RESTRICT,
@@ -126,6 +132,36 @@ CREATE TRIGGER trg_providers_updated_at BEFORE UPDATE ON providers
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 ```
 
+### 3b. `provider_currencies` (M:N detalle)
+
+Tabla detalle que registra qué monedas expone cada provider. Reemplaza la lista
+hardcoded en `BcvProvider::supported_currencies()` y permite enable/disable por
+par sin redeploy.
+
+```sql
+CREATE TYPE provider_currencies_status AS ENUM ('active', 'inactive', 'deprecated');
+
+CREATE TABLE provider_currencies (
+    provider_currencies_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    uuid                    UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+    providers_id            BIGINT NOT NULL REFERENCES providers(providers_id) ON DELETE CASCADE,
+    currencies_id           BIGINT NOT NULL REFERENCES currencies(currencies_id) ON DELETE RESTRICT,
+    is_active               BOOLEAN NOT NULL DEFAULT true,
+    status                  provider_currencies_status NOT NULL DEFAULT 'active',
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (providers_id, currencies_id)
+);
+
+CREATE INDEX idx_provider_currencies_provider ON provider_currencies(providers_id) WHERE is_active;
+CREATE INDEX idx_provider_currencies_currency ON provider_currencies(currencies_id) WHERE is_active;
+CREATE INDEX idx_provider_currencies_status   ON provider_currencies(status);
+CREATE INDEX idx_provider_currencies_active   ON provider_currencies(is_active);
+
+CREATE TRIGGER trg_provider_currencies_updated_at BEFORE UPDATE ON provider_currencies
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+```
+
 ### 4. `rates`
 
 ```sql
@@ -145,6 +181,7 @@ CREATE TABLE rates (
     fetched_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     source_hash         TEXT,                                   -- detectar "no cambió"
     raw                 JSONB,                                  -- payload original
+    contributing_sources JSONB,                                 -- para providers tipo agregador (Dólar Today): lista de fuentes subyacentes. NULL si N/A.
     is_active           BOOLEAN NOT NULL DEFAULT true,
     status              rates_status NOT NULL DEFAULT 'active',
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -161,6 +198,18 @@ CREATE INDEX idx_rates_active ON rates(is_active);
 CREATE TRIGGER trg_rates_updated_at BEFORE UPDATE ON rates
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 ```
+
+**`contributing_sources` shape** — usado solo por providers tipo agregador (Dólar Today / Monitor Dolar VE). NULL para providers de fuente única como BCV. Ejemplo:
+
+```json
+[
+  {"source": "binance_p2p",   "weight": 0.4, "rate": "521.12"},
+  {"source": "localbitcoins", "weight": 0.3, "rate": "519.80"},
+  {"source": "airtm",         "weight": 0.3, "rate": "522.50"}
+]
+```
+
+El campo `weight` permite reconstruir el ponderado; `rate` snapshotea la cotización que cada fuente aportó al momento del fetch (útil para auditoría posterior).
 
 ### 5. `rate_fetch_attempts`
 
@@ -618,11 +667,11 @@ let providers_id: i64 = sqlx::query_scalar!(
 
 Cachear lookup (`Redis: uuid:provider:{uuid} -> {providers_id}`, TTL 1h) si es hot-path.
 
-### Resolver `code` o `iso2` → ID interno
+### Resolver `code` → ID interno
 
 Para endpoints REST públicos `/v1/{country}/{provider}/{currency}` que vienen con códigos:
 ```rust
-let countries_id: i64 = countries_repo::find_id_by_iso2(pool, &country_iso2).await?;
+let countries_id: i64 = countries_repo::find_id_by_code(pool, &country_code).await?;
 ```
 
 Cachear con TTL largo (1 día) en Redis — los códigos cambian raramente.

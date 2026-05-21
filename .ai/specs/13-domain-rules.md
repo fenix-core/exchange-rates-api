@@ -43,7 +43,7 @@ Otros casos similares:
 
 | Campo | Tipo | Descripción |
 |---|---|---|
-| `type` | enum | `immediate`, `next_business_day`, `publish_for_window`, `fixed_period` |
+| `type` | enum | `immediate`, `next_business_day`, `publish_for_window`, `fixed_period`, `intraday` |
 | `timezone` | IANA tz | Timezone de referencia para todas las horas |
 | `publish_windows[]` | array | Reglas; se elige la cuyo `publish_at` matchee el `published_at` |
 | `publish_windows[].publish_at` | DowAt | Cuándo se espera la publicación (matching) |
@@ -94,6 +94,49 @@ Tasa publicada hoy vale el siguiente día hábil. Útil para BCR Costa Rica.
 
 El caso VE. Múltiples ventanas posibles según el día/hora de publicación.
 
+### `intraday`
+
+Múltiples publicaciones intra-día en días hábiles. Caso histórico de los referentes
+parallel-market venezolanos (Dólar Paralelo, Dólar Today) que publicaban 9am y 5pm
+de lunes a viernes excluyendo feriados. Modelo aplicable a casas de cambio, agregadores
+P2P u otros providers que reporten varias veces al día.
+
+```json
+{
+  "type": "intraday",
+  "timezone": "America/Caracas",
+  "publish_times": ["09:00", "17:00"],
+  "business_days": ["MON", "TUE", "WED", "THU", "FRI"],
+  "rolloff": "next_publish_or_eod",
+  "holidays_calendar": "VE",
+  "holiday_behavior": "skip"
+}
+```
+
+**Campos específicos** (`timezone`, `holidays_calendar`, `holiday_behavior` ya descritos arriba):
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `publish_times` | `["HH:MM", …]` | Horas locales de publicación. El motor las ordena internamente; orden literal en el JSON no importa. |
+| `business_days` | `["MON", …, "FRI"]` | DOW válidos para publicar. Sábado/domingo se descartan automáticamente si no están listados. |
+| `rolloff` | enum | `next_publish_or_eod`: la última publicación del día queda vigente hasta la próxima publicación (cubre noche y fin de semana). `next_publish`: estrictamente hasta el próximo slot — no hay rate vigente fuera de horario. |
+
+**Cálculo de `ValidityWindow`:**
+
+- `valid_from` = `published_at` exacto.
+- `valid_until` = próximo slot del día actual en `publish_times`.
+- Si la publicación es la última del día → primer slot del siguiente `business_day` (saltando feriados según `holiday_behavior`).
+- Si `rolloff = next_publish` y la publicación es la última del día → `valid_until` igual; los consumidores ven `None` (no hay tasa vigente) fuera de horario hasta el próximo publish.
+
+**Ejemplo de validez calculada** (zona `America/Caracas`):
+
+| Publicación | `valid_from` | `valid_until` (`next_publish_or_eod`) |
+|---|---|---|
+| Lunes 09:00 | 09:00 lun | 17:00 lun |
+| Lunes 17:00 | 17:00 lun | 09:00 mar |
+| Viernes 17:00 | 17:00 vie | 09:00 **lun siguiente** (salta fin de semana) |
+| Si lun es feriado VE | — | 09:00 **mar siguiente** (skip por `holiday_behavior`) |
+
 ### `fixed_period`
 
 Tasa vale por X días o hasta una fecha específica. Útil para Bolivia, Cuba con tasas fijas.
@@ -121,6 +164,7 @@ pub enum ValidityRule {
     NextBusinessDay(NextBusinessDayRule),
     PublishForWindow(PublishForWindowRule),
     FixedPeriod(FixedPeriodRule),
+    Intraday(IntradayRule),
 }
 
 pub struct ValidityWindow {
@@ -202,6 +246,24 @@ Para Venezuela (BCV) la convención es **`shift_forward`**: si el lunes es feria
       "valid_until": {"next_publish": true}
     }
   ]
+}
+```
+
+### Venezuela Dólar Paralelo (histórico)
+
+Modelo aplicable a Dólar Paralelo y Dólar Today (descontinuados). Publicaban 9am
+y 5pm L-V excluyendo feriados venezolanos. La regla `intraday` se reutiliza para
+cualquier provider futuro con el mismo patrón.
+
+```json
+{
+  "type": "intraday",
+  "timezone": "America/Caracas",
+  "publish_times": ["09:00", "17:00"],
+  "business_days": ["MON", "TUE", "WED", "THU", "FRI"],
+  "rolloff": "next_publish_or_eod",
+  "holidays_calendar": "VE",
+  "holiday_behavior": "skip"
 }
 ```
 

@@ -77,10 +77,11 @@ impl ProviderKind {
 
 #[derive(Debug, Clone)]
 pub struct ProviderMetadata {
-	/// Canonical code, e.g. `"ve_bcv"`. Format: `{country_iso2_lower}_{short_name}`.
+	/// Canonical code, e.g. `"ve_bcv"`. Format: `{country_code_lower}_{short_name}`.
 	pub code: String,
 	pub name: String,
-	pub country_iso2: String,
+	/// ISO 3166-1 alpha-2 country code (e.g. `"VE"`, `"AR"`). Matches `countries.code`.
+	pub country_code: String,
 	pub kind: ProviderKind,
 	pub base_currency: CurrencyCode,
 	pub base_url: Option<String>,

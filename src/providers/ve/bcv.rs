@@ -16,7 +16,7 @@ use crate::providers::{
 
 const CODE: &str = "ve_bcv";
 const NAME: &str = "Banco Central de Venezuela";
-const COUNTRY_ISO2: &str = "VE";
+const COUNTRY_CODE: &str = "VE";
 const BASE_URL: &str = "https://www.bcv.org.ve/";
 const BASE_CURRENCY: &str = "VES";
 const SCHEDULE_CRON: &str = "0 16 * * THU,FRI";
@@ -79,7 +79,7 @@ impl ExchangeProvider for BcvProvider {
 		ProviderMetadata {
 			code: CODE.to_string(),
 			name: NAME.to_string(),
-			country_iso2: COUNTRY_ISO2.to_string(),
+			country_code: COUNTRY_CODE.to_string(),
 			kind: ProviderKind::CentralBank,
 			base_currency: BASE_CURRENCY.to_string(),
 			base_url: Some(BASE_URL.to_string()),
@@ -328,7 +328,7 @@ mod tests {
 		let provider = BcvProvider::new();
 		assert_eq!(provider.metadata().code, "ve_bcv");
 		assert_eq!(provider.metadata().base_currency, "VES");
-		assert_eq!(provider.metadata().country_iso2, "VE");
+		assert_eq!(provider.metadata().country_code, "VE");
 		assert!(matches!(provider.metadata().kind, ProviderKind::CentralBank));
 	}
 

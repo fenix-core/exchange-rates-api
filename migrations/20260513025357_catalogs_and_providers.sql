@@ -1,29 +1,35 @@
--- Catalogs (countries, currencies) and the providers configuration table.
+-- Catalogs (countries, currencies), providers configuration and the many-to-many
+-- provider_currencies relation that records which currencies each provider exposes.
 -- All tables follow ADR 0006 (id + uuid + is_active + status + timestamps + trigger).
--- DDL mirrors spec 02-database (sections 1, 2, 3).
+-- DDL mirrors spec 02-database.
 
 
 
 -- =====================================================================
 -- countries
 -- =====================================================================
+-- `code` holds the ISO 3166-1 alpha-2 country code (`VE`, `AR`, `CO`, …).
+-- `region` is free-form macro grouping for listings (`LATAM`, `EU`, `NA`, …).
 
 CREATE TYPE countries_status AS ENUM ('active', 'inactive', 'deprecated');
 
 CREATE TABLE countries (
     countries_id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     uuid              UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-    iso2              CHAR(2) NOT NULL UNIQUE,
+    code              CHAR(2) NOT NULL UNIQUE,         -- ISO 3166-1 alpha-2
     name              TEXT NOT NULL,
-    default_timezone  TEXT NOT NULL,             -- IANA tz, e.g. "America/Caracas"
-    holidays_calendar TEXT,                      -- calendar code referenced by `holidays`
+    region            TEXT,                            -- macro grouping: 'LATAM', 'EU', 'NA', 'APAC', 'MEA'
+    dial_code         TEXT,                            -- international calling code, e.g. '+58' (VE), '+1' (US/CA), '+598' (UY). NULL when not set.
+    default_timezone  TEXT NOT NULL,                   -- IANA tz, e.g. "America/Caracas"
+    holidays_calendar TEXT,                            -- calendar code referenced by `holidays`
     is_active         BOOLEAN NOT NULL DEFAULT true,
     status            countries_status NOT NULL DEFAULT 'active',
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_countries_iso2_active ON countries(iso2) WHERE is_active;
+CREATE INDEX idx_countries_code_active ON countries(code) WHERE is_active;
+CREATE INDEX idx_countries_region      ON countries(region) WHERE is_active;
 CREATE INDEX idx_countries_status      ON countries(status);
 CREATE INDEX idx_countries_active      ON countries(is_active);
 
@@ -41,7 +47,8 @@ CREATE TYPE currencies_status AS ENUM ('active', 'inactive', 'deprecated');
 CREATE TABLE currencies (
     currencies_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     uuid           UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-    code           CHAR(3) NOT NULL UNIQUE,         -- ISO 4217 or crypto convention
+    code           CHAR(3) NOT NULL UNIQUE,         -- ISO 4217 alpha (USD, EUR, …) or crypto convention
+    iso_numeric    SMALLINT UNIQUE,                 -- ISO 4217 numeric (840 USD, 978 EUR, 928 VES). NULL for crypto.
     name           TEXT NOT NULL,
     symbol         TEXT,
     decimals       SMALLINT NOT NULL DEFAULT 4,     -- presentation decimals
@@ -52,10 +59,11 @@ CREATE TABLE currencies (
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_currencies_code_active ON currencies(code) WHERE is_active;
-CREATE INDEX idx_currencies_status      ON currencies(status);
-CREATE INDEX idx_currencies_active      ON currencies(is_active);
-CREATE INDEX idx_currencies_is_crypto   ON currencies(is_crypto);
+CREATE INDEX idx_currencies_code_active   ON currencies(code) WHERE is_active;
+CREATE INDEX idx_currencies_iso_numeric   ON currencies(iso_numeric) WHERE iso_numeric IS NOT NULL;
+CREATE INDEX idx_currencies_status        ON currencies(status);
+CREATE INDEX idx_currencies_active        ON currencies(is_active);
+CREATE INDEX idx_currencies_is_crypto     ON currencies(is_crypto);
 
 CREATE TRIGGER trg_currencies_updated_at BEFORE UPDATE ON currencies
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
@@ -82,6 +90,7 @@ CREATE TABLE providers (
     uuid                UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
     code                TEXT NOT NULL UNIQUE,                   -- e.g. "ve_bcv", "ar_bcra"
     name                TEXT NOT NULL,
+    description         TEXT,                                   -- long-form text for UI / Swagger metadata
     countries_id        BIGINT NOT NULL REFERENCES countries(countries_id) ON DELETE RESTRICT,
     kind                provider_kind NOT NULL,
     base_currencies_id  BIGINT NOT NULL REFERENCES currencies(currencies_id) ON DELETE RESTRICT,
@@ -103,4 +112,35 @@ CREATE INDEX idx_providers_status        ON providers(status);
 CREATE INDEX idx_providers_active        ON providers(is_active);
 
 CREATE TRIGGER trg_providers_updated_at BEFORE UPDATE ON providers
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+
+
+-- =====================================================================
+-- provider_currencies (many-to-many: which currencies each provider publishes)
+-- =====================================================================
+-- Replaces the hardcoded list previously in `BcvProvider::supported_currencies()`.
+-- Allows admins to enable/disable per pair without redeploying, and lets the
+-- API answer "which providers expose USD?" with a single JOIN.
+
+CREATE TYPE provider_currencies_status AS ENUM ('active', 'inactive', 'deprecated');
+
+CREATE TABLE provider_currencies (
+    provider_currencies_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    uuid                    UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+    providers_id            BIGINT NOT NULL REFERENCES providers(providers_id) ON DELETE CASCADE,
+    currencies_id           BIGINT NOT NULL REFERENCES currencies(currencies_id) ON DELETE RESTRICT,
+    is_active               BOOLEAN NOT NULL DEFAULT true,
+    status                  provider_currencies_status NOT NULL DEFAULT 'active',
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (providers_id, currencies_id)
+);
+
+CREATE INDEX idx_provider_currencies_provider ON provider_currencies(providers_id) WHERE is_active;
+CREATE INDEX idx_provider_currencies_currency ON provider_currencies(currencies_id) WHERE is_active;
+CREATE INDEX idx_provider_currencies_status   ON provider_currencies(status);
+CREATE INDEX idx_provider_currencies_active   ON provider_currencies(is_active);
+
+CREATE TRIGGER trg_provider_currencies_updated_at BEFORE UPDATE ON provider_currencies
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
