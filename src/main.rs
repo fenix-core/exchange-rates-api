@@ -1,6 +1,7 @@
 // src/main.rs
 
 use std::env;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
@@ -171,10 +172,13 @@ async fn run_serve() -> anyhow::Result<()> {
 		}
 	};
 
-	let _provider_registry = providers::ProviderRegistry::empty();
+	let _provider_registry = providers::ProviderRegistry::from_providers(vec![
+		Arc::new(providers::ve::bcv::BcvProvider::new()),
+	]);
 	info!(
-		"Provider registry initialized with {} registered provider(s).",
-		_provider_registry.len()
+		"Provider registry initialized with {} registered provider(s): {:?}",
+		_provider_registry.len(),
+		_provider_registry.list_codes()
 	);
 
 	let server_port: u16 = env::var("PORT")

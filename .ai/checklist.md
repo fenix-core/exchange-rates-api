@@ -42,7 +42,7 @@ Cada subtarea lleva `[P/C]` donde:
 
 | Fase | Foco | Subtareas | Done | Pending | Estimado |
 |---|---|---|---|---|---|
-| **1** | API libre funcional | 48 | 23 | 25 | 8-12 semanas |
+| **1** | API libre funcional | 48 | 24 | 24 | 8-12 semanas |
 | **2** | Web frontend + ads | 12 | 0 | 12 | 4-6 semanas |
 | **3** | Mobile app + ads | 13 | 0 | 13 | 4-6 semanas |
 | **4** | Auth + límites | 17 | 0 | 17 | 4-6 semanas |
@@ -50,7 +50,7 @@ Cada subtarea lleva `[P/C]` donde:
 | **6** | Descuentos por ciclo | 7 | 0 | 7 | 1-2 semanas |
 | **7** | Tarifa Developer | 10 | 0 | 10 | 3-4 semanas |
 | **8** | Ad-free + plugins + obs | 16 | 0 | 16 | 6-8 semanas |
-| **TOTAL** | | **134** | **23** | **111** | **32-48 semanas** |
+| **TOTAL** | | **134** | **24** | **110** | **32-48 semanas** |
 
 > Estimados asumen ~20 hrs/semana de dev. Pueden bajar 30-50% con dedicación full-time, o subir 50-100% con interrupciones frecuentes.
 
@@ -90,7 +90,7 @@ Cada subtarea lleva `[P/C]` donde:
 - [ ] [P1/C2] Cache — Integration test Redis backend (requires running container, set/get/expire roundtrip)
 - [ ] [P1/C1] Cache — Document multi-instance warning + backend swap (Valkey/Dragonfly/KeyDB compat) in `.ai/specs/05-cache.md`
 - [x] [P0/C5] Create `src/providers/mod.rs` — trait `ExchangeProvider`, registry, errors (2026-05-12, `src/providers/mod.rs` con trait + tipos + ProviderRegistry + ProviderError; `async-trait = "0.1"` agregado a Cargo.toml; registry vacío cableado en `_provider_registry` en main.rs)
-- [ ] [P0/C4] Create `src/providers/ve/bcv.rs` (refactor from existing scraper, implementing trait)
+- [x] [P0/C4] Create `src/providers/ve/bcv.rs` (refactor from existing scraper, implementing trait) (2026-05-20) — `BcvProvider` con `metadata()`, `supported_currencies()`, `schedule_hint()`, `fetch()` y `parse_bulk()`. Parser usa `rust_decimal::Decimal` ([ADR 0002](decisions/0002-decimal-precision.md)), respeta `ctx.timeout`/`user_agent`, retorna `NoChange` cuando todos los `source_hash` calzan con `previous_hashes`, `RateLimited{retry_after_s}` cuando BCV responde 429. 7 unit tests pasan. Registrado en `ProviderRegistry::from_providers` en `main.rs`. **El scraper legacy `src/scrapers/ve/bcv_scraper.rs` sigue activo** — la migración del handler es la tarea siguiente.
 - [ ] [P1/C2] Migrate `f64` → `rust_decimal::Decimal` in `src/models.rs` (ADR 0002)
 - [ ] [P0/C3] Create `src/repository/rates_repo.rs` (insert, latest, previous, history)
 - [ ] [P1/C3] Create `src/services/rate_service.rs` (computes previous_rate, % diff, status)
