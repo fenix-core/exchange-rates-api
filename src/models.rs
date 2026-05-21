@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use rust_decimal::Decimal;
 use serde::{Serialize, Deserialize};
 
 // App Info response on `/v1` path`
@@ -14,19 +15,29 @@ pub struct ApiInfoResponse {
 }
 
 
-// Currency Rate structure definition response
+// Currency Rate structure definition response.
+//
+// All monetary values use `rust_decimal::Decimal` per ADR 0002 (never `f64`
+// for money). The `#[serde(with = "...::str_option")]` attribute serializes
+// each Decimal as a JSON string ("520.9142") rather than a float — preserving
+// every significant digit when consumers parse the response.
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct RateResponse {
 	pub source: Option<String>,
 	pub currency: Option<String>,
 	pub base_currency: Option<String>,
 	pub timestamp: Option<String>,
-	pub rate: Option<f64>,
-	pub inverted_rate: Option<f64>,
+	#[serde(with = "rust_decimal::serde::str_option")]
+	pub rate: Option<Decimal>,
+	#[serde(with = "rust_decimal::serde::str_option")]
+	pub inverted_rate: Option<Decimal>,
 	// difference
-	pub previous_rate: Option<f64>,
-	pub percent_difference: Option<f64>,
-	pub amount_difference: Option<f64>,
+	#[serde(with = "rust_decimal::serde::str_option")]
+	pub previous_rate: Option<Decimal>,
+	#[serde(with = "rust_decimal::serde::str_option")]
+	pub percent_difference: Option<Decimal>,
+	#[serde(with = "rust_decimal::serde::str_option")]
+	pub amount_difference: Option<Decimal>,
 	pub status: Option<String>, // `<` down, `=` same, `>` up, `?` unknown. Compared to previous one.
 }
 
@@ -75,27 +86,27 @@ impl RateResponse {
 		self
 	}
 
-	pub fn set_rate(mut self, rate: f64) -> Self {
+	pub fn set_rate(mut self, rate: Decimal) -> Self {
 		self.rate = Some(rate);
 		self
 	}
 
-	pub fn set_inverted_rate(mut self, inverted_rate: f64) -> Self {
+	pub fn set_inverted_rate(mut self, inverted_rate: Decimal) -> Self {
 		self.inverted_rate = Some(inverted_rate);
 		self
 	}
 
-	pub fn set_previous_rate(mut self, previous_rate: f64) -> Self {
+	pub fn set_previous_rate(mut self, previous_rate: Decimal) -> Self {
 		self.previous_rate = Some(previous_rate);
 		self
 	}
 
-	pub fn set_percent_difference(mut self, percent_difference: f64) -> Self {
+	pub fn set_percent_difference(mut self, percent_difference: Decimal) -> Self {
 		self.percent_difference = Some(percent_difference);
 		self
 	}
 
-	pub fn set_amount_difference(mut self, amount_difference: f64) -> Self {
+	pub fn set_amount_difference(mut self, amount_difference: Decimal) -> Self {
 		self.amount_difference = Some(amount_difference);
 		self
 	}
