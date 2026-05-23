@@ -1,0 +1,28 @@
+# Vertical 2 — Cache + Scheduler + Importer
+
+> Vista por dominio. Los checkboxes canónicos viven en los archivos de fase enlazados.
+> Índice: [`../checklist-vertical.md`](../checklist-vertical.md).
+
+## Alcance
+
+Infraestructura "fría/caliente" alrededor de los rates: cache (in-memory por default, Redis opcional vía `CACHE_IS_EXTERNAL=Y`), scheduler de fetches periódicos (jueves/viernes BCV, intraday otros), motor declarativo de `validity_rule`, e importador histórico bulk (CSV/TSV/PSV/TXT).
+
+Cubre la "máquina" que mantiene los datos frescos sin intervención humana y permite cargar décadas de histórico en lotes.
+
+## Dependencias
+
+- **Vertical 1 (Persistencia + Providers):** el scheduler invoca providers vía registry y persiste vía repositorios. El motor de validity_rule lee `providers.validity_rule` JSONB.
+- **(Inversa)** Vertical 6 (Webhooks + Alertas) — emite eventos cuando el scheduler detecta cambios.
+
+## Hitos (links a tareas canónicas)
+
+- **[Cache module + integration](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1 — items de cache) — `src/cache/` con InMemory + Redis backends, build_cache() factory, integration test Redis pendiente.
+- **[Scheduler + retries + importer](fase-1-free-functional-api.md#tarea-12--scheduler-retries-importer)** (Fase 1, Tarea 1.2) — `src/scheduler/`, Redis lock SETNX, motor `validity.rs` declarativo, importer streaming, endpoint `/history`.
+- **[Scheduler abstraction wishlist](cross-cutting.md#scheduler-abstraction-wishlist)** (cross-cutting, P3) — trait `SchedulerBackend` + adaptadores externos (dkron, rundeck, n8n, airflow) para escenarios post-MVP.
+
+## Specs relevantes
+
+- [`05-cache`](../specs/05-cache.md) — convenciones de keys + TTL dinámico (ADR 0004).
+- [`07-scheduler`](../specs/07-scheduler.md) — tokio-cron-scheduler + flujo retry.
+- [`08-importer`](../specs/08-importer.md) — formatos CSV/TSV/PSV/TXT + streaming.
+- [`13-domain-rules`](../specs/13-domain-rules.md) — motor de `validity_rule` con 5 tipos: `immediate`, `next_business_day`, `publish_for_window`, `fixed_period`, `intraday`.

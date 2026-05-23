@@ -1,0 +1,26 @@
+# Vertical 1 — Persistencia + Providers
+
+> Vista por dominio. Los checkboxes canónicos viven en los archivos de fase enlazados.
+> Índice: [`../checklist-vertical.md`](../checklist-vertical.md).
+
+## Alcance
+
+Capa de persistencia (PostgreSQL + sqlx) y abstracción de proveedores de tasas (trait `ExchangeProvider` + registry). Cubre desde el schema base hasta el primer scraper (BCV) y los providers adicionales por país. Es el cimiento del sistema: sin esto, no hay data para servir, cachear ni mostrar.
+
+## Dependencias
+
+- **Vertical 2 (Cache + Scheduler + Importer):** el scheduler consume providers; el importer escribe en las mismas tablas; el cache invalida basado en publicaciones.
+- **(Inversa)** todos los demás verticales dependen de este (auth, billing, distribuciones, clientes, etc.) — sin data persistida no hay producto.
+
+## Hitos (links a tareas canónicas)
+
+- **[Persistence + provider abstraction](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1) — DB schema (countries, currencies, providers, rates, attempts, holidays, provider_currencies) + módulos `src/db/` + `src/providers/` + BcvProvider funcional.
+- **[Repository + service layers](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1 — items pendientes) — `src/repository/rates_repo.rs` + `src/services/rate_service.rs` + refactor de handlers para leer DB/cache first.
+- **[Multi-country expansion](fase-1-free-functional-api.md#tarea-13--multi-country-expansion)** (Fase 1, Tarea 1.3) — providers AR/BCRA, CO/Banrep, MX/Banxico + seeds adicionales.
+- **[AppState refactor](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1 — pendiente) — inyectar `PgPool` + `RedisConn` + `ProviderRegistry` en AppState para que handlers/scheduler los consuman.
+
+## Specs relevantes
+
+- [`02-database`](../specs/02-database.md) — schema completo + convenciones.
+- [`03-orm`](../specs/03-orm.md) — sqlx queries + migrations.
+- [`06-providers`](../specs/06-providers.md) — trait `ExchangeProvider`, registry, error model.

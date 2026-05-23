@@ -55,7 +55,9 @@ exchange-rates-api/
 3. `context/MEMORY.md` — índice navegable por situación
 4. `context/current-state.md` — qué existe HOY
 5. `ROADMAP.md` — qué se construye y cuándo
-6. `specs/00-overview.md` — índice de specs
+6. `checklist.md` — tareas operacionales por FASE (cronológico). Detalle canónico en `checklists/fase-N-*.md`.
+7. `checklist-vertical.md` — vista alternativa de las mismas tareas por DOMINIO funcional (auth, cache, billing, clientes, etc.). Útil para trabajar un dominio completo.
+8. `specs/00-overview.md` — índice de specs
 
 ## Reglas de oro
 

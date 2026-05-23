@@ -1,0 +1,74 @@
+# Fase 1 — Free functional API
+
+> Canonical de tareas de esta fase. Convenciones P/C y criterios viven en [`../checklist.md`](../checklist.md).
+> Vista por dominio: [`../checklist-vertical.md`](../checklist-vertical.md).
+
+## Tarea 1.0 — Migración Actix → Axum [DONE ✅ 2026-05-03]
+
+- [x] [P0/C1] Update Cargo.toml deps (axum 0.8, tower, tower-http, tracing, thiserror, anyhow)
+- [x] [P0/C2] Create `src/error.rs` with AppError + IntoResponse (RFC 7807)
+- [x] [P0/C3] Rewrite `src/main.rs` with tokio::main + Router + tower layers
+- [x] [P0/C2] Migrate handlers (root, sources, bcv) to Axum extractors
+- [x] [P0/C1] Switch `log` → `tracing` in scraper
+- [x] [P0/C1] `cargo build` clean + scraping verified working
+
+## Tarea 1.1 — Persistence + provider abstraction
+
+**Specs:** [02-database](../specs/02-database.md), [03-orm](../specs/03-orm.md), [05-cache](../specs/05-cache.md), [06-providers](../specs/06-providers.md). Playbooks: [new-migration](../playbooks/new-migration.md), [new-provider](../playbooks/new-provider.md).
+
+- [x] [P0/C1] Add deps: sqlx, redis, rust_decimal, uuid, chrono-tz (2026-05-12)
+- [x] [P0/C2] `docker-compose.yaml`: add postgres:16 + redis:7 services with healthchecks + volumes (2026-05-12, moved to `docker/` with `api`/`database`/`cache` profiles + secrets + env template)
+- [x] [P0/C1] Create `migrations/` folder with `sqlx migrate add` initial (2026-05-12, `migrations/20260513024605_initial.sql`)
+- [x] [P0/C3] Migration: setup extensions (pgcrypto, citext) + `set_updated_at()` trigger function (2026-05-12, en `migrations/20260513024605_initial.sql`)
+- [x] [P0/C3] Migration: countries, currencies, providers (with retry_policy JSONB, validity_rule JSONB) (2026-05-12, en `migrations/20260513025357_catalogs_and_providers.sql`)
+- [x] [P0/C3] Migration: rates, rate_fetch_attempts, holidays (2026-05-12, en `migrations/20260513025710_rates_attempts_holidays.sql`)
+- [ ] [P0/C2] Seeds: VE country, USD/EUR/CNY/RUB/TRY currencies, BCV provider
+- [x] [P0/C2] Create `src/db/mod.rs` with PgPool initialization (2026-05-12, `connect()` + `run_migrations()`, cableado opcional en main.rs)
+- [x] [P0/C1] ~~Cache — Add dep: `moka = "0.12"` (feature `future`)~~ — N/A, fui DIY con `tokio::sync::RwLock<HashMap>` + tarea de cleanup (2026-05-12)
+- [x] [P0/C3] Cache — Create `src/cache/` module: `mod.rs` (Cache enum + `build_cache()`) + `url.rs` + `memory.rs` + `error.rs` (2026-05-12)
+- [~] [P0/C2] Cache — Implement Cache enum methods (get/set/set_ex/del/incr/incr_with_expire/set_nx/expire) dispatched a InMemory + Redis (2026-05-12). **Pendiente:** unit test con `tokio::time::pause()` para expiración.
+- [x] [P0/C1] Cache — Wire `mod cache;` + `cache::build_cache()` in `src/main.rs` (log + `_cache` binding) (2026-05-12)
+- [x] [P0/C2] Cache — Add `CACHE_*` envs to Dockerfiles + env_template + docker-compose passthrough (2026-05-12)
+- [x] [P1/C1] Cache — Document `CACHE_*` in README.md + README.es.md (2026-05-12)
+- [x] [P0/C3] Cache — Backend Redis: `src/cache/redis.rs` (RedisCache wrapping `redis::aio::ConnectionManager`) + extend Cache enum with `Redis` variant + dispatch arms (2026-05-12)
+- [x] [P0/C1] Cache — Wire `"redis"` branch in `build_cache()` (`resolve_cache_url()` + connect) (2026-05-12)
+- [ ] [P1/C2] Cache — Integration test Redis backend (requires running container, set/get/expire roundtrip)
+- [ ] [P1/C1] Cache — Document multi-instance warning + backend swap (Valkey/Dragonfly/KeyDB compat) in `.ai/specs/05-cache.md`
+- [x] [P0/C5] Create `src/providers/mod.rs` — trait `ExchangeProvider`, registry, errors (2026-05-12, `src/providers/mod.rs` con trait + tipos + ProviderRegistry + ProviderError; `async-trait = "0.1"` agregado a Cargo.toml; registry vacío cableado en `_provider_registry` en main.rs)
+- [x] [P0/C4] Create `src/providers/ve/bcv.rs` (refactor from existing scraper, implementing trait) (2026-05-20) — `BcvProvider` con `metadata()`, `supported_currencies()`, `schedule_hint()`, `fetch()` y `parse_bulk()`. Parser usa `rust_decimal::Decimal` ([ADR 0002](../decisions/0002-decimal-precision.md)), respeta `ctx.timeout`/`user_agent`, retorna `NoChange` cuando todos los `source_hash` calzan con `previous_hashes`, `RateLimited{retry_after_s}` cuando BCV responde 429. 7 unit tests pasan. Registrado en `ProviderRegistry::from_providers` en `main.rs`. **El scraper legacy `src/scrapers/ve/bcv_scraper.rs` sigue activo** — la migración del handler es la tarea siguiente.
+- [x] [P1/C2] Migrate `f64` → `rust_decimal::Decimal` in `src/models.rs` (ADR 0002) (2026-05-20) — campos `rate`/`inverted_rate`/`previous_rate`/`percent_difference`/`amount_difference` ahora son `Option<Decimal>`. Serializa como string vía `#[serde(with = "rust_decimal::serde::str_option")]` para preservar precisión. Scraper actualizado para parsear con `Decimal::from_str` + `checked_div` para inverso. Sin `f64` ya en el código (solo mención en doc comment).
+- [ ] [P0/C3] Create `src/repository/rates_repo.rs` (insert, latest, previous, history)
+- [ ] [P1/C3] Create `src/services/rate_service.rs` (computes previous_rate, % diff, status)
+- [ ] [P0/C3] Refactor BCV handlers to read DB/cache first, scrape only as fallback
+- [x] [P2/C1] `RatesListResponse.rates`: `Vec<RateResponse>` → `BTreeMap<String, RateResponse>` (key = quote currency code) para lookup O(log n) y JSON más amigable (2026-05-19, `src/models.rs`, `src/scrapers/ve/bcv_scraper.rs`, `src/v1/ve/bcv/mod.rs`)
+- [x] [P0/C1] ~~Create `.env.example` with DATABASE_URL, REDIS_URL, etc.~~ — cubierto por [`../../docker/env_template.env`](../../docker/env_template.env) (2026-05-12). Workflow de env pasa por `generate-env.sh`. `/.env` agregado al `.gitignore` igual.
+- [ ] [P1/C3] Integration tests with `#[sqlx::test]` covering scrape → persist → cache → serve
+- [ ] [P2/C2] AppState refactor: add PgPool, RedisConn, ProviderRegistry
+
+## Tarea 1.2 — Scheduler, retries, importer
+
+**Specs:** [07-scheduler](../specs/07-scheduler.md), [08-importer](../specs/08-importer.md), [13-domain-rules](../specs/13-domain-rules.md).
+
+- [ ] [P0/C1] Add deps: tokio-cron-scheduler, csv (or csv-async)
+- [ ] [P0/C2] Migration: bulk_imports table
+- [ ] [P0/C2] Seeds: holidays VE
+- [ ] [P0/C4] Create `src/scheduler/mod.rs` with tokio-cron-scheduler bootstrap
+- [ ] [P0/C4] Create `src/scheduler/job.rs` — generic wrapper with retry_policy + rate_fetch_attempts logging
+- [ ] [P1/C2] Redis lock SETNX for concurrent fetch prevention
+- [ ] [P0/C5] Create `src/providers/validity.rs` — declarative `validity_rule` engine (immediate, next_business_day, publish_for_window, fixed_period, intraday)
+- [ ] [P1/C3] Test VE thu/fri publishing rule: thu 16:00 → fri 00:00 → mon 07:59 valid_until
+- [ ] [P0/C4] Create `src/importer/mod.rs` — streaming parser CSV/TSV/PSV/TXT
+- [ ] [P0/C3] Admin endpoint: `POST /admin/providers/{code}/import` (multipart streaming)
+- [ ] [P0/C2] Admin endpoint: `GET /admin/imports/{id}` (status polling)
+- [ ] [P2/C3] CLI binary `src/bin/importer.rs` for offline bulk imports
+- [ ] [P0/C3] Public endpoint: `GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=`
+- [ ] [P1/C2] Tests for scheduler firing, validity windows, importer happy path + errors
+
+## Tarea 1.3 — Multi-country expansion
+
+- [ ] [P0/C2] Generalize routes: `/v1/{country}/{provider}/{currency}` (parametrize country)
+- [ ] [P1/C3] Implement provider AR/BCRA (Argentina) — including currency `ARS`
+- [ ] [P2/C3] Implement provider CO/Banrep (Colombia) — currency `COP`
+- [ ] [P2/C3] Implement provider MX/Banxico (Mexico) — currency `MXN`
+- [ ] [P0/C1] Migration: seed countries (AR, CO, MX) + currencies (ARS, COP, MXN)
+- [ ] [P1/C2] Tests for each new provider (mock HTTP response, verify parsing)
