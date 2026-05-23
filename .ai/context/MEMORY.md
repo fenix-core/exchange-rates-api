@@ -8,10 +8,11 @@
 2. [`../README.md`](../README.md) — estructura completa con tabla de navegación.
 3. [`current-state.md`](current-state.md) — qué existe HOY en el repo (a diferencia de lo planeado).
 4. [`../ROADMAP.md`](../ROADMAP.md) — qué se construye y cuándo (estratégico).
-5. [`../checklist.md`](../checklist.md) — subtareas con prioridad/complejidad para tracking operacional.
-6. [`../specs/00-overview.md`](../specs/00-overview.md) — índice de specs técnicas.
-7. [`../playbooks/working-with-claude.md`](../playbooks/working-with-claude.md) — reglas operativas para sesiones IA productivas.
-6. [`../skills.md`](../skills.md) — catálogo de skills externos a instalar por fase.
+5. [`../checklist.md`](../checklist.md) — índice de tareas por FASE (cronológico). Tareas canónicas en [`../checklists/fase-N-*.md`](../checklists/).
+6. [`../checklist-vertical.md`](../checklist-vertical.md) — vista alternativa de las mismas tareas por DOMINIO funcional (auth, cache, billing, clientes, etc.) con grafo de dependencias.
+7. [`../specs/00-overview.md`](../specs/00-overview.md) — índice de specs técnicas.
+8. [`../playbooks/working-with-claude.md`](../playbooks/working-with-claude.md) — reglas operativas para sesiones IA productivas.
+9. [`../skills.md`](../skills.md) — catálogo de skills externos a instalar por fase.
 
 ## Por situación
 

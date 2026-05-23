@@ -11,7 +11,9 @@ Esta carpeta contiene la documentación específica del proyecto que asiste a de
 ├── CLAUDE.md          ← Brief de entrada para IA
 ├── README.md          ← Este archivo
 ├── ROADMAP.md         ← Plan global del producto (qué y cuándo — estratégico)
-├── checklist.md       ← Subtareas con P/C scoring para tracking operacional
+├── checklist.md       ← Índice de tareas por FASE (cronológico)
+├── checklist-vertical.md ← Índice de tareas por DOMINIO funcional (organizativo)
+├── checklists/        ← Archivos detallados: fase-N-*.md (canonical) + vertical-N-*.md
 ├── skills.md          ← Catálogo de skills externos por fase (npx skills)
 │
 ├── context/           ← Hechos del dominio
@@ -47,7 +49,8 @@ Esta carpeta contiene la documentación específica del proyecto que asiste a de
 |---|---|
 | Onboarding rápido (qué es esto) | [`CLAUDE.md`](CLAUDE.md) |
 | Saber **qué** y **cuándo** se construye (estratégico) | [`ROADMAP.md`](ROADMAP.md) |
-| Elegir **qué hacer hoy** según tiempo/prioridad disponible | [`checklist.md`](checklist.md) |
+| Elegir **qué hacer hoy** según tiempo/prioridad disponible (vista cronológica) | [`checklist.md`](checklist.md) |
+| Trabajar un dominio completo (ej. todo lo de auth, o todo lo de cache) (vista organizativa) | [`checklist-vertical.md`](checklist-vertical.md) |
 | Saber **cómo** implementar un área técnica | [`specs/`](specs/) |
 | Hechos del dominio (BCV, regla VE, etc.) | [`context/`](context/) |
 | Tarea recurrente (nuevo proveedor, endpoint, migración) | [`playbooks/`](playbooks/) |
