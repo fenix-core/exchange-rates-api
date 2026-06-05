@@ -1,10 +1,62 @@
-# Spec 05 — Cache (Redis)
+# Spec 05 — Cache (Redis-protocol compatible)
 
-## Versión y librería
+## Backends soportados
 
-- **Redis 7** (Docker `redis:7-alpine`).
-- Crate `redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }`.
+El módulo [`src/cache/`](../../src/cache/) expone un façade `Cache` enum con dos variantes intercambiables al bootstrap:
+
+| Variante | Cuándo se elige | Estado | Multi-instancia |
+|---|---|---|---|
+| `Cache::InMemory(InMemoryCache)` | `CACHE_IS_EXTERNAL=N` (default) o cuando la conexión a `RedisCache` falla en bootstrap (fallback con warning) | `Arc<RwLock<HashMap<String, Entry>>>` local al proceso + tarea de eviction periódica (`CACHE_MEMORY_CLEANUP_INTERVAL_SECS`, default 60s) | ❌ **NO compartido** — cada réplica mantiene su propio estado |
+| `Cache::Redis(RedisCache)` | `CACHE_IS_EXTERNAL=Y` + `CACHE_URL` (o `CACHE_HOST` + composición de partes) resoluble | Servidor externo cualquiera que hable RESP (Redis Serialization Protocol) | ✓ **Compartido** entre todas las réplicas, y entre proceso productor (scheduler) y consumidor (handlers) |
+
+### ⚠️ Aviso multi-instancia (`InMemoryCache`)
+
+`InMemoryCache` vive en el heap de cada proceso. En despliegues de **≥2 réplicas detrás de un load balancer** — default productivo per [ADR 0008](../decisions/0008-infrastructure.md) (2 réplicas) + [ADR 0010](../decisions/0010-proxy-two-tier.md) (Traefik interno reparte requests) — el comportamiento DIVERGE entre réplicas:
+
+| Operación | Consecuencia con `InMemoryCache` en multi-replica |
+|---|---|
+| `get` / `set_ex` (cache-aside) | Cada réplica calienta SU cache independientemente. Un request pega a la réplica A (miss → scrape), el siguiente request idéntico a la réplica B (otro miss → otro scrape). Sin deduplicación. |
+| `del` (invalidación) | Local. Revocar una API key en réplica A no la invalida en B; tu usuario sigue pasando los rate-limits hasta el próximo restart o expiry. |
+| `incr` (quota counter) | Local. Un contador `quota:{api_key_id}:d:{YYYYMMDD}` no es authoritative — cada réplica permite N requests, total real = N × replicas. |
+| `set_nx` (distributed lock para `lock:fetch:{provider_id}`) | NO bloquea otras réplicas. Dos pueden scrapear el mismo provider simultáneamente, generar el mismo `source_hash` y desperdiciar el rate limit del upstream. |
+
+**Regla operacional**:
+
+- **Producción con ≥2 réplicas** → `CACHE_IS_EXTERNAL=Y` apuntando a un servidor compartido. Sin excepciones.
+- **Single-replica de baja carga** → `InMemoryCache` aceptable si el costo de duplicar fetches es bajo y no hay quota counters críticos.
+- **Dev local sin Docker** (`cargo run` directo) → `InMemoryCache` es el default natural.
+- **Tests** → `InMemoryCache` salvo cuando se testea explícitamente el comportamiento del backend remoto (ver [`src/cache/redis.rs::integration_tests`](../../src/cache/redis.rs)).
+
+El binario loguea `Cache backend ready: in-memory.` o `Cache backend ready: redis.` al startup — siempre verificar en el log de cada réplica.
+
+### Backends Redis-protocol compatibles (drop-in para `CACHE_URL`)
+
+`RedisCache` consume el crate `redis = "0.27"` que habla RESP. Cualquier servidor que implemente RESP es un drop-in: solo cambia `CACHE_URL`, no la app.
+
+| Backend | Versión recomendada | Por qué adoptarlo | Notas para nuestro uso |
+|---|---|---|---|
+| **Redis** | 7.x (OSS) | Default productivo del bundled `docker-compose.yaml` (`redis:7-alpine`). Máxima compatibilidad con tutoriales y librerías. | Single-threaded; suficiente para nuestra escala MVP — un endpoint cacheado golpea Redis ~1 RTT. |
+| **Valkey** | 7.x | Sustituto BSD-3 directo tras el cambio de licencia de Redis a RSALv2/SSPL ([fork de la Linux Foundation](https://valkey.io/)). | Protocolo idéntico, comandos sin diferencias materiales para nuestro uso (GET/SET/SET NX EX/EXPIRE/INCR/pipeline atómico). Recomendado para deployments donde la licencia importa. |
+| **DragonflyDB** | 1.x | Hardware moderno con muchos cores + RAM: arquitectura shared-nothing, throughput superior a Redis single-thread cuando la carga es elevada. | Compatible con la mayoría del API Redis. Algunos comandos avanzados (`SUBSCRIBE` patterns, scripting Lua complejo) tienen sutilezas — irrelevante para nuestros patrones (cache-aside + counters + SET NX). |
+| **KeyDB** | 6.x | Snapshot de Redis 6.2 con multithreading nativo; compatibilidad amplia para deployments single-node con alta carga. | Verificar el estado del proyecto antes de adoptar en producción crítica (la cadencia de releases ha disminuido tras la adquisición). |
+
+#### Procedimiento de swap operacional
+
+Cambiar de backend (ej. Redis → Valkey) NO requiere cambio de código, solo de configuración:
+
+1. Levantar el nuevo backend en paralelo al actual (distintos puertos / hostnames).
+2. Cambiar `CACHE_URL` (o `CACHE_HOST` / `CACHE_PORT` / `CACHE_PASSWORD_FILE`) en el `.env` / docker-compose / VPS de prod.
+3. Rolling restart de las réplicas vía `docker-rollout` per [ADR 0008](../decisions/0008-infrastructure.md). Cada réplica conecta al nuevo backend en su próximo arranque.
+4. La primera request a cada key recalienta el cache vía la cadena cache → DB → scrape — no hay migración de keys.
+5. Decomisionar el backend viejo después de validar que las métricas (hit rate, latency) son equivalentes.
+
+El cache es **regenerable desde la fuente autoritativa** (DB + scrape upstream), por eso el corte no requiere flush ni replicación de datos entre backends. Si necesitás warm-up (latency-sensitive), simplemente curl los endpoints más calientes después del switchover.
+
+## Versión y librería runtime
+
+- Crate `redis = "0.27"` con features `tokio-comp` + `connection-manager`. Funciona contra cualquiera de los backends listados arriba.
 - Conexión vía `redis::aio::ConnectionManager` (auto-reconnect, multiplexing).
+- `InMemoryCache` no requiere crate adicional — `tokio::sync::RwLock<HashMap>` + tarea de cleanup periódica (intervalo configurable vía `CACHE_MEMORY_CLEANUP_INTERVAL_SECS`).
 
 ## Estrategia general
 
