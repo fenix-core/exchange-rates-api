@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use sqlx::{migrate::MigrateError, postgres::PgPoolOptions, PgPool};
+use sqlx::{postgres::PgPoolOptions, ConnectOptions, Connection, PgConnection, PgPool};
 
 const DEFAULT_MAX_CONNECTIONS: u32 = 10;
 const DEFAULT_ACQUIRE_TIMEOUT_SECS: u64 = 5;
@@ -27,10 +27,19 @@ pub async fn connect(database_url: &str) -> Result<PgPool, sqlx::Error> {
 		.await
 }
 
-/// Apply every pending migration under `./migrations` against the given pool.
-/// Migrations are embedded at compile time by the `sqlx::migrate!` macro.
-pub async fn run_migrations(pool: &PgPool) -> Result<(), MigrateError> {
-	sqlx::migrate!("./migrations").run(pool).await
+/// Apply every pending migration under `./migrations` using a one-shot connection
+/// opened with the supplied URL. The URL **should belong to the privileged owner role**
+/// (`exchange_rates_migration`), not the runtime app role — migrations are DDL.
+///
+/// Migrations are embedded at compile time by the `sqlx::migrate!` macro, so the
+/// runtime binary carries them; no filesystem access at deploy time.
+pub async fn run_migrations(migration_url: &str) -> Result<(), sqlx::Error> {
+	let mut conn: PgConnection = migration_url.parse::<sqlx::postgres::PgConnectOptions>()?
+		.connect()
+		.await?;
+	sqlx::migrate!("./migrations").run(&mut conn).await?;
+	conn.close().await?;
+	Ok(())
 }
 
 /// Whether the `serve` mode should auto-apply migrations at startup.

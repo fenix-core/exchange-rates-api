@@ -55,6 +55,13 @@ ENV \
 	DB_NAME="postgres" \
 	DB_USER="postgres" \
 	DB_PASSWORD="postgres" \
+	# Docker-secrets path. If set + readable, takes priority over DB_PASSWORD. Empty by default.
+	DB_PASSWORD_FILE="" \
+	# Migrations role (DDL). If empty, app falls back to DB_USER (single-role mode for dev/tests).
+	DB_MIGRATE_USER="" \
+	DB_MIGRATE_PASSWORD="" \
+	# Docker-secrets path. If set + readable, takes priority over DB_MIGRATE_PASSWORD.
+	DB_MIGRATE_PASSWORD_FILE="" \
 	# Apply pending migrations on `serve` startup. Run `./exchange-rate-api migrate` to apply on demand.
 	DB_MIGRATE="Y" \
 	# Cache: in-process by default. Set CACHE_IS_EXTERNAL=Y plus CACHE_URL or CACHE_HOST to attach Redis/Valkey/DragonflyDB/KeyDB.
@@ -65,6 +72,8 @@ ENV \
 	CACHE_PORT="6379" \
 	CACHE_USER="" \
 	CACHE_PASSWORD="" \
+	# Docker-secrets path. If set + readable, takes priority over CACHE_PASSWORD.
+	CACHE_PASSWORD_FILE="" \
 	VERSION=${BUILD_VERSION} \
 	VERSION_DATE=${BUILD_DATE} \
 	TZ="Europe/Berlin"

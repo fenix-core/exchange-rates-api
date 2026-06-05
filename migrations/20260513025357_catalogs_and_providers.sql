@@ -3,6 +3,9 @@
 -- All tables follow ADR 0006 (id + uuid + is_active + status + timestamps + trigger).
 -- DDL mirrors spec 02-database.
 
+-- Ensure objects are created in `app` schema regardless of the role's default search_path.
+SET search_path TO app, public;
+
 
 
 -- =====================================================================
@@ -144,3 +147,16 @@ CREATE INDEX idx_provider_currencies_active   ON provider_currencies(is_active);
 
 CREATE TRIGGER trg_provider_currencies_updated_at BEFORE UPDATE ON provider_currencies
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+
+
+-- =====================================================================
+-- Grants for exchange_rates_public (read-only on public-facing tables)
+-- =====================================================================
+-- All catalog tables here are public-facing (exposed via API metadata endpoints).
+-- exchange_rates_readonly already auto-grants via DEFAULT PRIVILEGES in initial.sql.
+
+GRANT SELECT ON countries           TO exchange_rates_public;
+GRANT SELECT ON currencies          TO exchange_rates_public;
+GRANT SELECT ON providers           TO exchange_rates_public;
+GRANT SELECT ON provider_currencies TO exchange_rates_public;

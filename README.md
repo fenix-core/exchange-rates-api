@@ -27,9 +27,14 @@ Loaded from `.env`. Minimum required to run locally:
 | `DB_NAME` | `postgres` | Database name |
 | `DB_USER` | `postgres` | DB user |
 | `DB_PASSWORD` | `postgres` | DB password (avoid special chars — if needed, set `DB_URL` directly with a percent-encoded value) |
+| `DB_PASSWORD_FILE` | *(empty)* | Path to a file containing the DB password (docker secret pattern). When set + readable, takes priority over `DB_PASSWORD`. Trailing whitespace is trimmed. |
 | `DB_MAX_CONNECTIONS` | `10` | Pool size |
 | `DB_ACQUIRE_TIMEOUT_SECS` | `5` | Pool acquire timeout |
 | `DB_MIGRATE` | `Y` | Apply pending migrations at `serve` startup. Set to `N` to skip and run `exchange-rate-api migrate` on demand. |
+| `DB_MIGRATE_URL` | *(empty)* | Full DSN for the privileged migration role (DDL). Takes priority over the `DB_MIGRATE_*` parts. |
+| `DB_MIGRATE_USER` | *(empty)* | DDL owner user (typically `exchange_rates_migration`). If empty, the runtime `DB_USER` is reused for migrations (single-role mode, dev/tests only). |
+| `DB_MIGRATE_PASSWORD` | *(empty)* | DDL owner password. |
+| `DB_MIGRATE_PASSWORD_FILE` | *(empty)* | Path to a file containing the DDL owner password. Same priority semantics as `DB_PASSWORD_FILE`. |
 | `CACHE_IS_EXTERNAL` | `N` | When `Y`, connect to an external cache (Redis or any Redis-protocol-compatible server: Valkey, DragonflyDB, KeyDB). When `N` (default), use the in-process `InMemoryCache`. |
 | `CACHE_URL` | *(empty)* | Full cache DSN. Takes priority over the discrete `CACHE_*` parts. |
 | `CACHE_TYPE` | `redis` | URL scheme used when composing from parts |
@@ -37,9 +42,16 @@ Loaded from `.env`. Minimum required to run locally:
 | `CACHE_PORT` | `6379` | Cache port |
 | `CACHE_USER` | *(empty)* | Cache user (often empty for Redis) |
 | `CACHE_PASSWORD` | *(empty)* | Cache password — see `DB_PASSWORD` note on percent-encoding |
+| `CACHE_PASSWORD_FILE` | *(empty)* | Path to a file containing the cache password. Same priority semantics as `DB_PASSWORD_FILE`. |
 | `CACHE_MEMORY_CLEANUP_INTERVAL_SECS` | `60` | In-memory backend: how often the background task evicts expired entries |
 
 If `DB_URL` is empty AND the discrete parts can't form a connection, the API runs without persistence (legacy MVP mode — scrapes BCV on every request).
+
+**Two DB roles** (defense-in-depth — see [spec 02-database "Roles y schemas"](.ai/specs/02-database.md)):
+- `exchange_rates_app` — runtime CRUD (`DB_URL` / `DB_USER`). No DDL.
+- `exchange_rates_migration` — migrations / DDL (`DB_MIGRATE_URL` / `DB_MIGRATE_USER`). Only used at deploy/boot.
+
+**Docker secrets** — when running under docker-compose, the `rest-api` service mounts `postgres_app_password`, `postgres_migration_password`, and `redis_password` at `/run/secrets/*`, and sets the corresponding `*_FILE` env vars to read them. This avoids duplicating passwords in `.env` and `docker/secrets/*.txt`. The `*_PASSWORD` env vars remain as fallback when the file is not present (e.g. running `cargo run` locally).
 
 If `CACHE_IS_EXTERNAL=Y` but no URL can be resolved, the app **falls back to the in-process cache** and logs a warning — it does NOT fail to start. To force-fail, you can wrap startup with an external check.
 

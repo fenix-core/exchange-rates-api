@@ -10,10 +10,19 @@ services:
     profiles:
       - ''
       - api
+    # Mount the same postgres + redis secrets that the database container uses.
+    # The app reads them via `*_FILE` env vars below — single source of truth,
+    # no need to keep raw passwords in `.env` for prod stacks.
+    secrets:
+      - postgres_app_password
+      - postgres_migration_password
+      - redis_password
     environment:
       PORT: ${REST_API_INTERNAL_PORT}
       ALLOWED_ORIGINS: ${REST_API_ALLOWED_ORIGINS}
-      # Database: DB_URL has priority; if empty, the app composes from DB_TYPE/HOST/PORT/NAME/USER/PASSWORD.
+      # Database — runtime CRUD uses the limited `exchange_rates_app` role.
+      # DB_URL has priority; if empty, the app composes from DB_TYPE/HOST/PORT/NAME/USER/PASSWORD.
+      # For passwords, `*_FILE` (docker secret path) takes priority over `*_PASSWORD` (raw value).
       DB_URL: ${REST_API_DB_URL}
       DB_TYPE: ${REST_API_DB_TYPE}
       DB_HOST: ${REST_API_DB_HOST}
@@ -21,7 +30,13 @@ services:
       DB_NAME: ${REST_API_DB_NAME}
       DB_USER: ${REST_API_DB_USER}
       DB_PASSWORD: ${REST_API_DB_PASSWORD}
+      DB_PASSWORD_FILE: /run/secrets/postgres_app_password
       DB_MIGRATE: ${REST_API_DB_MIGRATE}
+      # Migrations run with the privileged `exchange_rates_migration` role (DDL).
+      # If empty, the app falls back to the limited `DB_USER` for migrations (single-role mode for dev/tests).
+      DB_MIGRATE_USER: ${REST_API_DB_MIGRATE_USER}
+      DB_MIGRATE_PASSWORD: ${REST_API_DB_MIGRATE_PASSWORD}
+      DB_MIGRATE_PASSWORD_FILE: /run/secrets/postgres_migration_password
       # Cache
       CACHE_IS_EXTERNAL: ${REST_API_CACHE_IS_EXTERNAL}
       CACHE_URL: ${REST_API_CACHE_URL}
@@ -30,6 +45,7 @@ services:
       CACHE_PORT: ${REST_API_CACHE_PORT}
       CACHE_USER: ${REST_API_CACHE_USER}
       CACHE_PASSWORD: ${REST_API_CACHE_PASSWORD}
+      CACHE_PASSWORD_FILE: /run/secrets/redis_password
       RUST_LOG: ${REST_API_RUST_LOG}
       TZ: ${TIME_ZONE}
     ports:
@@ -47,7 +63,14 @@ services:
       - database
     secrets:
       - postgres_password
+      - postgres_migration_password
+      - postgres_app_password
+      - postgres_readonly_password
+      - postgres_public_password
     environment:
+      # POSTGRES_USER is the cluster admin (SUPERUSER, kept neutral as `postgres`).
+      # The DB-scoped roles `exchange_rates_migration` (owner) and `exchange_rates_app` (CRUD)
+      # are created by /docker-entrypoint-initdb.d/01-create-roles.sh during first init.
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
@@ -66,6 +89,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres/set_timezone.sql:/docker-entrypoint-initdb.d/00_set_timezone.sql:ro
+      - ./postgres/01-create-roles.sh:/docker-entrypoint-initdb.d/01-create-roles.sh:ro
 
   pgadmin:
     image: dpage/pgadmin4:9.5.0
@@ -152,6 +176,14 @@ networks:
 secrets:
   postgres_password:
     file: ./secrets/postgres_password.txt
+  postgres_migration_password:
+    file: ./secrets/postgres_migration_password.txt
+  postgres_app_password:
+    file: ./secrets/postgres_app_password.txt
+  postgres_readonly_password:
+    file: ./secrets/postgres_readonly_password.txt
+  postgres_public_password:
+    file: ./secrets/postgres_public_password.txt
   redis_password:
     file: ./secrets/redis_password.txt
   redis_commander_password:

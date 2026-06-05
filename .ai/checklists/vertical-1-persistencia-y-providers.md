@@ -14,6 +14,8 @@ Capa de persistencia (PostgreSQL + sqlx) y abstracción de proveedores de tasas 
 
 ## Hitos (links a tareas canónicas)
 
+- **[DB security: role split](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1) — `exchange_rates_migration` para DDL/migraciones, `exchange_rates_app` para runtime CRUD. Init script docker + schema `app` dedicado + DEFAULT PRIVILEGES + `DB_MIGRATE_URL` separado. **Bloqueante antes del seed.**
+- **[Docker secrets en rest-api (`*_FILE`)](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1) — soporte `DB_PASSWORD_FILE` / `DB_MIGRATE_PASSWORD_FILE` / `CACHE_PASSWORD_FILE` para leer passwords desde `/run/secrets/*` y eliminar duplicación con `env_template.env`. Posterior al role split.
 - **[Persistence + provider abstraction](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1) — DB schema (countries, currencies, providers, rates, attempts, holidays, provider_currencies) + módulos `src/db/` + `src/providers/` + BcvProvider funcional.
 - **[Repository + service layers](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1 — items pendientes) — `src/repository/rates_repo.rs` + `src/services/rate_service.rs` + refactor de handlers para leer DB/cache first.
 - **[Multi-country expansion](fase-1-free-functional-api.md#tarea-13--multi-country-expansion)** (Fase 1, Tarea 1.3) — providers AR/BCRA, CO/Banrep, MX/Banxico + seeds adicionales.
