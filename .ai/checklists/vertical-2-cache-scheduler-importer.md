@@ -16,7 +16,7 @@ Cubre la "máquina" que mantiene los datos frescos sin intervención humana y pe
 
 ## Hitos (links a tareas canónicas)
 
-- **[Cache module + integration](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1 — items de cache) — `src/cache/` con InMemory + Redis backends, build_cache() factory, integration test Redis pendiente.
+- **[Cache module + integration](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1 — items de cache) ✅ 2026-06-05 — `src/cache/` con InMemory + Redis backends, build_cache() factory, integration tests Redis listos (10 tests `#[ignore]` validados contra el contenedor bundled, opt-in vía `cargo test -- --ignored integration_tests`).
 - **[Scheduler + retries + importer](fase-1-free-functional-api.md#tarea-12--scheduler-retries-importer)** (Fase 1, Tarea 1.2) — `src/scheduler/`, Redis lock SETNX, motor `validity.rs` declarativo, importer streaming, endpoint `/history`.
 - **[Scheduler abstraction wishlist](cross-cutting.md#scheduler-abstraction-wishlist)** (cross-cutting, P3) — trait `SchedulerBackend` + adaptadores externos (dkron, rundeck, n8n, airflow) para escenarios post-MVP.
 

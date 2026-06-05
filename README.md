@@ -111,6 +111,45 @@ Terminal output
 2026-05-03T07:53:58.477117Z  WARN exchange_rate_api: `ALLOWED_ORIGINS` contains '*' — CORS allow-all (wildcard mode).
 ```
 
+## Run tests
+
+### Unit tests (default)
+
+Self-contained — no external services required:
+
+```bash
+cargo test --bin exchange-rate-api
+```
+
+### Integration tests (opt-in)
+
+Tests that require a live Redis (or Redis-protocol-compatible) backend are gated by `#[ignore]` so they do not run by default. Bring the cache stack up first, then opt in:
+
+```bash
+cd docker
+./generate_secrets.sh                          # one-time: populates docker/secrets/*.txt
+./generate-env.sh                              # one-time: writes docker/.env
+docker compose --profile cache up -d redis
+cd ..
+```
+
+Then choose one of these three configurations — they mirror the production cache resolver in [`src/cache/url.rs`](src/cache/url.rs):
+
+| Configuration | Use when | Command |
+|---|---|---|
+| Full DSN | Password has special chars (`:`, `@`, `/`, `?`, `#`, whitespace) and you handle percent-encoding yourself | `REDIS_TEST_URL='redis://default:redis@localhost:6379' cargo test --bin exchange-rate-api -- --ignored integration_tests` |
+| Docker-secrets file | You already have the bundled secret on disk; mirrors `CACHE_PASSWORD_FILE` in prod | `REDIS_TEST_PASSWORD_FILE=$PWD/docker/secrets/redis_password.txt cargo test --bin exchange-rate-api -- --ignored integration_tests` |
+| Plain env var | Quick path in CI or local dev when you just know the password | `REDIS_TEST_PASSWORD=redis cargo test --bin exchange-rate-api -- --ignored integration_tests` |
+
+Precedence (highest to lowest):
+
+1. `REDIS_TEST_URL` already contains a `@` (userinfo present) → trusted verbatim.
+2. `REDIS_TEST_PASSWORD_FILE` set + readable + non-empty → injected as `default:<password>@`.
+3. `REDIS_TEST_PASSWORD` non-empty → injected as `default:<password>@`.
+4. Nothing → `redis://localhost:6379` (no auth) — useful for `docker run -p 6379:6379 redis:7-alpine` or any unauthenticated Redis-protocol server (Valkey, DragonflyDB, KeyDB).
+
+The injected user is `default` — the implicit Redis 6+ user that AUTH succeeds against for `requirepass`-only servers. Use the full DSN form for a different user.
+
 
 With Docker (full stack lives in [`docker/`](docker/) with profiles `api` (default), `database`, `cache`):
 
