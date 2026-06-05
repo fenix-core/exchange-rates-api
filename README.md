@@ -131,12 +131,24 @@ cd docker
 ./generate-env.sh                              # one-time: writes docker/.env
 docker compose --profile cache up -d redis
 cd ..
-
-REDIS_TEST_URL='redis://default:redis@localhost:6379' \
-  cargo test --bin exchange-rate-api -- --ignored integration_tests
 ```
 
-Without `REDIS_TEST_URL`, the tests default to `redis://localhost:6379` (no auth) — useful for plain `docker run -p 6379:6379 redis:7-alpine` or any unauthenticated Redis-protocol server (Valkey, DragonflyDB, KeyDB).
+Then choose one of these three configurations — they mirror the production cache resolver in [`src/cache/url.rs`](src/cache/url.rs):
+
+| Configuration | Use when | Command |
+|---|---|---|
+| Full DSN | Password has special chars (`:`, `@`, `/`, `?`, `#`, whitespace) and you handle percent-encoding yourself | `REDIS_TEST_URL='redis://default:redis@localhost:6379' cargo test --bin exchange-rate-api -- --ignored integration_tests` |
+| Docker-secrets file | You already have the bundled secret on disk; mirrors `CACHE_PASSWORD_FILE` in prod | `REDIS_TEST_PASSWORD_FILE=$PWD/docker/secrets/redis_password.txt cargo test --bin exchange-rate-api -- --ignored integration_tests` |
+| Plain env var | Quick path in CI or local dev when you just know the password | `REDIS_TEST_PASSWORD=redis cargo test --bin exchange-rate-api -- --ignored integration_tests` |
+
+Precedence (highest to lowest):
+
+1. `REDIS_TEST_URL` already contains a `@` (userinfo present) → trusted verbatim.
+2. `REDIS_TEST_PASSWORD_FILE` set + readable + non-empty → injected as `default:<password>@`.
+3. `REDIS_TEST_PASSWORD` non-empty → injected as `default:<password>@`.
+4. Nothing → `redis://localhost:6379` (no auth) — useful for `docker run -p 6379:6379 redis:7-alpine` or any unauthenticated Redis-protocol server (Valkey, DragonflyDB, KeyDB).
+
+The injected user is `default` — the implicit Redis 6+ user that AUTH succeeds against for `requirepass`-only servers. Use the full DSN form for a different user.
 
 
 With Docker (full stack lives in [`docker/`](docker/) with profiles `api` (default), `database`, `cache`):

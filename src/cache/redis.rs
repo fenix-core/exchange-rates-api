@@ -124,31 +124,119 @@ mod integration_tests {
 	//! docker compose --profile cache up -d redis
 	//! ```
 	//!
-	//! Then run the integration tests against it (the default Redis password
-	//! shipped by `generate_secrets.sh` is `redis`):
+	//! Then point the tests at it. Three configuration paths are supported,
+	//! mirroring the production cache resolver in `src/cache/url.rs`:
 	//!
-	//! ```bash
-	//! REDIS_TEST_URL='redis://default:redis@localhost:6379' \
-	//!   cargo test --bin exchange-rate-api -- --ignored integration_tests
-	//! ```
+	//! 1. **Full DSN via `REDIS_TEST_URL`** — trusted as-is. Use this when the
+	//!    password contains characters that need percent-encoding (`:`, `@`,
+	//!    `/`, `?`, `#`, whitespace) so the encoding is your responsibility:
+	//!    ```bash
+	//!    REDIS_TEST_URL='redis://default:redis@localhost:6379' \
+	//!      cargo test --bin exchange-rate-api -- --ignored integration_tests
+	//!    ```
 	//!
-	//! Without the env var the tests default to `redis://localhost:6379` (no
-	//! auth) — useful when pointing at a plain `docker run -p 6379:6379
-	//! redis:7-alpine` or any Redis-protocol server (Valkey, DragonflyDB,
-	//! KeyDB) without password.
+	//! 2. **Docker-secrets path via `REDIS_TEST_PASSWORD_FILE`** — the helper
+	//!    reads the file, trims trailing whitespace, and injects
+	//!    `default:<password>@` into the URL. Highest precedence over
+	//!    `REDIS_TEST_PASSWORD`. Matches what the production binary does with
+	//!    `CACHE_PASSWORD_FILE`:
+	//!    ```bash
+	//!    REDIS_TEST_PASSWORD_FILE=$PWD/docker/secrets/redis_password.txt \
+	//!      cargo test --bin exchange-rate-api -- --ignored integration_tests
+	//!    ```
+	//!
+	//! 3. **Plain env var via `REDIS_TEST_PASSWORD`** — quick path when you
+	//!    just know the password (e.g. running tests in CI). The helper
+	//!    injects it into the default URL just like the `_FILE` variant:
+	//!    ```bash
+	//!    REDIS_TEST_PASSWORD=redis \
+	//!      cargo test --bin exchange-rate-api -- --ignored integration_tests
+	//!    ```
+	//!
+	//! When `REDIS_TEST_URL` already contains a `@` (userinfo present), the
+	//! helper trusts the URL verbatim and does NOT add anything from
+	//! `REDIS_TEST_PASSWORD[_FILE]`. The injected user is `default` (the
+	//! implicit user Redis 6+ exposes for `requirepass`-only servers);
+	//! customise via the full DSN form if you need a different user.
+	//!
+	//! With no env vars at all the tests default to `redis://localhost:6379`
+	//! (no auth) — useful for a plain `docker run -p 6379:6379 redis:7-alpine`
+	//! or any unauthenticated Redis-protocol server (Valkey, DragonflyDB,
+	//! KeyDB).
 
 	use super::*;
 	use std::env;
+	use std::fs;
 	use std::time::Duration;
 	use tokio::time::sleep;
 	use uuid::Uuid;
 
-	/// Returns the Redis URL these tests connect to. Override via
-	/// `REDIS_TEST_URL` to point at a different host, credentials, or
-	/// alternative backend.
+	const DEFAULT_REDIS_URL: &str = "redis://localhost:6379";
+	/// Implicit user Redis 6+ exposes for `requirepass`-only servers. AUTH
+	/// against a server without an ACL definition succeeds with this user.
+	const IMPLICIT_USER: &str = "default";
+
+	/// Returns the Redis URL the tests connect to.
+	///
+	/// Priority:
+	///   1. `REDIS_TEST_URL` set + already has userinfo (`@`) → trust as-is.
+	///   2. `REDIS_TEST_URL` set without userinfo (or unset, defaults to
+	///      [`DEFAULT_REDIS_URL`]) + a resolved password → inject
+	///      `default:<password>@` after `://`.
+	///   3. No password resolvable → use the base URL as-is.
 	fn redis_url() -> String {
-		env::var("REDIS_TEST_URL")
-			.unwrap_or_else(|_| "redis://localhost:6379".to_string())
+		let base = env::var("REDIS_TEST_URL")
+			.unwrap_or_else(|_| DEFAULT_REDIS_URL.to_string());
+
+		if base.contains('@') {
+			return base; // userinfo already present, trust the caller
+		}
+
+		match resolve_test_password() {
+			Some(password) => inject_userinfo(&base, IMPLICIT_USER, &password),
+			None => base,
+		}
+	}
+
+	/// Resolve the test password with docker-secrets-file priority over plain
+	/// env var. Mirrors the `resolve_secret` helper used by the production
+	/// cache resolver.
+	///
+	/// Priority:
+	///   1. `REDIS_TEST_PASSWORD_FILE` set + readable + non-empty after trim.
+	///   2. `REDIS_TEST_PASSWORD` set + non-empty.
+	///   3. `None`.
+	fn resolve_test_password() -> Option<String> {
+		if let Ok(path) = env::var("REDIS_TEST_PASSWORD_FILE") {
+			if !path.is_empty() {
+				if let Ok(content) = fs::read_to_string(&path) {
+					let trimmed = content.trim_end().to_string();
+					if !trimmed.is_empty() {
+						return Some(trimmed);
+					}
+				}
+			}
+		}
+		env::var("REDIS_TEST_PASSWORD")
+			.ok()
+			.filter(|value| !value.is_empty())
+	}
+
+	/// Insert `user:password@` between the scheme separator and the host of
+	/// `base`. Bails out to the resolved-password-only default if the URL has
+	/// no `://` (malformed input).
+	///
+	/// NOTE: this helper does NOT percent-encode the password. If your
+	/// password contains `:`, `@`, `/`, `?`, `#`, or whitespace, prepare the
+	/// full URL yourself via `REDIS_TEST_URL` so the encoding is correct.
+	fn inject_userinfo(base: &str, user: &str, password: &str) -> String {
+		match base.find("://") {
+			Some(idx) => {
+				let (scheme_with_sep, rest) = base.split_at(idx + 3);
+				format!("{}{}:{}@{}", scheme_with_sep, user, password, rest)
+			}
+			None => format!("redis://{}:{}@localhost:6379", user, password),
+		}
 	}
 
 	/// Build a unique key per test invocation so concurrent runs against the

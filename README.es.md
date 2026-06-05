@@ -131,12 +131,24 @@ cd docker
 ./generate-env.sh                              # one-time: escribe docker/.env
 docker compose --profile cache up -d redis
 cd ..
-
-REDIS_TEST_URL='redis://default:redis@localhost:6379' \
-  cargo test --bin exchange-rate-api -- --ignored integration_tests
 ```
 
-Sin `REDIS_TEST_URL` los tests cuelgan a `redis://localhost:6379` (sin auth) — útil para `docker run -p 6379:6379 redis:7-alpine` o cualquier servidor Redis-protocol no autenticado (Valkey, DragonflyDB, KeyDB).
+Después elegí una de estas tres configuraciones — mirrorean el resolver de cache en producción ([`src/cache/url.rs`](src/cache/url.rs)):
+
+| Configuración | Usar cuando | Comando |
+|---|---|---|
+| DSN completo | El password tiene caracteres especiales (`:`, `@`, `/`, `?`, `#`, espacios) y vos manejás el percent-encoding | `REDIS_TEST_URL='redis://default:redis@localhost:6379' cargo test --bin exchange-rate-api -- --ignored integration_tests` |
+| Docker-secrets file | Ya tenés el secret bundled en disco; mirror exacto de `CACHE_PASSWORD_FILE` en prod | `REDIS_TEST_PASSWORD_FILE=$PWD/docker/secrets/redis_password.txt cargo test --bin exchange-rate-api -- --ignored integration_tests` |
+| Env var plana | Camino rápido en CI o dev local cuando ya sabés el password | `REDIS_TEST_PASSWORD=redis cargo test --bin exchange-rate-api -- --ignored integration_tests` |
+
+Precedencia (de mayor a menor):
+
+1. `REDIS_TEST_URL` ya contiene `@` (userinfo presente) → se confía verbatim.
+2. `REDIS_TEST_PASSWORD_FILE` seteada + archivo legible + no vacío → inyectado como `default:<password>@`.
+3. `REDIS_TEST_PASSWORD` no vacío → inyectado como `default:<password>@`.
+4. Nada → `redis://localhost:6379` (sin auth) — útil para `docker run -p 6379:6379 redis:7-alpine` o cualquier servidor Redis-protocol no autenticado (Valkey, DragonflyDB, KeyDB).
+
+El usuario inyectado es `default` — el usuario implícito de Redis 6+ contra el cual AUTH funciona en servidores `requirepass`-only. Usá el DSN completo si necesitás otro usuario.
 
 Con Docker (stack completo en [`docker/`](docker/) con perfiles `api` (default), `database`, `cache`):
 
