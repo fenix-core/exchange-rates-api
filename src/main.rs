@@ -35,6 +35,11 @@ mod models;
 // Remove this attribute once at least one provider impl + the scheduler/service layer wire in.
 #[allow(dead_code)]
 mod providers;
+// Repository layer (sqlx wrappers) — landed before the service/handlers refactor
+// that will consume it. Remove this attribute once `rate_service` / handlers call
+// into `repository::rates_repo::*`.
+#[allow(dead_code)]
+mod repository;
 
 mod v1 {
 	pub mod root;
