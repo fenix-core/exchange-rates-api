@@ -62,6 +62,25 @@
 - [ ] [P0/C4] Create `src/importer/mod.rs` — streaming parser CSV/TSV/PSV/TXT
 - [ ] [P0/C3] Admin endpoint: `POST /admin/providers/{code}/import` (multipart streaming)
 - [ ] [P0/C2] Admin endpoint: `GET /admin/imports/{id}` (status polling)
+- [ ] [P1/C2] Spec — Documentar en [`spec 08-importer`](../specs/08-importer.md) la sección "Native bulk formats per provider — declarative + versioned". Cada provider expone una o más versiones de formato (`bulk_format_versions`), cada una con:
+  - **Metadata**: `format_version` (`v1`, `v2`, …), `format_label`, `format_url` (fuente oficial de download), `introduced_date`, `deprecated_date` (null = activa), `encoding` (`utf-8` / `latin1` / …), `delimiter`, `skip_rows`, `header_row`, `notes`.
+  - **`columns`**: array ordenado por `position` (1-based). Cada entrada: `source_name` (header esperado en el archivo), `type` (`date` / `decimal` / `string` / `currency_code` / `ignored`), `format` (patrón de parseo por `type` — ej. `%d/%m/%Y` para date, `{"thousands":".","decimal":","}` para decimal estilo BCV), `maps_to` (path destino en `RawRate` — sintaxis `rate[currency=USD]` para columnas pivotadas donde cada columna es una moneda), `required`, `notes`.
+  - **Versionado**: cuando un banco central cambia headers/columnas, NO se modifica la v{N} existente — se crea v{N+1} con su `introduced_date`, la anterior queda con `deprecated_date`. El dispatcher resuelve la versión correcta por `introduced_date <= file_published_date < (deprecated_date OR ∞)`. Permite cargar archivos legacy con su spec original sin romper el parser actual.
+  Habilita los tasks siguientes (storage, dispatcher, parser engine, seeds).
+- [ ] [P1/C2] Migration — Tabla `bulk_format_versions` (ver spec task previo). Schema ADR 0006: `bulk_format_versions_id` PK + `uuid` + `providers_id` FK (`ON DELETE CASCADE`) + `version_label` TEXT (ej. `"v1"`) + `spec` JSONB (shape declarativo) + `introduced_date` DATE NOT NULL + `deprecated_date` DATE NULL + `is_active` + `status` + timestamps + `set_updated_at` trigger. `UNIQUE (providers_id, version_label)`. Indexes en `(providers_id, deprecated_date)` para query "versión activa actual" y `(providers_id, introduced_date DESC)` para resolución por fecha del archivo.
+- [ ] [P1/C3] Importer — Endpoint dispatcher para formato nativo con resolución de versión: cuando `format=native` (opcionalmente con `format_version=v{N}`) llega a `POST /admin/providers/{code}/import`, resolver la fila apropiada de `bulk_format_versions` — `version_label` explícita si se pasó, o la activa por `deprecated_date IS NULL` si no — y pasar el `spec` JSONB al motor declarativo. Falla con `400 problem+json`:
+    - `type: native-format-no-version` si el provider no tiene ninguna versión activa.
+    - `type: native-format-version-not-found` si se pasó `format_version` explícito que no existe.
+    - `type: native-format-header-mismatch` si los headers del archivo no calzan con `columns[].source_name` esperados (mensaje incluye diff: columnas faltantes y sobrantes).
+  Lifecycle de `bulk_imports` (progress, rows_total estimate, rows_ok / err, error_log) idéntico al path genérico — el dispatcher solo cambia el parser.
+- [ ] [P1/C4] Importer — `src/importer/native_parser.rs`: motor genérico que interpreta `bulk_format_versions.spec` y produce `Vec<RawRate>` fila a fila. Cubre:
+    - `skip_rows` / `header_row` / `encoding` / `delimiter`.
+    - Validación de headers contra `columns[].source_name` antes de procesar filas.
+    - Parsing por `type`: `date` con strftime `format`, `decimal` con normalización (thousands/decimal separators per `format`), `currency_code` con whitelist contra tabla `currencies`, `string` literal, `ignored` skip.
+    - `maps_to` con sintaxis pivotada `rate[currency=USD]` — una columna del archivo se traduce a una fila de `RawRate` por currency.
+    - Filas con error parseable → acumuladas en `bulk_imports.error_log` (`{row_n, column, message}`); filas vacías → omitidas; filas totalmente inválidas → `rows_err++`.
+  Unit tests con fixtures multi-provider — el mismo motor debe parsear BCV, BCRA, etc. solo cambiando el spec JSONB. Sin Rust nuevo por provider salvo casos extremos (formato binario propietario, encryption).
+- [ ] [P1/C3] Seeds — `bulk_format_versions` v1 para BCV en una migration de seed (timestamp posterior a `20260605000000_seed_ve_catalog.sql`). El JSONB del `spec` describe el formato histórico XLS/CSV oficial de BCV ("Información Estadística → Tipo de Cambio Oficial" → download). Fixture del archivo sample en `tests/fixtures/bcv/historical/v1/` + integration tests end-to-end (file → `native_parser` → `RawRate` → insert vía `rates_repo`). Demuestra que un admin puede cargar un dump oficial sin preprocesarlo a nuestro CSV genérico.
 - [ ] [P2/C3] CLI binary `src/bin/importer.rs` for offline bulk imports
 - [ ] [P0/C3] Public endpoint: `GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=`
 - [ ] [P1/C2] Tests for scheduler firing, validity windows, importer happy path + errors
@@ -74,3 +93,4 @@
 - [ ] [P2/C3] Implement provider MX/Banxico (Mexico) — currency `MXN`
 - [ ] [P0/C1] Migration: seed countries (AR, CO, MX) + currencies (ARS, COP, MXN)
 - [ ] [P1/C2] Tests for each new provider (mock HTTP response, verify parsing)
+- [ ] [P1/C2] Seeds — `bulk_format_versions` v1 para AR/BCRA, CO/Banrep, MX/Banxico (formato histórico oficial de cada banco central). Una vez que el motor declarativo `src/importer/native_parser.rs` exista (Tarea 1.2), agregar soporte para un provider nuevo es **solo agregar una fila de seed** a `bulk_format_versions` con el JSONB descriptivo de su archivo — sin Rust nuevo salvo casos extremos. Una seed migration por provider con su fixture + integration test end-to-end. Cuando los bancos centrales cambien el formato en el tiempo, se agrega una v2 manteniendo la v1 con `deprecated_date` poblada — los archivos legacy siguen parseando con su versión original.
