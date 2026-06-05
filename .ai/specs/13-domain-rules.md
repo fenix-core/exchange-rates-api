@@ -2,10 +2,11 @@
 
 ## Problema
 
-La tasa publicada por un proveedor **no siempre vale desde el momento de su publicación**. Cada país y fuente tiene reglas distintas. La más particular conocida es **Venezuela / BCV**:
+La tasa publicada por un proveedor **no siempre vale desde el momento de su publicación**. Cada país y fuente tiene reglas distintas. **Venezuela / BCV** es un caso típico:
 
-- **Jueves 16:00 (hora VE)**: BCV publica la tasa que estará vigente desde el **viernes 00:00** hasta el **lunes 07:59** (cubre vie/sab/dom y madrugada del lunes).
-- **Viernes 16:00 (hora VE)**: BCV publica la tasa que estará vigente desde el **lunes 08:00** hasta la **próxima publicación** (típicamente jueves 16:00 de la semana siguiente, salvo feriados).
+- **Lunes a viernes 16:00 (hora VE)**: BCV publica cada día hábil la tasa para que esté vigente **el siguiente día hábil a partir de las 08:00**, hasta la próxima publicación.
+- La publicación del **viernes 16:00** cubre **lunes 08:00** en adelante — sábados y domingos se saltean por construcción al referenciar `dow: "MON"`.
+- Si un día hábil intermedio es feriado, `valid_from` se desplaza al siguiente día hábil (`holiday_behavior: shift_forward`).
 
 Otros casos similares:
 - Argentina BCRA publica diario hábil 13:00 ART; tasa vale ese mismo día hábil.
@@ -24,9 +25,24 @@ Otros casos similares:
   "timezone": "America/Caracas",
   "publish_windows": [
     {
+      "publish_at": {"dow": "MON", "at": "16:00"},
+      "valid_from": {"dow": "TUE", "at": "08:00"},
+      "valid_until": {"next_publish": true}
+    },
+    {
+      "publish_at": {"dow": "TUE", "at": "16:00"},
+      "valid_from": {"dow": "WED", "at": "08:00"},
+      "valid_until": {"next_publish": true}
+    },
+    {
+      "publish_at": {"dow": "WED", "at": "16:00"},
+      "valid_from": {"dow": "THU", "at": "08:00"},
+      "valid_until": {"next_publish": true}
+    },
+    {
       "publish_at": {"dow": "THU", "at": "16:00"},
-      "valid_from": {"dow": "FRI", "at": "00:00"},
-      "valid_until": {"dow": "MON", "at": "07:59:59"}
+      "valid_from": {"dow": "FRI", "at": "08:00"},
+      "valid_until": {"next_publish": true}
     },
     {
       "publish_at": {"dow": "FRI", "at": "16:00"},
@@ -222,11 +238,13 @@ Si dentro de la ventana `valid_from..valid_until` hay un feriado, el comportamie
 - `shift_backward`: corta `valid_until` al día hábil anterior (raro).
 - `skip`: no aplica — el feriado simplemente está dentro de la ventana, la tasa sigue vigente.
 
-Para Venezuela (BCV) la convención es **`shift_forward`**: si el lunes es feriado, la tasa publicada el viernes vale hasta el martes 07:59.
+Para Venezuela (BCV) la convención es **`shift_forward`**: si el día hábil siguiente a una publicación cae en feriado, `valid_from` se desplaza al siguiente día hábil. Ejemplo: BCV publica el viernes 16:00 para que la tasa rija desde el lunes 08:00; si el lunes es feriado venezolano, la nueva tasa entra en vigor el martes 08:00 y la tasa anterior (la del jueves 16:00, que naturalmente cerraría el viernes 08:00 → próxima publicación) cubre el feriado.
 
 ## Ejemplos completos por país
 
 ### Venezuela BCV
+
+BCV publica cada día hábil (L-V) a las 16:00 hora Caracas para que la tasa rija el siguiente día hábil desde las 08:00 hasta la próxima publicación. Sab/dom se saltean por construcción al referenciar `dow: "MON"` desde el viernes.
 
 ```json
 {
@@ -236,9 +254,24 @@ Para Venezuela (BCV) la convención es **`shift_forward`**: si el lunes es feria
   "holiday_behavior": "shift_forward",
   "publish_windows": [
     {
+      "publish_at": {"dow": "MON", "at": "16:00"},
+      "valid_from": {"dow": "TUE", "at": "08:00"},
+      "valid_until": {"next_publish": true}
+    },
+    {
+      "publish_at": {"dow": "TUE", "at": "16:00"},
+      "valid_from": {"dow": "WED", "at": "08:00"},
+      "valid_until": {"next_publish": true}
+    },
+    {
+      "publish_at": {"dow": "WED", "at": "16:00"},
+      "valid_from": {"dow": "THU", "at": "08:00"},
+      "valid_until": {"next_publish": true}
+    },
+    {
       "publish_at": {"dow": "THU", "at": "16:00"},
-      "valid_from": {"dow": "FRI", "at": "00:00"},
-      "valid_until": {"dow": "MON", "at": "07:59:59"}
+      "valid_from": {"dow": "FRI", "at": "08:00"},
+      "valid_until": {"next_publish": true}
     },
     {
       "publish_at": {"dow": "FRI", "at": "16:00"},
