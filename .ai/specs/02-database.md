@@ -57,6 +57,56 @@ El `search_path = app, public` configurado a nivel rol (por el init script) hace
 - **Migration URL** (`DB_MIGRATE_URL` o partes `DB_MIGRATE_USER`/`DB_MIGRATE_PASSWORD`) usa el role `exchange_rates_migration`. Si las vars MIGRATE no están seteadas, fallback al app URL (modo single-role, solo dev/tests).
 - **Readonly / Public**: no se exponen en el binario principal todavía. Se conectarán manualmente desde herramientas BI o desde un futuro segundo pool dedicado a lecturas externas.
 
+## Provisioning contract
+
+Las migraciones **asumen** que los 4 roles del proyecto existen antes de correr.
+Migration 1 incluye un fail-fast check al inicio: si falta alguno, aborta con
+mensaje claro `Missing project roles: …` apuntando a esta sección.
+
+**Stack bundled** ([`docker-compose.yaml`](../../docker/docker-compose.yaml)):
+
+- [`docker/postgres/01-create-roles.sh`](../../docker/postgres/01-create-roles.sh) corre como `/docker-entrypoint-initdb.d/` en el primer boot del container.
+- Crea los 4 roles con passwords leídas de docker secrets.
+- Transfiere DB ownership a `exchange_rates_migration`.
+- Setea `search_path = app, public` por rol.
+- Nada que hacer manualmente — sale del docker init.
+
+**Stack externo / managed / shared** (RDS, Supabase, [`fenix-core/database-stack`](../../../database-stack), VPS con Postgres instalado a mano, etc.):
+
+- Nuestro init script **no corre** — la imagen de Postgres no es nuestra y los `/docker-entrypoint-initdb.d/` scripts no se montan ahí.
+- El operador debe ejecutar manualmente el equivalente como cluster admin (`postgres` o quien tenga `CREATEROLE`), por ej:
+
+  ```sql
+  -- 1. Crear DB (si no existe) y los 4 roles
+  CREATE DATABASE exchange_rates;
+  CREATE ROLE exchange_rates_migration LOGIN PASSWORD '<...>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+  CREATE ROLE exchange_rates_app      LOGIN PASSWORD '<...>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT CONNECTION LIMIT 50;
+  CREATE ROLE exchange_rates_readonly LOGIN PASSWORD '<...>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT CONNECTION LIMIT 20;
+  CREATE ROLE exchange_rates_public   LOGIN PASSWORD '<...>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT CONNECTION LIMIT 50;
+
+  -- 2. Permisos mínimos a nivel DB
+  GRANT CONNECT, CREATE, TEMPORARY ON DATABASE exchange_rates TO exchange_rates_migration;
+  GRANT CONNECT ON DATABASE exchange_rates TO exchange_rates_app, exchange_rates_readonly, exchange_rates_public;
+
+  -- 3. search_path por rol — defensa contra search_path injection (CVE-2018-1058)
+  ALTER ROLE exchange_rates_migration SET search_path = app, public;
+  ALTER ROLE exchange_rates_app       SET search_path = app, public;
+  ALTER ROLE exchange_rates_readonly  SET search_path = app, public;
+  ALTER ROLE exchange_rates_public    SET search_path = app, public;
+
+  -- 4. Transferir ownership de la DB al migration role (preferred).
+  -- Si no podés ceder ownership (managed services como RDS suelen no permitirlo),
+  -- saltea este paso: migration 1 detecta que current_user es member de postgres
+  -- y agrega `ALTER DEFAULT PRIVILEGES FOR ROLE postgres` adicional para cubrir
+  -- el caso en que postgres siga siendo owner.
+  ALTER DATABASE exchange_rates OWNER TO exchange_rates_migration;
+  ```
+
+- Luego `DB_MIGRATE_URL`/`DB_MIGRATE_USER`/`DB_MIGRATE_PASSWORD` apuntan al
+  `exchange_rates_migration` recién creado, y `sqlx migrate run` ejecuta las
+  migrations contra esa DB. Migration 1 valida que los 4 roles existan y aborta
+  si falta alguno.
+
 ## Setup base (extensiones + schema `app` + DEFAULT PRIVILEGES + función trigger)
 
 Los roles ya existen (creados por el init script de docker antes de que corran las migraciones). Esta es la primera migration:
