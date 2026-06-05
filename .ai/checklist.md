@@ -44,7 +44,7 @@ Cada subtarea lleva `[P/C]` donde:
 
 | Fase | Foco | Archivo | Subtareas | Done | Pending | Estimado |
 |---|---|---|---|---|---|---|
-| **1** | API libre funcional | [`fase-1-free-functional-api`](checklists/fase-1-free-functional-api.md) | 56 | 30 | 26 | 8-12 semanas |
+| **1** | API libre funcional | [`fase-1-free-functional-api`](checklists/fase-1-free-functional-api.md) | 56 | 31 | 25 | 8-12 semanas |
 | **2** | Web frontend + ads | [`fase-2-web-frontend-ads`](checklists/fase-2-web-frontend-ads.md) | 12 | 0 | 12 | 4-6 semanas |
 | **3** | Mobile app + ads | [`fase-3-mobile-app-ads`](checklists/fase-3-mobile-app-ads.md) | 13 | 0 | 13 | 4-6 semanas |
 | **4** | Auth + límites | [`fase-4-auth-limites`](checklists/fase-4-auth-limites.md) | 17 | 0 | 17 | 4-6 semanas |
@@ -53,7 +53,7 @@ Cada subtarea lleva `[P/C]` donde:
 | **7** | Tarifa Developer | [`fase-7-tarifa-developer`](checklists/fase-7-tarifa-developer.md) | 10 | 0 | 10 | 3-4 semanas |
 | **8** | Ad-free + plugins + obs | [`fase-8-adfree-plugins-obs`](checklists/fase-8-adfree-plugins-obs.md) | 22 | 0 | 22 | 6-8 semanas |
 | **Trans.** | CI/CD, Deploy, Doc, Compliance, Wishlist | [`cross-cutting`](checklists/cross-cutting.md) | 37 | 6 | 31 | continuo |
-| **TOTAL** | | | **185** | **36** | **149** | **32-48 semanas** |
+| **TOTAL** | | | **185** | **37** | **148** | **32-48 semanas** |
 
 > Estimados asumen ~20 hrs/semana de dev. Pueden bajar 30-50% con dedicación full-time, o subir 50-100% con interrupciones frecuentes.
 

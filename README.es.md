@@ -111,6 +111,33 @@ Salida del terminal
 2026-05-03T07:53:58.477117Z  WARN exchange_rate_api: `ALLOWED_ORIGINS` contains '*' — CORS allow-all (wildcard mode).
 ```
 
+## Correr tests
+
+### Tests unitarios (default)
+
+Auto-contenidos, no requieren servicios externos:
+
+```bash
+cargo test --bin exchange-rate-api
+```
+
+### Tests de integración (opt-in)
+
+Los tests que requieren un Redis (o backend Redis-protocol-compatible) están gateados por `#[ignore]` para que no corran por default. Levantá el stack de cache primero y opt-in:
+
+```bash
+cd docker
+./generate_secrets.sh                          # one-time: pobla docker/secrets/*.txt
+./generate-env.sh                              # one-time: escribe docker/.env
+docker compose --profile cache up -d redis
+cd ..
+
+REDIS_TEST_URL='redis://default:redis@localhost:6379' \
+  cargo test --bin exchange-rate-api -- --ignored integration_tests
+```
+
+Sin `REDIS_TEST_URL` los tests cuelgan a `redis://localhost:6379` (sin auth) — útil para `docker run -p 6379:6379 redis:7-alpine` o cualquier servidor Redis-protocol no autenticado (Valkey, DragonflyDB, KeyDB).
+
 Con Docker (stack completo en [`docker/`](docker/) con perfiles `api` (default), `database`, `cache`):
 
 ```bash

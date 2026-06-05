@@ -105,3 +105,193 @@ impl RedisCache {
 fn ttl_to_secs(ttl: Duration) -> u64 {
 	ttl.as_secs().max(1)
 }
+
+
+
+#[cfg(test)]
+mod integration_tests {
+	//! Integration tests for the Redis backend — exercise a real Redis (or
+	//! Redis-protocol-compatible) instance end-to-end. They are gated by
+	//! `#[ignore]` so the default `cargo test` invocation stays self-contained;
+	//! opt in explicitly to run them.
+	//!
+	//! Bring up the bundled cache stack first:
+	//!
+	//! ```bash
+	//! cd docker
+	//! ./generate_secrets.sh   # one-time, populates docker/secrets/*.txt
+	//! ./generate-env.sh       # writes docker/.env from the template
+	//! docker compose --profile cache up -d redis
+	//! ```
+	//!
+	//! Then run the integration tests against it (the default Redis password
+	//! shipped by `generate_secrets.sh` is `redis`):
+	//!
+	//! ```bash
+	//! REDIS_TEST_URL='redis://default:redis@localhost:6379' \
+	//!   cargo test --bin exchange-rate-api -- --ignored integration_tests
+	//! ```
+	//!
+	//! Without the env var the tests default to `redis://localhost:6379` (no
+	//! auth) — useful when pointing at a plain `docker run -p 6379:6379
+	//! redis:7-alpine` or any Redis-protocol server (Valkey, DragonflyDB,
+	//! KeyDB) without password.
+
+	use super::*;
+	use std::env;
+	use std::time::Duration;
+	use tokio::time::sleep;
+	use uuid::Uuid;
+
+	/// Returns the Redis URL these tests connect to. Override via
+	/// `REDIS_TEST_URL` to point at a different host, credentials, or
+	/// alternative backend.
+	fn redis_url() -> String {
+		env::var("REDIS_TEST_URL")
+			.unwrap_or_else(|_| "redis://localhost:6379".to_string())
+	}
+
+	/// Build a unique key per test invocation so concurrent runs against the
+	/// same Redis instance never collide.
+	fn unique_key(label: &str) -> String {
+		format!("test:exchange-rate-api:{}:{}", label, Uuid::new_v4())
+	}
+
+	async fn connect_cache() -> RedisCache {
+		RedisCache::connect(&redis_url())
+			.await
+			.expect("REDIS_TEST_URL should point at a reachable Redis instance")
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn connect_succeeds() {
+		let _cache = connect_cache().await;
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn set_and_get_roundtrip() {
+		let cache = connect_cache().await;
+		let key = unique_key("set_and_get");
+
+		cache.set(&key, "hello").await.unwrap();
+		let read = cache.get(&key).await.unwrap();
+		assert_eq!(read.as_deref(), Some("hello"));
+
+		cache.del(&key).await.unwrap();
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn get_missing_key_returns_none() {
+		let cache = connect_cache().await;
+		let key = unique_key("missing");
+		let read = cache.get(&key).await.unwrap();
+		assert!(read.is_none(), "non-existent key should resolve to None");
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn set_ex_short_ttl_expires() {
+		let cache = connect_cache().await;
+		let key = unique_key("set_ex_expires");
+
+		cache.set_ex(&key, "transient", Duration::from_secs(1)).await.unwrap();
+
+		// Within TTL: visible.
+		let immediate = cache.get(&key).await.unwrap();
+		assert_eq!(immediate.as_deref(), Some("transient"));
+
+		// Past TTL: gone. Redis EXPIRE granularity is up to ~1s, so the
+		// 1.5s sleep gives a comfortable margin past the 1s boundary.
+		sleep(Duration::from_millis(1500)).await;
+		let after_expiry = cache.get(&key).await.unwrap();
+		assert!(after_expiry.is_none(), "key should have expired after TTL");
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn del_removes_key() {
+		let cache = connect_cache().await;
+		let key = unique_key("del");
+
+		cache.set(&key, "remove me").await.unwrap();
+		cache.del(&key).await.unwrap();
+		let read = cache.get(&key).await.unwrap();
+		assert!(read.is_none(), "deleted key should be gone");
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn incr_increments_monotonically() {
+		let cache = connect_cache().await;
+		let key = unique_key("incr");
+
+		let first  = cache.incr(&key).await.unwrap();
+		let second = cache.incr(&key).await.unwrap();
+		let third  = cache.incr(&key).await.unwrap();
+		assert_eq!((first, second, third), (1, 2, 3));
+
+		cache.del(&key).await.unwrap();
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn set_nx_first_wins_then_blocks() {
+		let cache = connect_cache().await;
+		let key = unique_key("set_nx");
+
+		let first_acquired = cache.set_nx(&key, "owner-1", Duration::from_secs(60)).await.unwrap();
+		assert!(first_acquired, "first set_nx should acquire the key");
+
+		let second_acquired = cache.set_nx(&key, "owner-2", Duration::from_secs(60)).await.unwrap();
+		assert!(!second_acquired, "second set_nx should be denied while the key exists");
+
+		let read = cache.get(&key).await.unwrap();
+		assert_eq!(read.as_deref(), Some("owner-1"), "first owner's value must survive");
+
+		cache.del(&key).await.unwrap();
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn expire_extends_ttl_on_existing_key() {
+		let cache = connect_cache().await;
+		let key = unique_key("expire");
+
+		// Start with a 1s TTL, then push it out before it fires.
+		cache.set_ex(&key, "renewed", Duration::from_secs(1)).await.unwrap();
+		let extended = cache.expire(&key, Duration::from_secs(60)).await.unwrap();
+		assert!(extended, "expire should report success on an existing key");
+
+		// Wait past the original 1s TTL — the key must still be present.
+		sleep(Duration::from_millis(1500)).await;
+		let read = cache.get(&key).await.unwrap();
+		assert_eq!(read.as_deref(), Some("renewed"), "expire should have extended the TTL");
+
+		cache.del(&key).await.unwrap();
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn expire_on_missing_key_returns_false() {
+		let cache = connect_cache().await;
+		let key = unique_key("expire_missing");
+		let updated = cache.expire(&key, Duration::from_secs(60)).await.unwrap();
+		assert!(!updated, "expire on a non-existent key should return false");
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn incr_with_expire_creates_counter_with_ttl() {
+		let cache = connect_cache().await;
+		let key = unique_key("incr_expire");
+
+		let first  = cache.incr_with_expire(&key, Duration::from_secs(60)).await.unwrap();
+		let second = cache.incr_with_expire(&key, Duration::from_secs(60)).await.unwrap();
+		assert_eq!((first, second), (1, 2));
+
+		cache.del(&key).await.unwrap();
+	}
+}
