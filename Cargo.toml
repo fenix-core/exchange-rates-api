@@ -51,6 +51,18 @@ sqlx = { version = "0.8", features = [
 # Cache — see spec 05-cache.md
 redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 
+# Scheduler — see spec 07-scheduler.md. Cron-driven fetcher used by the
+# providers/rate-collection layer. Pinned to the version recommended by the spec;
+# the consumer task lands the `src/scheduler/` module that wires it in.
+tokio-cron-scheduler = "0.10"
+
+# Bulk import (CSV/TSV/PSV/TXT) — see spec 08-importer.md. Async streaming
+# reader on top of the `csv` crate so multi-MB historical files don't block the
+# Tokio runtime. The spec's implementation example uses `csv_async`; the
+# top-of-spec deps list mentioning the sync `csv` crate is internally
+# inconsistent — we follow the implementation.
+csv-async = "1.3"
+
 # HTTP client + scraping
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
 scraper = "0.23"
