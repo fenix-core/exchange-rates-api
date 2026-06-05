@@ -1,21 +1,34 @@
 // src/app_state.rs
 
 use std::sync::Arc;
+
+use sqlx::PgPool;
+
+use crate::cache::Cache;
 use crate::models::SourceInfo;
 
-// Application state structure to hold shared data.
+// Application state shared across all Axum handlers.
 //
-// `Arc` (Atomic Reference Count) is used for thread-safe sharing of data
-// across multiple worker threads.
+// Holds the dependencies that handlers need to serve requests:
+//   * `available_sources` — static catalog of rate sources for the
+//     `/v1/{country}` listing endpoint.
+//   * `pool` — runtime CRUD Postgres pool (uses the limited `exchange_rates_app`
+//     role). `Option` because the binary can run without persistence in legacy
+//     stateless mode — handlers must treat `None` as "skip the DB step".
+//   * `cache` — unified cache façade (in-process or Redis-compatible).
+//
+// `PgPool`, `Cache`, and `Arc` are all cheap to clone — under the hood they
+// share state via reference counting, so `AppState: Clone` is essentially free.
 #[derive(Debug, Clone)]
 pub struct AppState {
 	pub available_sources: Arc<Vec<SourceInfo>>,
-	// Add other shared resources here, e.g., database connection pools, Redis clients.
+	pub pool:              Option<PgPool>,
+	pub cache:             Cache,
 }
 
 impl AppState {
-	// Creates a new instance of `AppState` with initial data.
-	pub fn new() -> Self {
+	// Build the application state from the runtime dependencies wired in `main`.
+	pub fn new(pool: Option<PgPool>, cache: Cache) -> Self {
 		let mut sources: Vec<SourceInfo> = Vec::new();
 
 		// Dynamically add sources here. In a real app, this might come from a config file, DB, etc.
@@ -36,6 +49,8 @@ impl AppState {
 
 		AppState {
 			available_sources: Arc::new(sources),
+			pool,
+			cache,
 		}
 	}
 

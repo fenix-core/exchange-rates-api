@@ -24,8 +24,10 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 use crate::app_state::AppState;
 
 mod app_state;
-// Cache methods are not yet consumed by handlers/repositories — suppress until the repository layer
-// lands. Remove this attribute once `Cache::*` is called from at least one production path.
+// BCV handler now exercises `Cache::get` / `set_ex`, but the other surface
+// methods (`del`, `incr`, `incr_with_expire`, `set_nx`, `expire`, `set`) are
+// consumed by future tasks (quota counters, distributed lock, webhooks).
+// Remove this attribute when at least one of those lands.
 #[allow(dead_code)]
 mod cache;
 mod db;
@@ -35,9 +37,11 @@ mod models;
 // Remove this attribute once at least one provider impl + the scheduler/service layer wire in.
 #[allow(dead_code)]
 mod providers;
-// Repository layer (sqlx wrappers) — landed before the service/handlers refactor
-// that will consume it. Remove this attribute once `rate_service` / handlers call
-// into `repository::rates_repo::*`.
+// BCV handler consumes `rates_repo::{insert_rate, latest_rate}` plus
+// `providers_repo` and `currencies_repo`. `rates_repo::{previous_rate,
+// history_range}` and the `InsertRate` builder setters that are not used yet
+// land with the `src/services/rate_service.rs` and history endpoint tasks.
+// Remove this attribute once those callers exist.
 #[allow(dead_code)]
 mod repository;
 
@@ -140,7 +144,7 @@ async fn run_migrate() -> anyhow::Result<()> {
 }
 
 async fn run_serve() -> anyhow::Result<()> {
-	let _db_pool = match db::resolve_database_url() {
+	let db_pool: Option<sqlx::PgPool> = match db::resolve_database_url() {
 		Some(database_url) => match db::connect(&database_url).await {
 			Ok(pool) => {
 				info!("PostgreSQL pool established (runtime CRUD role).");
@@ -168,14 +172,17 @@ async fn run_serve() -> anyhow::Result<()> {
 		}
 	};
 
-	let _cache = match cache::build_cache().await {
+	let cache_backend = match cache::build_cache().await {
 		Ok(backend) => {
 			info!("Cache backend ready: {}.", backend.kind());
-			Some(backend)
+			backend
 		}
 		Err(error) => {
-			warn!("Failed to build cache backend: {} — running without cache.", error);
-			None
+			warn!(
+				"Failed to build cache backend: {} — falling back to in-process in-memory cache.",
+				error
+			);
+			cache::Cache::InMemory(cache::InMemoryCache::new())
 		}
 	};
 
@@ -199,7 +206,7 @@ async fn run_serve() -> anyhow::Result<()> {
 	let server_ip = "0.0.0.0";
 	info!("Axum server listen on http://{}:{}", server_ip, server_port);
 
-	let app_state = AppState::new();
+	let app_state = AppState::new(db_pool, cache_backend);
 
 	info!("Available paths:");
 	info!("  ├── GET /");
