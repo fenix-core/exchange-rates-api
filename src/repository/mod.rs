@@ -1,0 +1,11 @@
+// src/repository/mod.rs
+//
+// Typed sqlx wrappers per domain entity. Every `*_repo.rs` module follows the
+// "Repository pattern" convention in `.ai/specs/03-orm.md`: canonical reads
+// (`find_by_id`, `find_by_uuid`, `list_active`), plus entity-specific queries.
+//
+// Reads filter `WHERE is_active AND status = 'active'` by default. Admin
+// endpoints that need inactive rows should call the underlying queries
+// directly or extend the API surface with an `include_inactive` flag.
+
+pub mod rates_repo;
