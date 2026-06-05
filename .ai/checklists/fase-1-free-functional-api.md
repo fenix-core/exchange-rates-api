@@ -51,7 +51,7 @@
 
 **Specs:** [07-scheduler](../specs/07-scheduler.md), [08-importer](../specs/08-importer.md), [13-domain-rules](../specs/13-domain-rules.md).
 
-- [ ] [P0/C1] Add deps: tokio-cron-scheduler, csv (or csv-async)
+- [x] [P0/C1] Add deps: tokio-cron-scheduler, csv (or csv-async) (2026-06-05) — `tokio-cron-scheduler = "0.10"` (per spec 07) y `csv-async = "1.3"` agregados a `Cargo.toml`. Elegido `csv-async` sobre `csv` síncrono porque el ejemplo de implementación de spec 08 usa `csv_async::AsyncReaderBuilder` (streaming async no-blocking) — la línea de deps "csv = 1.3" en el header de spec 08 quedó inconsistente con su propio código, seguimos la implementación. `cargo build` clean (28s con transitive deps fresh-compiled), `cargo test` → 10 passed / 10 ignored sin regresión. Habilita los siguientes tasks: `src/scheduler/mod.rs` bootstrap + `src/scheduler/job.rs` wrapper + `src/importer/mod.rs` streaming parser.
 - [ ] [P0/C2] Migration: bulk_imports table
 - [ ] [P0/C2] Seeds: holidays VE
 - [ ] [P0/C4] Create `src/scheduler/mod.rs` with tokio-cron-scheduler bootstrap
