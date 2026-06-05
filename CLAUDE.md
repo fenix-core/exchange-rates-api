@@ -56,6 +56,15 @@ Para agregar más: ver [`.ai/skills.md`](.ai/skills.md) — catálogo recomendad
 - **Infra:** Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) + Docker Compose + 2 replicas + zero-downtime via `docker-rollout`. Imágenes: **GHCR primary + Docker Hub mirror**. Ver [ADR 0008](.ai/decisions/0008-infrastructure.md) y [spec 14](.ai/specs/14-infrastructure.md).
 - **Proxy 2-capas:** **nginx-proxy-manager al borde** (TLS Let's Encrypt + subdominios) + **Traefik interno per-stack** (descubre réplicas vía labels Docker). Supersede Traefik-único de ADR 0008. Ver [ADR 0010](.ai/decisions/0010-proxy-two-tier.md).
 - **Convenciones PR + ramas:** Gitflow simplificado (`feature/`, `fix/`, `chore/`, …) + Conventional Commits + título repetido en la primera línea del body. IA presenta en orden: (1) **≥3 títulos**, (2) **body completo**, (3) **≥3 ramas al final** — **cada opción en su propio bloque de código**, sin numeración. Ver [ADR 0011](.ai/decisions/0011-pr-and-branch-conventions.md).
+- **Regla cero — nunca commits directos a `main`:** todo cambio entra vía PR desde una rama tipada. Crear ramas con `git switch -c <tipo>/<descripcion> --no-track origin/main` (el `--no-track` previene push accidentales). Hook [`.githooks/pre-push`](.githooks/pre-push) bloquea el escape — activar one-time por clone (ver "Setup local" abajo).
+
+## Setup local (una vez por clone)
+
+```bash
+git config core.hooksPath .githooks   # activa el pre-push hook que bloquea pushes a main
+```
+
+Branch Protection de GitHub es paid-only en repos privados ([ADR 0007](.ai/decisions/0007-only-free-tools.md)), por eso el hook local es la red de seguridad. Detalles en [`.githooks/README.md`](.githooks/README.md).
 
 ## Cómo correr
 

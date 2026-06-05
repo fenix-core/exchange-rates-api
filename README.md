@@ -10,6 +10,22 @@ A high-performance RESTful API for multi-country exchange rate queries (BCV, BCR
 
 Rust + Axum + PostgreSQL + Redis + Traefik. See [`CLAUDE.md`](CLAUDE.md) for the full stack overview.
 
+## Local clone setup (one-time)
+
+Activate the versioned git hooks (`.githooks/pre-push` blocks direct pushes to `main` per [ADR 0011](.ai/decisions/0011-pr-and-branch-conventions.md) — regla cero):
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Verify:
+
+```bash
+git config --get core.hooksPath   # expected: .githooks
+```
+
+Branch Protection on GitHub is paid-only on private repos (incompatible with [ADR 0007](.ai/decisions/0007-only-free-tools.md) — only free tools), so this client-side hook is the free fallback. Details in [`.githooks/README.md`](.githooks/README.md).
+
 ## Environment variables
 
 Loaded from `.env`. Minimum required to run locally:

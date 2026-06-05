@@ -10,6 +10,22 @@ API RESTful de alto rendimiento para consultas de tasas de cambio multi-país (B
 
 Rust + Axum + PostgreSQL + Redis + Traefik. Ver [`CLAUDE.md`](CLAUDE.md) para el stack completo.
 
+## Setup local (una vez por clone)
+
+Activar los git hooks versionados (`.githooks/pre-push` bloquea pushes directos a `main` per [ADR 0011](.ai/decisions/0011-pr-and-branch-conventions.md) — regla cero):
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Verificar:
+
+```bash
+git config --get core.hooksPath   # esperado: .githooks
+```
+
+Branch Protection en GitHub es paid-only en repos privados (incompatible con [ADR 0007](.ai/decisions/0007-only-free-tools.md) — solo herramientas free), por eso este hook client-side es el fallback gratis. Detalles en [`.githooks/README.md`](.githooks/README.md).
+
 ## Variables de entorno
 
 Cargadas desde `.env`. Mínimas para correr local:

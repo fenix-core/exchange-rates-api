@@ -59,13 +59,30 @@ exchange-rates-api/
 7. `checklist-vertical.md` — vista alternativa de las mismas tareas por DOMINIO funcional (auth, cache, billing, clientes, etc.). Útil para trabajar un dominio completo.
 8. `specs/00-overview.md` — índice de specs
 
-## Reglas de oro
+## Reglas de oro (locales)
 
 1. **No re-discutir decisiones** que están en `decisions/` salvo que escribas un ADR nuevo que las supersede.
 2. **Verificar `current-state.md`** antes de asumir qué existe — el roadmap describe lo planeado, no lo construido.
 3. **Usar las specs como contrato** — si una spec dice "siempre `Decimal`, nunca `f64`", aplicar sin negociar.
 4. **Invocar skills cuando aplique** — `rust-best-practices` para código Rust, `postgresql-expert` para SQL/schema.
 5. **Idioma:** docs en español, código (identificadores + comentarios + logs) en inglés. Naming descriptivo. Detalle en [ADR 0009](decisions/0009-code-conventions.md).
+6. **Money en `rust_decimal::Decimal`** — nunca `f64`. Aplica a todo `rate`, `inverted_rate`, montos, comisiones, balances. Detalle en [ADR 0002](decisions/0002-decimal-precision.md).
+7. **Tablas extienden la convención ADR 0006** — PK `{tabla}_id` + `uuid` externo + `is_active` + `status` + timestamps + trigger `set_updated_at`. Indexes en FKs y columnas de filtrado. Detalle en [ADR 0006](decisions/0006-table-convention.md).
+8. **Validity rules en JSONB declarativo**, no hardcoded en el provider. Engine evalúa el JSONB en runtime. Detalle en [ADR 0003](decisions/0003-validity-rule-jsonb.md).
+9. **Solo OSS o free-tier permanente** — ni trials, ni paid SaaS. Branch Protection de GitHub queda fuera, por eso el hook `.githooks/pre-push` es la red de seguridad. Detalle en [ADR 0007](decisions/0007-only-free-tools.md).
+
+## Convenciones de trabajo con IA
+
+Reglas que aplican a cualquier sesión/agente IA en este repo (Claude Code, Cursor, Copilot, etc.):
+
+- **Commits sin trailer `Co-Authored-By`**. El autor humano firma el commit; no agregar `Co-Authored-By: Claude <…>` ni similares. Tampoco "🤖 Generated with Claude Code" en el body de PRs.
+- **Verificar `current-state.md` antes de asumir** qué existe — los checklists describen lo planeado, no lo construido.
+- **No re-discutir decisiones** ya congeladas en `decisions/` salvo que se escriba un ADR nuevo que las supersede.
+- **Nunca commits directos a `main`** — todo cambio entra vía PR desde una rama `<tipo>/<descripción>` (`feature/`, `fix/`, `hotfix/`, `chore/`, `refactor/`, `release/`). Sin excepciones, ni siquiera para hotfixes o cambios "obvios". Ver [ADR 0011](decisions/0011-pr-and-branch-conventions.md) — regla cero.
+- **Crear ramas con `--no-track`** desde `origin/main`: `git switch -c <tipo>/<descripcion> --no-track origin/main`. **Nunca** `git checkout origin/main -b <name>` porque configura automáticamente el upstream de la rama nueva a `origin/main` y dispara pushes accidentales a `main`.
+- **Antes de cada `git add`**, ejecutar `git branch --show-current`. Si dice `main`, cambiarse a una rama tipada PRIMERO. Esta verificación es behavior-level; no depender del hook pre-push para atajar.
+- **Hook pre-push activado** — el repo trae [`.githooks/pre-push`](../.githooks/pre-push) que bloquea cualquier `git push` hacia `refs/heads/main`. Activar una vez por clone con `git config core.hooksPath .githooks` (también está en el [README root](../README.md)). Branch Protection de GitHub es paid-only en repos privados (incompatible con [ADR 0007](decisions/0007-only-free-tools.md)), por eso el hook local cierra el agujero.
+- **PR/branch siguen Conventional Commits** + Gitflow simplificado. La primera línea del cuerpo repite el título. IA presenta en orden: **≥3 títulos** → **body** → **≥3 ramas al final**, cada opción en su propio bloque de código. Ver [ADR 0011](decisions/0011-pr-and-branch-conventions.md).
 
 ## Para tareas comunes
 
