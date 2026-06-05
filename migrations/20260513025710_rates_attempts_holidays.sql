@@ -2,6 +2,9 @@
 -- All tables follow ADR 0006 (id + uuid + is_active + status + timestamps + trigger).
 -- DDL mirrors spec 02-database (sections 4, 5, 6).
 
+-- Ensure objects are created in `app` schema regardless of the role's default search_path.
+SET search_path TO app, public;
+
 
 
 -- =====================================================================
@@ -118,3 +121,15 @@ CREATE INDEX idx_holidays_active       ON holidays(is_active);
 
 CREATE TRIGGER trg_holidays_updated_at BEFORE UPDATE ON holidays
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+
+
+-- =====================================================================
+-- Grants for exchange_rates_public (read-only on public-facing tables)
+-- =====================================================================
+-- `rates` and `holidays` are public-facing (consumed by API endpoints).
+-- `rate_fetch_attempts` is internal audit — NOT granted to public.
+-- exchange_rates_readonly already auto-grants via DEFAULT PRIVILEGES in initial.sql.
+
+GRANT SELECT ON rates    TO exchange_rates_public;
+GRANT SELECT ON holidays TO exchange_rates_public;

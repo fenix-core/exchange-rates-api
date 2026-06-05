@@ -122,15 +122,14 @@ async fn main() -> anyhow::Result<()> {
 	}
 }
 
-/// One-shot migration runner. Connects, applies pending migrations, exits.
-/// Fails if the database is not configured or unreachable.
+/// One-shot migration runner. Connects with the privileged migration role (DDL),
+/// applies pending migrations, exits. Fails if the database is not configured or unreachable.
 async fn run_migrate() -> anyhow::Result<()> {
-	let database_url = db::resolve_database_url()
-		.ok_or_else(|| anyhow::anyhow!("Database not configured — set `DB_URL` or `DB_HOST`+`DB_USER`+`DB_NAME`."))?;
+	let migration_url = db::resolve_migration_url()
+		.ok_or_else(|| anyhow::anyhow!("Database not configured — set `DB_MIGRATE_URL`/`DB_URL` or `DB_HOST`+`DB_USER`+`DB_NAME`."))?;
 
-	let pool = db::connect(&database_url).await?;
 	info!("Running migrations…");
-	db::run_migrations(&pool).await?;
+	db::run_migrations(&migration_url).await?;
 	info!("Migrations applied.");
 	Ok(())
 }
@@ -139,9 +138,12 @@ async fn run_serve() -> anyhow::Result<()> {
 	let _db_pool = match db::resolve_database_url() {
 		Some(database_url) => match db::connect(&database_url).await {
 			Ok(pool) => {
-				info!("PostgreSQL pool established.");
+				info!("PostgreSQL pool established (runtime CRUD role).");
 				if db::should_run_migrations() {
-					match db::run_migrations(&pool).await {
+					// Migrations run with the privileged migration role; fallback to the
+					// runtime URL when no separate migration creds are configured.
+					let migration_url = db::resolve_migration_url().unwrap_or_else(|| database_url.clone());
+					match db::run_migrations(&migration_url).await {
 						Ok(_) => info!("Database migrations applied."),
 						Err(error) => warn!("Failed to run migrations: {}", error),
 					}

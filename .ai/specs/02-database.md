@@ -25,14 +25,122 @@
 | **JSON** | `JSONB` siempre (nunca `JSON`) |
 | **Trigger** | `set_updated_at()` en BEFORE UPDATE para cada tabla |
 
-## Setup base (extensiones + función + trigger)
+## Roles y schemas
+
+El cluster Postgres maneja **5 roles** con principio de menor privilegio (1 neutral + 4 DB-scoped):
+
+| Rol | Propósito | Creado por | Privilegios |
+|---|---|---|---|
+| **`postgres`** | Cluster admin neutral. Crea bases de datos, gestiona roles a nivel cluster. **Nunca usado por la app** — reservado para admin emergency / inicialización. | Docker entrypoint (`POSTGRES_USER=postgres`, default). | SUPERUSER del cluster. |
+| **`exchange_rates_migration`** | DB owner. DDL en `exchange_rates` (CREATE/ALTER/DROP tablas, funciones, triggers). Corre migraciones. **Solo durante deploy/boot.** | [`docker/postgres/01-create-roles.sh`](../../docker/postgres/01-create-roles.sh) durante init. | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`. Owner de la DB → tiene todos los privilegios sobre objetos en ella, pero NO cluster-wide. |
+| **`exchange_rates_app`** | Runtime CRUD: `SELECT/INSERT/UPDATE/DELETE` en tablas, `USAGE/SELECT` en sequences, `EXECUTE` en functions del schema `app`. | Mismo init script. | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`, `CONNECTION LIMIT 50`. No DDL ni en su propio schema. |
+| **`exchange_rates_readonly`** | `SELECT` en **TODAS** las tablas de `app` (incluye `rate_fetch_attempts`, futuras `users`, `subscriptions`, `webhook_deliveries`, etc.). Para BI / dashboards internos / replicación lógica / reportes admin. | Mismo init script. | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`, `CONNECTION LIMIT 20`. Solo `SELECT`, ningún tipo de write. |
+| **`exchange_rates_public`** | `SELECT` **solo** en tablas públicas (`countries`, `currencies`, `providers`, `provider_currencies`, `rates`, `holidays`). **NO** ve `rate_fetch_attempts` ni futuras tablas de auth/billing/PII. Para integraciones de partners externos / pool de lectura pública futuro. | Mismo init script. | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`, `CONNECTION LIMIT 50`. `SELECT` por tabla con GRANT explícito (sin DEFAULT PRIVILEGES → cada migration decide si la nueva tabla es pública o no). |
+
+**Importante**: `postgres` (cluster admin) **no se renombra ni se reemplaza** — eso permite que el mismo cluster Postgres aloje otras bases de datos de otros proyectos sin conflictos. La separación de privilegios sucede a nivel **DB** (`exchange_rates_migration` es owner solo de esta DB).
+
+**Diferencia `readonly` vs `public`**:
+
+- `readonly`: ve todo. Hereda automáticamente acceso a tablas nuevas vía `DEFAULT PRIVILEGES`. Diseñado para uso **interno** (BI, replicación, admin).
+- `public`: ve solo lo que se le concede explícitamente con `GRANT SELECT ... TO exchange_rates_public` en cada migration. Sin `DEFAULT PRIVILEGES` → **forza decisión consciente** cuando se agrega una tabla: ¿es pública (countries, currencies, rates) o interna (auth, audit, billing)? Por defecto, una tabla nueva NO es pública. Diseñado para uso **externo** (partners, channels read-only).
+
+**Schemas**:
+
+- **`public`**: solo extensions Postgres-provistas (`pgcrypto`, `citext`). Convención estándar — no tocar.
+- **`app`**: TODO el dominio del proyecto (tablas, ENUMs, funciones, triggers). Creado por la primera migration.
+
+El `search_path = app, public` configurado a nivel rol (por el init script) hace que **las queries SQL en runtime no necesiten prefijo** — `SELECT * FROM countries` resuelve a `app.countries` automáticamente. Mismo principio aplica a las migraciones: cada una empieza con `SET search_path TO app, public;` defensivo, y los `CREATE TABLE` van sin prefijo.
+
+**Connection URLs**:
+
+- **App URL** (`DB_URL` o partes `DB_USER`/`DB_PASSWORD`) usa el role `exchange_rates_app`.
+- **Migration URL** (`DB_MIGRATE_URL` o partes `DB_MIGRATE_USER`/`DB_MIGRATE_PASSWORD`) usa el role `exchange_rates_migration`. Si las vars MIGRATE no están seteadas, fallback al app URL (modo single-role, solo dev/tests).
+- **Readonly / Public**: no se exponen en el binario principal todavía. Se conectarán manualmente desde herramientas BI o desde un futuro segundo pool dedicado a lecturas externas.
+
+## Setup base (extensiones + schema `app` + DEFAULT PRIVILEGES + función trigger)
+
+Los roles ya existen (creados por el init script de docker antes de que corran las migraciones). Esta es la primera migration:
 
 ```sql
+-- Extensions en `public` (trusted, instalables por el DB owner)
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";   -- gen_random_uuid()
 CREATE EXTENSION IF NOT EXISTS "citext";     -- email case-insensitive
 
+-- Schema dedicado para datos del proyecto
+CREATE SCHEMA IF NOT EXISTS app;
+SET search_path TO app, public;  -- defensivo, esta sesión
+
+-- Defense in depth: PUBLIC no hereda acceso al schema. Todo grant es explícito.
+REVOKE ALL ON SCHEMA app FROM PUBLIC;
+
+-- USAGE para los 3 roles no-owner (sin CREATE → no DDL)
+GRANT USAGE ON SCHEMA app TO exchange_rates_app, exchange_rates_readonly, exchange_rates_public;
+
+-- DEFAULT PRIVILEGES — app role: CRUD completo sobre objetos futuros.
+-- `FOR ROLE exchange_rates_migration` explícito: las defaults se scope-an al rol
+-- que crea el objeto. Si un día se aplica una migration como `postgres` (recovery,
+-- por ejemplo), las tablas creadas por postgres NO recibirían el auto-grant y el
+-- runtime fallaría con "permission denied for table X". Fijar el rol al canónico
+-- de migraciones documenta el contrato y sobrevive drift futuro.
+ALTER DEFAULT PRIVILEGES FOR ROLE exchange_rates_migration IN SCHEMA app GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES    TO exchange_rates_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE exchange_rates_migration IN SCHEMA app GRANT USAGE, SELECT                  ON SEQUENCES TO exchange_rates_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE exchange_rates_migration IN SCHEMA app GRANT EXECUTE                        ON FUNCTIONS TO exchange_rates_app;
+
+-- DEFAULT PRIVILEGES — readonly: SELECT sobre toda tabla futura (incluye audit, futura auth/billing).
+ALTER DEFAULT PRIVILEGES FOR ROLE exchange_rates_migration IN SCHEMA app GRANT SELECT          ON TABLES    TO exchange_rates_readonly;
+ALTER DEFAULT PRIVILEGES FOR ROLE exchange_rates_migration IN SCHEMA app GRANT USAGE, SELECT   ON SEQUENCES TO exchange_rates_readonly;
+
+-- exchange_rates_public: SIN default privileges. Cada migration debe GRANT SELECT
+-- explícitamente sobre las tablas que decida exponer públicamente. Esto fuerza
+-- decisión consciente cuando se agrega una nueva tabla (auth, billing, PII
+-- quedan invisibles al rol público por default).
+
+-- Función trigger universal — sin prefijo, search_path la mete en `app`
 CREATE OR REPLACE FUNCTION set_updated_at() RETURNS TRIGGER AS $$
 BEGIN NEW.updated_at = now(); RETURN NEW; END $$ LANGUAGE plpgsql;
+```
+
+**Patrón en migrations subsiguientes** — al final de cada migration que cree una tabla pública:
+
+```sql
+-- Solo para tablas de cara al consumidor de la API pública.
+GRANT SELECT ON countries           TO exchange_rates_public;
+GRANT SELECT ON currencies          TO exchange_rates_public;
+GRANT SELECT ON providers           TO exchange_rates_public;
+GRANT SELECT ON provider_currencies TO exchange_rates_public;
+GRANT SELECT ON rates               TO exchange_rates_public;
+GRANT SELECT ON holidays            TO exchange_rates_public;
+-- NO se concede a: rate_fetch_attempts (audit interno), users, api_keys,
+--                  subscriptions, webhook_deliveries, bulk_imports, etc.
+```
+
+**Health-check para verificar la separación** (en una DB recién provisionada):
+
+```bash
+# 1. App role: CRUD ok, pero no puede crear ni borrar tablas
+psql -U exchange_rates_app -d exchange_rates -c "CREATE TABLE pwned (id INT)"
+# Esperado: ERROR:  permission denied for schema app   ← confirma que app no puede DDL
+
+psql -U exchange_rates_app -d exchange_rates -c "DROP TABLE countries"
+# Esperado: ERROR:  must be owner of relation countries   ← defense-in-depth
+
+# 2. Migration role: DDL ok pero no es cluster admin
+psql -U exchange_rates_migration -d exchange_rates -c "CREATE DATABASE evil"
+# Esperado: ERROR:  permission denied to create database   ← confirma que migration no es cluster admin
+
+# 3. Readonly role: ve todo, no escribe nada
+psql -U exchange_rates_readonly -d exchange_rates -c "SELECT count(*) FROM rate_fetch_attempts"
+# Esperado: ejecuta (devuelve cualquier número >= 0)
+
+psql -U exchange_rates_readonly -d exchange_rates -c "INSERT INTO countries(code, name, default_timezone) VALUES ('XX', 'Test', 'UTC')"
+# Esperado: ERROR:  permission denied for table countries   ← readonly no escribe
+
+# 4. Public role: ve solo tablas públicas, NO ve audit ni futuras tablas privadas
+psql -U exchange_rates_public -d exchange_rates -c "SELECT count(*) FROM rates"
+# Esperado: ejecuta (rates es pública)
+
+psql -U exchange_rates_public -d exchange_rates -c "SELECT count(*) FROM rate_fetch_attempts"
+# Esperado: ERROR:  permission denied for table rate_fetch_attempts   ← audit oculta al público
 ```
 
 ## DDL completo
