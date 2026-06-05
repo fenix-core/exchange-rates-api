@@ -8,4 +8,6 @@
 // endpoints that need inactive rows should call the underlying queries
 // directly or extend the API surface with an `include_inactive` flag.
 
+pub mod currencies_repo;
+pub mod providers_repo;
 pub mod rates_repo;
