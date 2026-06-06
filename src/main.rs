@@ -192,13 +192,13 @@ async fn run_serve() -> anyhow::Result<()> {
 		}
 	};
 
-	let _provider_registry = providers::ProviderRegistry::from_providers(vec![
+	let provider_registry = providers::ProviderRegistry::from_providers(vec![
 		Arc::new(providers::ve::bcv::BcvProvider::new()),
 	]);
 	info!(
 		"Provider registry initialized with {} registered provider(s): {:?}",
-		_provider_registry.len(),
-		_provider_registry.list_codes()
+		provider_registry.len(),
+		provider_registry.list_codes()
 	);
 
 	// Scheduler bootstrap. The executor runs for the lifetime of the binary;
@@ -218,7 +218,7 @@ async fn run_serve() -> anyhow::Result<()> {
 	let server_ip = "0.0.0.0";
 	info!("Axum server listen on http://{}:{}", server_ip, server_port);
 
-	let app_state = AppState::new(db_pool, cache_backend);
+	let app_state = AppState::new(db_pool, cache_backend, provider_registry);
 
 	info!("Available paths:");
 	info!("  ├── GET /");

@@ -63,6 +63,11 @@ tokio-cron-scheduler = "0.10"
 # inconsistent — we follow the implementation.
 csv-async = "1.3"
 
+# Retry jitter in the scheduler job runner — randomises backoff delays so a
+# fleet of replicas does not synchronise on the same upstream after a failure.
+# Spec 07 mentions this as a planned dep; we land it with the consumer task.
+rand = "0.8"
+
 # HTTP client + scraping
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
 scraper = "0.23"
