@@ -10,6 +10,7 @@ use rust_decimal::Decimal;
 use thiserror::Error;
 use tokio::io::AsyncRead;
 
+pub mod validity;
 pub mod ve;
 
 /// Currency identifier (ISO 4217 for fiat, free-form for crypto).

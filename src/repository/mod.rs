@@ -9,6 +9,7 @@
 // directly or extend the API surface with an `include_inactive` flag.
 
 pub mod currencies_repo;
+pub mod holidays_repo;
 pub mod providers_repo;
 pub mod rate_fetch_attempts_repo;
 pub mod rates_repo;
