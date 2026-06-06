@@ -691,6 +691,7 @@ dependencies = [
  "chrono-tz",
  "csv-async",
  "dotenv",
+ "rand 0.8.5",
  "redis",
  "reqwest",
  "rust_decimal",

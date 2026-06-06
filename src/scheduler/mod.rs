@@ -16,6 +16,8 @@
 // gracefully when scheduling is disabled (dev, CI) or the executor fails
 // to start — same shape as the cache and the database pool.
 
+pub mod job;
+
 use std::env;
 use std::time::Duration;
 

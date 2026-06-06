@@ -6,29 +6,37 @@ use sqlx::PgPool;
 
 use crate::cache::Cache;
 use crate::models::SourceInfo;
+use crate::providers::ProviderRegistry;
 
-// Application state shared across all Axum handlers.
+// Application state shared across all Axum handlers and the scheduler job runner.
 //
-// Holds the dependencies that handlers need to serve requests:
+// Holds the dependencies that consumers need to serve requests or fire
+// scheduled fetches:
 //   * `available_sources` — static catalog of rate sources for the
 //     `/v1/{country}` listing endpoint.
 //   * `pool` — runtime CRUD Postgres pool (uses the limited `exchange_rates_app`
 //     role). `Option` because the binary can run without persistence in legacy
 //     stateless mode — handlers must treat `None` as "skip the DB step".
 //   * `cache` — unified cache façade (in-process or Redis-compatible).
+//   * `provider_registry` — code-keyed lookup of `ExchangeProvider` impls.
+//     The scheduler job runner resolves provider codes via this; HTTP
+//     handlers can also use it once the legacy hand-wired scrapers are
+//     fully retired.
 //
-// `PgPool`, `Cache`, and `Arc` are all cheap to clone — under the hood they
-// share state via reference counting, so `AppState: Clone` is essentially free.
+// `PgPool`, `Cache`, `ProviderRegistry`, and `Arc` are all cheap to clone —
+// under the hood they share state via reference counting, so `AppState: Clone`
+// is essentially free.
 #[derive(Debug, Clone)]
 pub struct AppState {
 	pub available_sources: Arc<Vec<SourceInfo>>,
 	pub pool:              Option<PgPool>,
 	pub cache:             Cache,
+	pub provider_registry: ProviderRegistry,
 }
 
 impl AppState {
 	// Build the application state from the runtime dependencies wired in `main`.
-	pub fn new(pool: Option<PgPool>, cache: Cache) -> Self {
+	pub fn new(pool: Option<PgPool>, cache: Cache, provider_registry: ProviderRegistry) -> Self {
 		let mut sources: Vec<SourceInfo> = Vec::new();
 
 		// Dynamically add sources here. In a real app, this might come from a config file, DB, etc.
@@ -51,6 +59,7 @@ impl AppState {
 			available_sources: Arc::new(sources),
 			pool,
 			cache,
+			provider_registry,
 		}
 	}
 

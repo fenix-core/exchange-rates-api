@@ -36,3 +36,46 @@ pub async fn find_id_by_code(
 	.fetch_optional(pool)
 	.await
 }
+
+/// Fetch the `retry_policy` JSONB column for a provider. Returns `None`
+/// when the row does not exist OR when the column is SQL NULL — defensively
+/// the schema has `NOT NULL DEFAULT '{…}'` so an `Ok(Some(_))` is expected
+/// in production, but the caller still has to handle `None` to stay robust
+/// to operator changes.
+///
+/// The shape parsed downstream by `scheduler::job::RetryPolicy::from_jsonb`:
+/// `{"max_attempts": int, "base_delay_s": int, "max_delay_s": int,
+///   "jitter": bool}`.
+pub async fn find_retry_policy_by_id(
+	pool:         &PgPool,
+	providers_id: i64,
+) -> Result<Option<serde_json::Value>, sqlx::Error> {
+	sqlx::query_scalar::<_, Option<serde_json::Value>>(
+		"SELECT retry_policy
+		 FROM providers
+		 WHERE providers_id = $1
+		 LIMIT 1",
+	)
+	.bind(providers_id)
+	.fetch_optional(pool)
+	.await
+	.map(Option::flatten)
+}
+
+/// Resolve the `base_currencies_id` (FK to `currencies`) for a provider —
+/// the currency every fetched rate is quoted against (e.g. VES for BCV).
+/// Returns `None` when the provider row does not exist.
+pub async fn find_base_currencies_id_by_id(
+	pool:         &PgPool,
+	providers_id: i64,
+) -> Result<Option<i64>, sqlx::Error> {
+	sqlx::query_scalar::<_, i64>(
+		"SELECT base_currencies_id
+		 FROM providers
+		 WHERE providers_id = $1
+		 LIMIT 1",
+	)
+	.bind(providers_id)
+	.fetch_optional(pool)
+	.await
+}

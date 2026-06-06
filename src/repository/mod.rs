@@ -10,4 +10,5 @@
 
 pub mod currencies_repo;
 pub mod providers_repo;
+pub mod rate_fetch_attempts_repo;
 pub mod rates_repo;
