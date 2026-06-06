@@ -44,6 +44,12 @@ mod providers;
 // Remove this attribute once those callers exist.
 #[allow(dead_code)]
 mod repository;
+// Scheduler bootstrap (spec 07). The executor starts running at boot but no
+// jobs are registered yet — the `src/scheduler/job.rs` task wires the
+// provider fetch loop. `Scheduler::{add_job, shutdown, reload_interval}` are
+// the surface those follow-ups consume. Remove this attribute once they do.
+#[allow(dead_code)]
+mod scheduler;
 
 mod v1 {
 	pub mod root;
@@ -194,6 +200,12 @@ async fn run_serve() -> anyhow::Result<()> {
 		_provider_registry.len(),
 		_provider_registry.list_codes()
 	);
+
+	// Scheduler bootstrap. The executor runs for the lifetime of the binary;
+	// the binding keeps it alive while `axum::serve` blocks below. Future
+	// tasks (`src/scheduler/job.rs`, reload loop, Redis lock) register jobs
+	// via `_scheduler.add_job(...)` once they exist.
+	let _scheduler = scheduler::build_scheduler().await;
 
 	let server_port: u16 = env::var("PORT")
 		.ok()

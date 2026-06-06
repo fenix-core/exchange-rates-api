@@ -60,6 +60,8 @@ Loaded from `.env`. Minimum required to run locally:
 | `CACHE_PASSWORD` | *(empty)* | Cache password — see `DB_PASSWORD` note on percent-encoding |
 | `CACHE_PASSWORD_FILE` | *(empty)* | Path to a file containing the cache password. Same priority semantics as `DB_PASSWORD_FILE`. |
 | `CACHE_MEMORY_CLEANUP_INTERVAL_SECS` | `60` | In-memory backend: how often the background task evicts expired entries |
+| `SCHEDULER_ENABLED` | `Y` | When truthy (`Y`/`YES`/`TRUE`/`T`/`1`), the `tokio-cron-scheduler` executor starts at boot. Set to anything else for dev/CI runs that should not scrape upstream providers. |
+| `SCHEDULER_RELOAD_INTERVAL_S` | `300` | Reload-loop interval (seconds) used by the future job refresh task. Must be a positive integer; non-positive or unparseable values fall back to the default. |
 
 If `DB_URL` is empty AND the discrete parts can't form a connection, the API runs without persistence (legacy MVP mode — scrapes BCV on every request).
 

@@ -95,6 +95,10 @@ ENV \
 	CACHE_PASSWORD="" \
 	# Docker-secrets path. If set + readable, takes priority over CACHE_PASSWORD.
 	CACHE_PASSWORD_FILE="" \
+	# Scheduler (spec 07). `SCHEDULER_ENABLED` accepts Y/YES/TRUE/T/1 (case-insensitive); anything else disables.
+	# `SCHEDULER_RELOAD_INTERVAL_S` is read once at boot; non-positive values fall back to 300.
+	SCHEDULER_ENABLED="Y" \
+	SCHEDULER_RELOAD_INTERVAL_S="300" \
 	VERSION=${BUILD_VERSION} \
 	VERSION_DATE=${BUILD_DATE} \
 	TZ="Europe/Berlin"

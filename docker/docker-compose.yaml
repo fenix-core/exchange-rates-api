@@ -46,6 +46,10 @@ services:
       CACHE_USER: ${REST_API_CACHE_USER}
       CACHE_PASSWORD: ${REST_API_CACHE_PASSWORD}
       CACHE_PASSWORD_FILE: /run/secrets/redis_password
+      # Scheduler (spec 07). `SCHEDULER_ENABLED=N` turns the executor off
+      # entirely for stacks that should not scrape upstream providers.
+      SCHEDULER_ENABLED: ${REST_API_SCHEDULER_ENABLED}
+      SCHEDULER_RELOAD_INTERVAL_S: ${REST_API_SCHEDULER_RELOAD_INTERVAL_S}
       RUST_LOG: ${REST_API_RUST_LOG}
       TZ: ${TIME_ZONE}
     ports:
