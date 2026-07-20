@@ -74,15 +74,16 @@ sqlx::migrate!("./migrations").run(&pool).await?;
 sqlx::query!(
     r#"INSERT INTO rates (
          providers_id, currencies_id, base_currencies_id, rate, inverted_rate,
-         published_at, valid_from, valid_until, source_hash, raw
+         trade_side, published_at, valid_from, valid_until, source_hash, raw
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       ON CONFLICT (providers_id, currencies_id, published_at) DO NOTHING"#,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (providers_id, currencies_id, published_at, trade_side) DO NOTHING"#,
     providers_id,           // i64
     currencies_id,          // i64
     base_currencies_id,     // i64
     rate,                   // rust_decimal::Decimal
     inverted_rate,
+    trade_side as RatesTradeSide,  // 'mid' en fuentes de lado único (bancos centrales)
     published_at,
     valid_from,
     valid_until,
@@ -94,6 +95,8 @@ sqlx::query!(
 ```
 
 Nota: `is_active`, `status`, `created_at`, `updated_at` y `uuid` se omiten en INSERT — los defaults de la tabla los completan.
+
+El target del `ON CONFLICT` **debe coincidir exactamente con la constraint** `UNIQUE (providers_id, currencies_id, published_at, trade_side)`; omitir `trade_side` hace fallar la query en runtime. Ver [spec 02](02-database.md#4-rates) y [spec 15](15-provider-binance-p2p.md).
 
 ### `query_as!` para SELECT con struct mapeada
 

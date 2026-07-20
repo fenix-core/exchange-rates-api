@@ -94,3 +94,42 @@
 - [ ] [P0/C1] Migration: seed countries (AR, CO, MX) + currencies (ARS, COP, MXN)
 - [ ] [P1/C2] Tests for each new provider (mock HTTP response, verify parsing)
 - [ ] [P1/C2] Seeds — `bulk_format_versions` v1 para AR/BCRA, CO/Banrep, MX/Banxico (formato histórico oficial de cada banco central). Una vez que el motor declarativo `src/importer/native_parser.rs` exista (Tarea 1.2), agregar soporte para un provider nuevo es **solo agregar una fila de seed** a `bulk_format_versions` con el JSONB descriptivo de su archivo — sin Rust nuevo salvo casos extremos. Una seed migration por provider con su fixture + integration test end-to-end. Cuando los bancos centrales cambien el formato en el tiempo, se agrega una v2 manteniendo la v1 con `deprecated_date` poblada — los archivos legacy siguen parseando con su versión original.
+
+## Tarea 1.4 — Binance P2P (USDT/VES) + Dólar Promedio
+
+**Spec:** [15-provider-binance-p2p](../specs/15-provider-binance-p2p.md). Relacionadas: [02-database](../specs/02-database.md), [06-providers](../specs/06-providers.md), [13-domain-rules](../specs/13-domain-rules.md).
+
+El BCV da la tasa oficial; el mercado real opera contra el paralelo, cuyo proxy consultable es el USDT en el P2P de Binance. Sin esta serie la API cuenta la mitad de la historia.
+
+### Esquema (bloqueantes)
+
+- [ ] [P0/C1] Migration: `ALTER TABLE currencies ALTER COLUMN code TYPE VARCHAR(10)` — `CHAR(3)` **no admite `USDT`** (4 chars). Bloquea todo lo demás.
+- [ ] [P0/C1] Migration: seed currency `USDT` (`is_crypto = true`, `iso_numeric NULL`, `decimals 6`).
+- [ ] [P0/C2] Migration: `CREATE TYPE rates_trade_side AS ENUM ('mid','buy','sell')` + `ALTER TABLE rates ADD COLUMN trade_side ... NOT NULL DEFAULT 'mid'`. **No nullable**: en PG los `NULL` son distintos entre sí dentro de un `UNIQUE` y romperían la deduplicación de todos los providers existentes.
+- [ ] [P0/C2] Migration: reemplazar `UNIQUE (providers_id, currencies_id, published_at)` por la variante con `trade_side`; recrear `idx_rates_lookup` e `idx_rates_history` incluyendo la columna.
+- [ ] [P0/C1] Migration: seed provider `ve_binance_p2p` (`kind='p2p'`, base `VES`, cron 6 campos `'0 */30 * * * *'`, `validity_rule` = `immediate`) + fila en `provider_currencies` → `USDT`.
+
+### Provider
+
+- [ ] [P0/C3] `src/providers/ve/binance_p2p.rs` — `ExchangeProvider` contra `POST /bapi/c2c/v2/friendly/c2c/adv/search`. Payload de 16 campos con `transAmount:"100"` y `filterType:"tradable"`; `rows` máx 20, sin paginación.
+- [ ] [P0/C2] Cálculo con `rust_decimal::Decimal` — parsear `adv.price` (string) directo a `Decimal`, **nunca `f64`** (ADR 0002). Media = valor canónico; mediana también se persiste y expone.
+- [ ] [P0/C2] Dos fetches por ciclo (`BUY` y `SELL`) → dos `RawRate` con `trade_side` distinto. **Nunca promediarlos entre sí**: el spread es un dato.
+- [ ] [P1/C2] Resiliencia: User-Agent de navegador; `429` → `RateLimited{retry_after_s}` (respetando `Retry-After`), `403` → `SchemaChanged` (bloqueo WAF, no reintento ciego), body no-JSON → `Parse`, `code != "000000"` → `NotFound`. El backoff/jitter ya lo aporta `src/scheduler/job.rs`.
+- [ ] [P0/C1] `source_hash` sobre precios ordenados + `trade_side` para que el scheduler detecte `NoChange`.
+
+### Capa de datos y API
+
+- [ ] [P0/C2] `rates_repo` — propagar `trade_side` en inserts, lookup del último y queries de histórico.
+- [ ] [P0/C2] `GET /v1/ve/binance/usdt` con `?trade_side=buy|sell` (default `buy`) + `GET .../history`. Respuesta incluye `median_rate` y `sample_size`.
+- [ ] [P1/C1] Cache con TTL alineado a la cadencia de poll (~30 min) — el request nunca golpea Binance; solo el scheduler.
+
+### Agregador Dólar Promedio
+
+- [ ] [P1/C2] Provider `ve_dolar_promedio` (`kind='aggregator'`): `(binance_buy + bcv_usd) / 2`, media simple sin ponderar. **`contributing_sources` obligatorio** con ambos `rates_id` para que sea auditable. Si falta una de las dos fuentes, no se publica fila.
+- [ ] [P1/C1] `GET /v1/ve/promedio/usd`.
+
+### Tests
+
+- [ ] [P0/C2] Unit: media y mediana con `Decimal`; **mediana sobre lista par promedia los dos centrales** (no `sorted[n/2]`); parseo del payload de respuesta; mapeo de errores 429/403/no-JSON.
+- [ ] [P1/C2] `#[sqlx::test]`: la migración de `trade_side` preserva la deduplicación existente y permite `buy`+`sell` con el mismo `published_at`.
+- [ ] [P2/C1] Verificación manual: contrastar el valor calculado contra el que muestra la app de Binance.

@@ -232,7 +232,7 @@ CREATE TYPE currencies_status AS ENUM ('active', 'inactive', 'deprecated');
 CREATE TABLE currencies (
     currencies_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     uuid           UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-    code           CHAR(3) NOT NULL UNIQUE,         -- ISO 4217 alpha (USD, EUR, …) o convención cripto
+    code           VARCHAR(10) NOT NULL UNIQUE,     -- ISO 4217 alpha (USD, EUR, …) o convención cripto (USDT, USDC). VARCHAR(10), no CHAR(3): las cripto exceden 3 caracteres — ver spec 15.
     iso_numeric    SMALLINT UNIQUE,                 -- ISO 4217 numérico (840 USD, 978 EUR, 928 VES). NULL para cripto.
     name           TEXT NOT NULL,
     symbol         TEXT,
@@ -324,6 +324,7 @@ CREATE TRIGGER trg_provider_currencies_updated_at BEFORE UPDATE ON provider_curr
 
 ```sql
 CREATE TYPE rates_status AS ENUM ('active', 'superseded', 'corrected', 'invalid');
+CREATE TYPE rates_trade_side AS ENUM ('mid', 'buy', 'sell');
 
 CREATE TABLE rates (
     rates_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -333,23 +334,24 @@ CREATE TABLE rates (
     base_currencies_id  BIGINT NOT NULL REFERENCES currencies(currencies_id) ON DELETE RESTRICT,
     rate                NUMERIC(28, 12) NOT NULL,
     inverted_rate       NUMERIC(28, 12),
+    trade_side          rates_trade_side NOT NULL DEFAULT 'mid',  -- 'mid' = tasa única sin lado (bancos centrales). 'buy'/'sell' = bid/ask en fuentes P2P — ver spec 15.
     published_at        TIMESTAMPTZ NOT NULL,
     valid_from          TIMESTAMPTZ NOT NULL,
     valid_until         TIMESTAMPTZ,                            -- NULL = "hasta próxima publicación"
     fetched_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     source_hash         TEXT,                                   -- detectar "no cambió"
     raw                 JSONB,                                  -- payload original
-    contributing_sources JSONB,                                 -- para providers tipo agregador (Dólar Today): lista de fuentes subyacentes. NULL si N/A.
+    contributing_sources JSONB,                                 -- para providers tipo agregador (Dólar Today, Dólar Promedio): lista de fuentes subyacentes. NULL si N/A.
     is_active           BOOLEAN NOT NULL DEFAULT true,
     status              rates_status NOT NULL DEFAULT 'active',
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (providers_id, currencies_id, published_at)
+    UNIQUE (providers_id, currencies_id, published_at, trade_side)
 );
 
-CREATE INDEX idx_rates_lookup ON rates(providers_id, currencies_id, valid_from DESC) WHERE is_active;
+CREATE INDEX idx_rates_lookup ON rates(providers_id, currencies_id, trade_side, valid_from DESC) WHERE is_active;
 CREATE INDEX idx_rates_validity ON rates(valid_from, valid_until) WHERE is_active;
-CREATE INDEX idx_rates_history ON rates(providers_id, currencies_id, published_at DESC);
+CREATE INDEX idx_rates_history ON rates(providers_id, currencies_id, trade_side, published_at DESC);
 CREATE INDEX idx_rates_status ON rates(status);
 CREATE INDEX idx_rates_active ON rates(is_active);
 
@@ -368,6 +370,10 @@ CREATE TRIGGER trg_rates_updated_at BEFORE UPDATE ON rates
 ```
 
 El campo `weight` permite reconstruir el ponderado; `rate` snapshotea la cotización que cada fuente aportó al momento del fetch (útil para auditoría posterior).
+
+**`trade_side` — por qué `NOT NULL DEFAULT 'mid'` y no nullable.** En PostgreSQL los `NULL` se consideran **distintos entre sí** dentro de un `UNIQUE`. Si `trade_side` fuera nullable, la constraint `UNIQUE (providers_id, currencies_id, published_at, trade_side)` dejaría de deduplicar a todos los providers de fuente única: se podrían insertar N filas idénticas con `trade_side IS NULL`. Con `NOT NULL DEFAULT 'mid'` las filas de bancos centrales caen solas en `'mid'` y la semántica de deduplicación queda intacta.
+
+`'mid'` significa *tasa única, sin lado* — el caso del BCV y de cualquier banco central, que publica un valor y no un par bid/ask. `'buy'`/`'sell'` sólo aplican a fuentes con libro de órdenes (P2P). Ver [spec 15](15-provider-binance-p2p.md).
 
 ### 5. `rate_fetch_attempts`
 
