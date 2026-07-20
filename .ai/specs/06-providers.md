@@ -14,7 +14,9 @@ src/providers/
 ├── validity.rs         # motor declarativo de validity_rule
 ├── ve/
 │   ├── mod.rs
-│   └── bcv.rs          # BCV (Banco Central de Venezuela)
+│   ├── bcv.rs          # BCV (Banco Central de Venezuela)
+│   ├── binance_p2p.rs  # Binance P2P USDT/VES — dólar paralelo (spec 15)
+│   └── promedio.rs     # agregador BCV + Binance (spec 15)
 ├── ar/
 │   ├── mod.rs
 │   └── bcra.rs         # BCRA (Banco Central de la República Argentina)
@@ -231,9 +233,19 @@ impl ExchangeProvider for BcvProvider {
 }
 ```
 
+## Providers registrados
+
+| Code | Kind | País | Publica | Spec |
+|---|---|---|---|---|
+| `ve_bcv` | `central_bank` | VE | USD, EUR, CNY, RUB, TRY vs VES | [13](13-domain-rules.md) |
+| `ve_binance_p2p` | `p2p` | VE | USDT/VES en `buy` y `sell` (dólar paralelo) | [15](15-provider-binance-p2p.md) |
+| `ve_dolar_promedio` | `aggregator` | VE | USD/VES = media de BCV + Binance `buy` | [15](15-provider-binance-p2p.md) |
+
 ## Convenciones
 
 - **Codes:** `{country_iso2_lower}_{provider_short}`. Ej: `ve_bcv`, `ar_bcra`, `co_banrep`, `mx_banxico`.
+- **Providers con libro de órdenes** (`kind = 'p2p'`, exchanges) devuelven **una `RawRate` por lado** — `trade_side = 'buy'` y `'sell'` — y **nunca los promedian entre sí**: el spread es un dato, no ruido. Los providers de fuente única (bancos centrales) usan `trade_side = 'mid'`. Ver [spec 02](02-database.md#4-rates) y [spec 15](15-provider-binance-p2p.md).
+- **Providers agregadores** (`kind = 'aggregator'`) **deben** poblar `contributing_sources` con las fuentes y los `rates_id` que alimentaron el cálculo, para que el resultado sea auditable y reproducible.
 - Un provider **NO** decide si publica — sólo expone `fetch()`. La lógica de "es horario de fetch" la maneja el scheduler.
 - Un provider **NO** persiste — devuelve `Vec<RawRate>`. La capa de servicio decide qué hacer con los datos.
 - Un provider **NO** maneja cache — eso es transversal.

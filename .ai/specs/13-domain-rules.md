@@ -92,6 +92,8 @@ Tasa vale desde `published_at` hasta la próxima publicación. Default si no hay
 {"type": "immediate", "timezone": "UTC"}
 ```
 
+Es también la regla correcta para **mercados continuos 24/7 muestreados por polling** (P2P, exchanges): no existe "horario de publicación", cada lectura supersede a la anterior. Ver [§ Venezuela Binance P2P](#venezuela-binance-p2p-usdt) y la nota de contraste en [`intraday`](#intraday).
+
 ### `next_business_day`
 
 Tasa publicada hoy vale el siguiente día hábil. Útil para BCR Costa Rica.
@@ -114,8 +116,14 @@ El caso VE. Múltiples ventanas posibles según el día/hora de publicación.
 
 Múltiples publicaciones intra-día en días hábiles. Caso histórico de los referentes
 parallel-market venezolanos (Dólar Paralelo, Dólar Today) que publicaban 9am y 5pm
-de lunes a viernes excluyendo feriados. Modelo aplicable a casas de cambio, agregadores
-P2P u otros providers que reporten varias veces al día.
+de lunes a viernes excluyendo feriados. Modelo aplicable a casas de cambio u otros
+providers que reporten en **horarios discretos y conocidos**.
+
+> **No usar `intraday` para mercados continuos.** La regla asume slots discretos
+> (`publish_times`) y días hábiles. Una fuente 24/7 muestreada por polling —Binance P2P,
+> cualquier exchange— no tiene horario de publicación: modelarla acá obligaría a inventar
+> 48 slots artificiales y `business_days` de 7 días. Para esos casos la regla correcta es
+> [`immediate`](#immediate).
 
 ```json
 {
@@ -299,6 +307,25 @@ cualquier provider futuro con el mismo patrón.
   "holiday_behavior": "skip"
 }
 ```
+
+### Venezuela Binance P2P (USDT)
+
+Dólar paralelo **actual**. A diferencia del Dólar Paralelo histórico de arriba, Binance P2P
+es un **mercado continuo 24/7 sin horario de publicación**: se muestrea por polling cada
+30 minutos y cada lectura supersede a la anterior. Por eso la regla es `immediate` y **no**
+`intraday` — no hay slots que declarar, ni días hábiles, ni feriados que aplicar (el mercado
+opera igual el 1 de enero).
+
+```json
+{
+  "type": "immediate",
+  "timezone": "America/Caracas"
+}
+```
+
+`valid_from = published_at`; `valid_until = NULL` hasta la siguiente publicación. Se emiten
+dos series independientes por `trade_side` (`buy` / `sell`) que **nunca se promedian entre sí**.
+Detalle completo en [spec 15](15-provider-binance-p2p.md).
 
 ### Argentina BCRA
 

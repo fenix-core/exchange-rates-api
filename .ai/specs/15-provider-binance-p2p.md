@@ -1,0 +1,351 @@
+# Spec 15 — Provider Binance P2P (USDT) + agregador Dólar Promedio
+
+> **Origen del conocimiento.** El endpoint, el payload y el algoritmo documentados acá son **hechos sobre una API pública de terceros** (Binance), verificados de forma independiente. No se copió ni tradujo código de terceros: cualquier implementación se escribe desde esta especificación. Ver [Anexo A](#anexo-a--procedencia-y-licencia).
+
+## Motivación
+
+El BCV publica la tasa **oficial**. El mercado real venezolano opera contra el **dólar paralelo**, cuyo proxy más líquido y consultable es el precio del **USDT** en el P2P de Binance. Sin esa serie, la API cuenta la mitad de la historia.
+
+Este spec define:
+
+1. Un provider `ve_binance_p2p` (`kind = 'p2p'`) que publica **USDT/VES** en sus dos lados (`buy` / `sell`).
+2. Un provider agregador `ve_dolar_promedio` (`kind = 'aggregator'`) que promedia oficial + paralelo.
+3. Los cambios de esquema que ambos requieren.
+
+---
+
+## 1. Fuente upstream
+
+```
+POST https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search
+Content-Type: application/json
+```
+
+Es la misma API que alimenta la pantalla pública de P2P de Binance. No requiere API key ni autenticación.
+
+### Payload
+
+16 campos. Solo **5 son variables**; el resto son constantes que definen el universo de anuncios consultado.
+
+```json
+{
+  "fiat": "VES",
+  "page": 1,
+  "rows": 20,
+  "tradeType": "BUY",
+  "asset": "USDT",
+  "transAmount": "100",
+  "countries": [],
+  "proMerchantAds": false,
+  "shieldMerchantAds": false,
+  "filterType": "tradable",
+  "periods": [],
+  "additionalKycVerifyFilter": 0,
+  "publisherType": null,
+  "payTypes": [],
+  "classifies": ["mass", "profession", "fiat_trade"],
+  "tradedWith": false,
+  "followed": false
+}
+```
+
+| Campo | Valor | Semántica |
+|---|---|---|
+| `fiat` | variable | Moneda local. `VES` para Venezuela. |
+| `asset` | variable | Cripto. `USDT` (el enum admite también `USDC`, `DAI`). |
+| `tradeType` | variable | `BUY` \| `SELL`. Ver [§3](#3-buy-vs-sell). |
+| `rows` | variable, **máx 20** | Límite duro de la API. Pedir más devuelve error. |
+| `page` | `1` | **No se pagina.** Solo interesa el top del libro. |
+| `transAmount` | `"100"` | Monto de referencia en `fiat`. **Filtra anuncios no operables** para un usuario típico. String, no número. |
+| `filterType` | `"tradable"` | Solo anuncios con stock y dentro de horario. Filtro de calidad server-side. |
+| `publisherType` | `null` | No discrimina merchant vs usuario común. |
+| `payTypes` | `[]` | Todos los métodos de pago (Pago Móvil, Banesco, Zelle…). |
+| `countries` | `[]` | Sin filtro geográfico. |
+| `classifies` | `["mass","profession","fiat_trade"]` | Las 3 clases de anuncio = universo completo. |
+| `proMerchantAds` / `shieldMerchantAds` | `false` | No restringe a merchants Pro/Shield. |
+| `additionalKycVerifyFilter` | `0` | Sin filtro KYC adicional. |
+| `periods` / `tradedWith` / `followed` | `[]` / `false` / `false` | Sin filtros de antigüedad ni relación previa. |
+
+> **`transAmount` es obligatorio en nuestra implementación.** Omitirlo (como hacen implementaciones ingenuas) mete en la muestra anuncios con mínimos irreales — p. ej. mínimo 50.000 VES — que ningún usuario común puede tomar, sesgando el promedio al alza. Es el parámetro de mayor impacto sobre la calidad del dato.
+
+### Respuesta
+
+```jsonc
+{
+  "code": "000000",          // "000000" = OK. Cualquier otro valor ⇒ tratar como fallo.
+  "data": [
+    {
+      "adv": {
+        "price": "347.16",                 // string — el dato que nos interesa
+        "minSingleTransAmount": "1000.00",
+        "maxSingleTransAmount": "50000.00",
+        "tradableQuantity": "820.44"
+      },
+      "advertiser": { "userType": "merchant", "monthFinishRate": 0.98 }
+    }
+    // … hasta `rows` elementos, ya ordenados por mejor precio
+  ]
+}
+```
+
+Binance devuelve los anuncios **ya ordenados** por mejor precio. Aun así, el cálculo no depende del orden.
+
+### Headers y resiliencia
+
+| Aspecto | Decisión |
+|---|---|
+| `User-Agent` | **De navegador**, no el default del cliente HTTP. Binance tolera clientes genéricos hoy, pero es frágil. |
+| `Content-Type` | `application/json` |
+| Timeout | 15 s |
+| Conexión | Cliente `reqwest` reutilizado (keep-alive) |
+| `429 Too Many Requests` | ⇒ `ProviderError::RateLimited { retry_after_s }`, respetando el header `Retry-After` si viene |
+| `403 Forbidden` | ⇒ `ProviderError::SchemaChanged` (bloqueo WAF, no rate-limit — requiere intervención, no reintento ciego) |
+| Body no-JSON | ⇒ `ProviderError::Parse` (típicamente Binance devolvió una página HTML de bloqueo) |
+| `code != "000000"` o `data` vacío | ⇒ `ProviderError::NotFound` |
+
+El backoff exponencial con jitter y la auditoría por intento **ya existen** en [`src/scheduler/job.rs`](../../src/scheduler/job.rs) y en la tabla `rate_fetch_attempts`; el provider no los reimplementa, solo devuelve el `ProviderError` correcto para que el scheduler decida.
+
+---
+
+## 2. Algoritmo de precio
+
+```
+fetch(fiat, asset, trade_type) -> RawRate:
+    body     = payload(fiat, asset, trade_type, rows = 20, trans_amount = "100")
+    response = POST(endpoint, body)                    // 15 s timeout
+
+    if response.code != "000000" or response.data is empty:
+        return Err(NotFound)
+
+    prices: Vec<Decimal> = response.data
+        .map(|adv| Decimal::from_str(adv.adv.price))   // string -> Decimal, NUNCA f64
+        .collect()
+
+    average = sum(prices) / len(prices)
+    median  = median_of(prices)
+
+    rate = average        // valor canónico publicado
+    // `median` viaja en `raw` y se expone en la respuesta de la API
+```
+
+### Reglas de cálculo
+
+- **`rust_decimal::Decimal` en todo el flujo** — parseo, suma, división y persistencia (`NUMERIC(28,12)`). Nunca `f64` ([ADR 0002](../decisions/0002-decimal-precision.md)). El precio viene como **string** en el JSON de Binance, así que se parsea directo a `Decimal` sin pasar por punto flotante.
+- **Mediana sobre lista par:** con `rows = 20` la mediana **promedia los dos elementos centrales** (posiciones 10 y 11 tras ordenar). No usar `sorted[n / 2]`.
+- **Sin filtrado de outliers** en v1. La media del top-20 es sensible a anuncios extremos; por eso se publica **también la mediana**, que es robusta, y se deja al consumidor elegir. Recortar percentiles queda como mejora futura evaluable con datos reales.
+- **Sin deduplicar por anunciante** en v1: un merchant con varios anuncios pesa varias veces. Documentado como limitación conocida.
+- El resultado es un **promedio del top-20 del libro**, no el mejor precio. Típicamente queda 1-3 % por encima del primer anuncio en el lado `BUY`.
+
+### `source_hash`
+
+Hash sobre la lista de precios ordenada + `trade_side`. Permite que el scheduler detecte "no cambió" (`ProviderError::NoChange`) y evite filas redundantes, igual que el resto de providers.
+
+---
+
+## 3. BUY vs SELL
+
+`tradeType` es la **perspectiva del usuario que navega**, no la del anunciante.
+
+| `tradeType` | Qué ves | Lado | Significado en Venezuela |
+|---|---|---|---|
+| `BUY` | Anuncios donde **comprás USDT** pagando VES | *ask* (más alto) | Es lo que coloquialmente se llama "el Binance" / el dólar paralelo. **Referencia principal.** |
+| `SELL` | Anuncios donde **vendés USDT** por VES | *bid* (más bajo) | Lado de venta |
+
+- Se hacen **dos fetches independientes** por ciclo (uno por lado).
+- Se persisten **dos filas separadas**, distinguidas por `trade_side`.
+- **Nunca se promedian entre sí.** `BUY − SELL` es el *spread* del mercado paralelo (típicamente 0,5-2 % en VES) y es un dato en sí mismo, no ruido a suavizar.
+
+---
+
+## 4. Provider `ve_binance_p2p`
+
+### Fila en `providers`
+
+```sql
+INSERT INTO providers (
+    code, name, description,
+    countries_id, kind, base_currencies_id,
+    base_url, schedule_cron,
+    retry_policy, validity_rule
+)
+VALUES (
+    've_binance_p2p',
+    'Binance P2P (USDT/VES)',
+    'Precio del USDT en el mercado P2P de Binance para Venezuela. Referencia del dólar paralelo.',
+    (SELECT countries_id FROM countries WHERE code = 'VE'),
+    'p2p'::provider_kind,
+    (SELECT currencies_id FROM currencies WHERE code = 'VES'),
+    'https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search',
+    '0 */30 * * * *',                                    -- cada 30 min (cron de 6 campos)
+    '{"max_attempts":4,"base_delay_s":30,"max_delay_s":600,"jitter":true}'::jsonb,
+    '{
+        "type": "immediate",
+        "timezone": "America/Caracas"
+    }'::jsonb
+);
+```
+
+> **`schedule_cron` es de 6 campos** (`seg min hora dom mes dow`) porque lo consume `tokio-cron-scheduler`. El BCV usa `'0 0 16 * * MON-FRI'`; cada 30 minutos es `'0 */30 * * * *'`.
+
+### Por qué `validity_rule = immediate` y no `intraday`
+
+`intraday` modela fuentes que publican en **horarios discretos y conocidos** (`publish_times: ["09:00","17:00"]` + `business_days`) — el patrón Dólar Today.
+
+**Binance P2P es un mercado continuo 24/7 sin horario de publicación.** Cada poll supersede al anterior: `valid_from = published_at`, `valid_until = NULL` hasta que llegue la siguiente publicación — que es exactamente la semántica de `immediate` y del comentario de la columna `rates.valid_until` (*"NULL = until next publication"*).
+
+Forzar `intraday` obligaría a inventar 48 slots artificiales y `business_days` de 7 días para simular continuidad. Ver [spec 13](13-domain-rules.md).
+
+### Cache
+
+TTL alineado a la cadencia de poll (~30 min), sobre la capa existente en [`src/cache/`](../../src/cache/). A diferencia de implementaciones ingenuas que consultan Binance en **cada request entrante**, acá el request sirve siempre desde cache o DB; solo el scheduler toca la fuente. Esto es lo que evita el rate-limit bajo tráfico.
+
+---
+
+## 5. Provider agregador `ve_dolar_promedio`
+
+Media aritmética simple entre la tasa oficial y la paralela:
+
+```
+dolar_promedio = (ve_binance_p2p[USDT/VES, trade_side = 'buy'].rate + ve_bcv[USD/VES].rate) / 2
+```
+
+- **Sin ponderación.** Es el proxy que muchos comercios venezolanos usan para fijar precios: ni el oficial (inalcanzable) ni el paralelo puro.
+- `kind = 'aggregator'`, `base_currency = VES`, moneda publicada `USD`.
+- **`contributing_sources` (JSONB) es obligatorio** en cada fila generada — la columna existe justo para este caso. Registra las dos fuentes usadas y sus `rates_id`, de modo que el promedio sea auditable y reproducible:
+
+```json
+{
+  "formula": "arithmetic_mean",
+  "sources": [
+    {"provider_code": "ve_bcv",         "rates_id": 12345, "rate": "36.4250",  "trade_side": "mid"},
+    {"provider_code": "ve_binance_p2p", "rates_id": 12346, "rate": "347.1600", "trade_side": "buy"}
+  ]
+}
+```
+
+- Se recalcula cuando **cualquiera** de las dos fuentes publica. Si falta una de las dos, **no se publica** fila de promedio (no se inventa con un solo lado).
+- `validity_rule` = `immediate`.
+
+> El cross-rate fiat↔fiat vía USDT (`rate_f1→f2 = avg(USDT/f2, SELL) / avg(USDT/f1, BUY)`, no recíproco a propósito) queda **fuera de alcance** de este spec. Es una feature de remesas/arbitraje que requiere multi-fiat y se evaluará por separado.
+
+---
+
+## 6. Cambios de esquema
+
+### 6.1 `currencies.code` — bloqueador para USDT
+
+`code` es hoy `CHAR(3)`. **`USDT` tiene 4 caracteres y no entra** (tampoco `USDC`; `DAI` sí). El comentario de la columna ya anticipaba cripto (*"or crypto convention"*) pero el tipo no lo soporta.
+
+```sql
+ALTER TABLE currencies ALTER COLUMN code TYPE VARCHAR(10);
+
+INSERT INTO currencies (code, iso_numeric, name, symbol, decimals, is_crypto)
+VALUES ('USDT', NULL, 'Tether USD', '₮', 6, true)
+ON CONFLICT (code) DO NOTHING;
+```
+
+`iso_numeric` queda `NULL` (las cripto no tienen ISO 4217), `is_crypto = true`.
+
+### 6.2 `rates.trade_side` — dimensión bid/ask
+
+`rates` no distingue lado. Sin esa dimensión, BUY y SELL del mismo instante colisionan contra `UNIQUE (providers_id, currencies_id, published_at)`.
+
+```sql
+CREATE TYPE rates_trade_side AS ENUM ('mid', 'buy', 'sell');
+
+ALTER TABLE rates
+    ADD COLUMN trade_side rates_trade_side NOT NULL DEFAULT 'mid';
+```
+
+**Por qué `NOT NULL DEFAULT 'mid'` y no nullable:** en PostgreSQL los `NULL` se consideran **distintos entre sí** dentro de un `UNIQUE`. Una columna nullable rompería la deduplicación de todos los providers existentes (permitiría filas duplicadas con `trade_side IS NULL`). Con `NOT NULL DEFAULT 'mid'` las filas actuales se backfillean solas y la semántica de dedup queda intacta.
+
+`'mid'` significa *tasa única, sin lado* — el caso del BCV y de cualquier banco central, que publica un valor y no un par bid/ask.
+
+Hay que **reemplazar la constraint y ampliar los índices**:
+
+```sql
+ALTER TABLE rates DROP CONSTRAINT rates_providers_id_currencies_id_published_at_key;
+ALTER TABLE rates ADD CONSTRAINT rates_provider_currency_published_side_key
+    UNIQUE (providers_id, currencies_id, published_at, trade_side);
+
+DROP INDEX idx_rates_lookup;
+CREATE INDEX idx_rates_lookup ON rates(providers_id, currencies_id, trade_side, valid_from DESC)
+    WHERE is_active;
+
+DROP INDEX idx_rates_history;
+CREATE INDEX idx_rates_history ON rates(providers_id, currencies_id, trade_side, published_at DESC);
+```
+
+### 6.3 Seeds
+
+- `provider_currencies`: `ve_binance_p2p` → `USDT`; `ve_dolar_promedio` → `USD`.
+- Filas de `providers` de [§4](#4-provider-ve_binance_p2p) y [§5](#5-provider-agregador-ve_dolar_promedio).
+
+---
+
+## 7. Endpoints
+
+Consistentes con [spec 04](04-rest-api.md). `trade_side` es query param opcional; por defecto `buy` en providers P2P (el lado de referencia) y `mid` en el resto.
+
+| Método | Path | Notas |
+|---|---|---|
+| `GET` | `/v1/ve/binance/usdt` | Último USDT/VES. `?trade_side=buy\|sell` (default `buy`) |
+| `GET` | `/v1/ve/binance/usdt/history` | Histórico, con rango + paginación estándar |
+| `GET` | `/v1/ve/promedio/usd` | Dólar promedio (BCV + Binance) |
+
+Forma de la respuesta (extiende el `RateResponse` existente):
+
+```jsonc
+{
+  "provider": "ve_binance_p2p",
+  "currency": "USDT",
+  "base_currency": "VES",
+  "trade_side": "buy",
+  "rate": "347.162500000000",        // string SIEMPRE (ADR 0002)
+  "median_rate": "347.010000000000", // específico de providers P2P
+  "sample_size": 20,
+  "published_at": "2026-07-20T13:30:00Z",
+  "valid_from": "2026-07-20T13:30:00Z",
+  "valid_until": null
+}
+```
+
+### Contrato de historial — dos anti-patrones a evitar
+
+1. **Filtros de rango independientes.** `start_date` y `end_date` se aplican **por separado**; pasar solo uno filtra por ese extremo. (Ignorar ambos cuando falta uno es silenciosamente incorrecto.)
+2. **Rango vacío ⇒ `200` con lista vacía**, nunca `404`. Un `404` significa "el recurso no existe", no "no hay datos en ese rango".
+
+Además, la respuesta paginada debe incluir `skip`/`limit` además del total, para que el cliente pueda paginar sin recordar sus propios parámetros.
+
+---
+
+## 8. Limitaciones conocidas (v1)
+
+| Limitación | Impacto | Mitigación futura |
+|---|---|---|
+| Sin recorte de outliers | La media es sensible a anuncios extremos | Se publica también la mediana; evaluar recorte de percentiles con datos reales |
+| Sin deduplicar por anunciante | Un merchant con N anuncios pesa N veces | Agrupar por `advertiser` antes de promediar |
+| `transAmount` fijo en `"100"` | El precio refleja una operación de ese tamaño | Parametrizar por tier de monto |
+| Solo `page = 1` (top 20) | No refleja profundidad del libro | Suficiente como referencia de precio; paginar sería otro producto |
+| Dependencia de una API no documentada | Binance puede cambiarla o bloquearla sin aviso | `SchemaChanged` explícito + alerta; el histórico persistido no se pierde |
+
+---
+
+## Anexo A — Procedencia y licencia
+
+El conocimiento de esta spec (endpoint, forma del payload, semántica de `tradeType`, comportamiento de la API) proviene de **observación de una API pública de terceros**, que no es material protegible por derecho de autor de ningún tercero.
+
+Existe una implementación pública previa del mismo dominio (`binance-bcv-dolar`, **GPLv3**) que sirvió para *identificar* la existencia del endpoint. **No se copió ni tradujo código de ese proyecto**, y no debe hacerse: una traducción línea por línea constituiría obra derivada y arrastraría GPLv3 a este repositorio, que es propietario y distribuye artefactos (imágenes GHCR/Docker Hub, plugins, app móvil) — lo que activaría las obligaciones de copyleft.
+
+**Regla operativa: cualquier implementación se escribe desde esta especificación**, no leyendo código GPL.
+
+---
+
+## Referencias
+
+- [ADR 0002 — Decimal precision](../decisions/0002-decimal-precision.md) — `Decimal` obligatorio, serializar como string
+- [ADR 0003 — Validity rule JSONB](../decisions/0003-validity-rule-jsonb.md) — reglas declarativas
+- [ADR 0006 — Table convention](../decisions/0006-table-convention.md)
+- [Spec 06 — Providers](06-providers.md) — trait `ExchangeProvider`
+- [Spec 13 — Domain rules](13-domain-rules.md) — motor de validez
+- [Playbook — new provider](../playbooks/new-provider.md)

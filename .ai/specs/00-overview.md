@@ -20,6 +20,7 @@ Esta carpeta contiene las **especificaciones técnicas** del proyecto: cómo imp
 | 12 | [observability.md](12-observability.md) | tracing, OpenTelemetry, métricas, logging |
 | 13 | [domain-rules.md](13-domain-rules.md) | Regla VE jueves/viernes, holidays, validity windows |
 | 14 | [infrastructure.md](14-infrastructure.md) | Docker Compose, Traefik, deploy zero-downtime, Cloudflare DNS |
+| 15 | [provider-binance-p2p.md](15-provider-binance-p2p.md) | Binance P2P (USDT/VES, dólar paralelo), `trade_side`, agregador Dólar Promedio |
 
 ## Cómo se relacionan
 
