@@ -107,4 +107,5 @@ Reglas que aplican a cualquier sesión/agente IA en este repo (Claude Code, Curs
 - Proxy 2-capas: **nginx-proxy-manager al borde** (TLS + subdominios) + **Traefik interno per-stack** (balanceo de réplicas). Supersede Traefik-único de ADR 0008 ([ADR 0010](decisions/0010-proxy-two-tier.md))
 - Convenciones PR + ramas: Gitflow simplificado + Conventional Commits + título repetido en body. IA presenta en orden: **≥3 títulos** → **body** → **≥3 ramas al final**, cada opción en su propio bloque de código ([ADR 0011](decisions/0011-pr-and-branch-conventions.md))
 - Convenciones de código: inglés en código + comentarios, docs en español, naming descriptivo, README mínimo ([ADR 0009](decisions/0009-code-conventions.md))
+- Licencia: **BUSL-1.1** (source-available, **no** OSI). Change License Apache-2.0, Change Date 2030-07-20, Additional Use Grant no-competitivo. **Prohibido incorporar código GPL/AGPL** — es incompatible ([ADR 0012](decisions/0012-license-busl.md))
 - Skills externos: instalar con `npx skills add`, viven en `.agents/skills/` — catálogo recomendado en [`skills.md`](skills.md)

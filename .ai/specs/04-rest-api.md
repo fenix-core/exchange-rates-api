@@ -349,7 +349,9 @@ use utoipa_axum::routes;
         version = env!("CARGO_PKG_VERSION"),
         description = "API multi-país de tasas de cambio con histórico, alertas y suscripciones.",
         contact(name = "Soporte", email = "soporte@dolaraldia.com"),
-        license(name = "Apache-2.0", url = "https://apache.org/licenses/LICENSE-2.0"),
+        // Licencia publicada en el OpenAPI / Swagger. Mantener sincronizada con
+        // `Cargo.toml` y `LICENSE` — ver ADR 0012.
+        license(name = "BUSL-1.1", url = "https://spdx.org/licenses/BUSL-1.1.html"),
     ),
     servers(
         (url = "https://api.dolaraldia.com", description = "Producción"),
