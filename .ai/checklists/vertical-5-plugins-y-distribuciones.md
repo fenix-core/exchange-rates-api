@@ -3,6 +3,12 @@
 > Vista por dominio. Los checkboxes canónicos viven en los archivos de fase enlazados.
 > Índice: [`../checklist-vertical.md`](../checklist-vertical.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0% | 🔲 |
+<!-- resumen-totales:end -->
+
 ## Alcance
 
 Canales de distribución B2B: tarifa Developer (revendedor que emite subkeys a sus clientes con scope geográfico), plugins Shopify y PrestaShop (cobro one-time o subscription en el marketplace, sin auth-by-user), licensed_keys con billing agregado, scope geográfico por subkey, revocación con propagación rápida.

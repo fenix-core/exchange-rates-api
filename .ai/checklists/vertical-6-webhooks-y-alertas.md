@@ -3,6 +3,12 @@
 > Vista por dominio. Los checkboxes canónicos viven en los archivos de fase enlazados.
 > Índice: [`../checklist-vertical.md`](../checklist-vertical.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0% | 🔲 |
+<!-- resumen-totales:end -->
+
 ## Alcance
 
 Webhooks **salientes** desde la API hacia clientes (no confundir con webhooks de billing entrantes — esos viven en Vertical 4), suscripciones a eventos del sistema (`rate.updated`, `rate.threshold_crossed`, `provider.fetch_failed`), firma HMAC-SHA256, worker de entrega con backoff exponencial + dead-letter, alert_rules con condiciones JSONB (cross_above, abs_change_pct, etc.).

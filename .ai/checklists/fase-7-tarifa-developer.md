@@ -5,6 +5,12 @@
 
 **Specs:** [10-billing](../specs/10-billing.md) sección "Developer License".
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 10 | 0 | 10 | 0% | 🔲 Por iniciar |
+<!-- resumen-totales:end -->
+
 - [ ] [P0/C2] Migration: developer_licenses, licensed_keys
 - [ ] [P0/C1] Config global `min_licenses_for_developer_tier` (env var o settings table, default 3 o 5)
 - [ ] [P0/C3] Lógica de qualification: usuario con >= N licencias activas → unlock Developer pricing

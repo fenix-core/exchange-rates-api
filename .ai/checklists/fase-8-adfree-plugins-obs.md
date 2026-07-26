@@ -5,6 +5,12 @@
 
 > Mezcla varias features. Priorizar según demanda.
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 22 | 0 | 22 | 0% | 🔲 Por iniciar |
+<!-- resumen-totales:end -->
+
 ## Sub-tarea 8.1 — App ad-free (mobile)
 
 - [ ] [P1/C3] IAP Flutter (one-time $1.99 o $0.99/mo)

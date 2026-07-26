@@ -5,6 +5,12 @@
 
 > Stack: Next.js o Leptos. Repo nuevo `exchange-rates-web`. Hosting: Cloudflare Pages (free tier).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 12 | 0 | 12 | 0% | 🔲 Por iniciar |
+<!-- resumen-totales:end -->
+
 - [ ] [P0/C2] Crear repo `exchange-rates-web` + estructura inicial
 - [ ] [P0/C3] Decisión Next.js vs Leptos (ADR en el repo nuevo, valida assumption "Rust full-stack")
 - [ ] [P0/C3] Landing page con SEO básico (OG tags, sitemap, schema.org)

@@ -3,6 +3,12 @@
 > Vista por dominio. Los checkboxes canónicos viven en los archivos de fase enlazados.
 > Índice: [`../checklist-vertical.md`](../checklist-vertical.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0% | 🔲 |
+<!-- resumen-totales:end -->
+
 ## Alcance
 
 Front-ends que consumen la API pública: web (Next.js o Leptos — repo separado `exchange-rates-web`), mobile app (Flutter — repo separado `exchange-rates-mobile`), widgets embebibles en sitios de terceros vía `<iframe>` / `<script>`, monetización por ads en ambos (AdSense web, AdMob mobile), opción ad-free vía IAP.

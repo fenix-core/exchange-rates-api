@@ -3,6 +3,12 @@
 > Canonical de tareas de esta fase. Convenciones P/C y criterios viven en [`../checklist.md`](../checklist.md).
 > Vista por dominio: [`../checklist-vertical.md`](../checklist-vertical.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 79 | 40 | 39 | 51% | 🟡 En progreso |
+<!-- resumen-totales:end -->
+
 ## Tarea 1.0 — Migración Actix → Axum [DONE ✅ 2026-05-03]
 
 - [x] [P0/C1] Update Cargo.toml deps (axum 0.8, tower, tower-http, tracing, thiserror, anyhow)

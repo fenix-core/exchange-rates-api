@@ -3,6 +3,12 @@
 > Vista por dominio. Los checkboxes canónicos viven en los archivos de fase enlazados.
 > Índice: [`../checklist-vertical.md`](../checklist-vertical.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0% | 🟡 En curso |
+<!-- resumen-totales:end -->
+
 ## Alcance
 
 Infraestructura "fría/caliente" alrededor de los rates: cache (in-memory por default, Redis opcional vía `CACHE_IS_EXTERNAL=Y`), scheduler de fetches periódicos (jueves/viernes BCV, intraday otros), motor declarativo de `validity_rule`, e importador histórico bulk (CSV/TSV/PSV/TXT).

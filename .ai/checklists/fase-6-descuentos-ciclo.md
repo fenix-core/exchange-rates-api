@@ -5,6 +5,12 @@
 
 **Doc:** [`../context/financial-projections.md`](../context/financial-projections.md) sección pricing por ciclo.
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 7 | 0 | 7 | 0% | 🔲 Por iniciar |
+<!-- resumen-totales:end -->
+
 - [ ] [P0/C1] Migration: add `billing_cycle` ENUM (`monthly`, `quarterly`, `semiannual`, `annual`) to subscriptions
 - [ ] [P0/C2] Configurar 4 price IDs en Stripe (uno por ciclo) + en MercadoPago
 - [ ] [P0/C2] Lógica de descuento en checkout: mensual 0%, trim 10%, sem 15%, anual 20%
