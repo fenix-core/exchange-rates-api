@@ -3,6 +3,12 @@
 > Vista por dominio. Los checkboxes canónicos viven en los archivos de fase enlazados.
 > Índice: [`../checklist-vertical.md`](../checklist-vertical.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0% | 🔲 |
+<!-- resumen-totales:end -->
+
 ## Alcance
 
 Planes de pago (Free / Pro flat / Developer), suscripciones, integración con procesadores de pago (Stripe + MercadoPago), webhooks de billing entrantes (no confundir con Vertical 6), ciclos de facturación (mensual / trimestral / semestral / anual con descuentos), grace periods + downgrade automático.

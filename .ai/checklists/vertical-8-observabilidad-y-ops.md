@@ -3,6 +3,12 @@
 > Vista por dominio. Los checkboxes canónicos viven en los archivos de fase enlazados.
 > Índice: [`../checklist-vertical.md`](../checklist-vertical.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0% | 🟡 Parcial |
+<!-- resumen-totales:end -->
+
 ## Alcance
 
 Instrumentación (OpenTelemetry + tracing-opentelemetry), métricas Prometheus (`axum-prometheus` + custom), stack de observabilidad self-hosted (Grafana + Loki + Tempo), health endpoints, status page pública (Upptime), Swagger UI (`utoipa` + `utoipa-axum`), load testing (k6), CI/CD, despliegue (Contabo VPS + Cloudflare + NPM + Traefik 2-capas), backups + DR.

@@ -3,6 +3,12 @@
 > Vista por dominio. Los checkboxes canónicos viven en los archivos de fase enlazados.
 > Índice: [`../checklist-vertical.md`](../checklist-vertical.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0% | 🟡 En curso |
+<!-- resumen-totales:end -->
+
 ## Alcance
 
 Capa de persistencia (PostgreSQL + sqlx) y abstracción de proveedores de tasas (trait `ExchangeProvider` + registry). Cubre desde el schema base hasta el primer scraper (BCV) y los providers adicionales por país. Es el cimiento del sistema: sin esto, no hay data para servir, cachear ni mostrar.

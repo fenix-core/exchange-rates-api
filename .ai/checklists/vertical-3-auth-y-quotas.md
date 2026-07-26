@@ -3,6 +3,12 @@
 > Vista por dominio. Los checkboxes canónicos viven en los archivos de fase enlazados.
 > Índice: [`../checklist-vertical.md`](../checklist-vertical.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0% | 🔲 Por iniciar |
+<!-- resumen-totales:end -->
+
 ## Alcance
 
 Sistema de identidad y control de acceso: JWT (acceso 15min + refresh 30d), API keys con prefix/hash SHA-256, scopes, rate limiting global pre-auth + quotas por plan (Redis INCR), middleware `quota_guard`, endpoints de signup/login/me/keys.

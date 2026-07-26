@@ -5,6 +5,12 @@
 
 **Specs:** [10-billing](../specs/10-billing.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 11 | 0 | 11 | 0% | 🔲 Por iniciar |
+<!-- resumen-totales:end -->
+
 - [ ] [P0/C1] Add deps: stripe-rust (oficial o async-stripe), hmac, sha2
 - [ ] [P0/C2] Migration: subscriptions table
 - [ ] [P0/C2] Seed: plan `pro` (precio único, ej. $5/mo flat fair-use)

@@ -5,6 +5,12 @@
 
 **Specs:** [09-auth](../specs/09-auth.md), [04-rest-api](../specs/04-rest-api.md). Playbook: [new-endpoint](../playbooks/new-endpoint.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 17 | 0 | 17 | 0% | 🔲 Por iniciar |
+<!-- resumen-totales:end -->
+
 - [ ] [P0/C1] Add deps: jsonwebtoken, argon2, axum-extra (TypedHeader for Authorization)
 - [ ] [P0/C2] Migration: users, plans (con solo Free inicial), api_keys, usage_counters
 - [ ] [P0/C3] Create `src/auth/jwt.rs` — issue + verify access tokens (15min)

@@ -42,18 +42,18 @@ Cada subtarea lleva `[P/C]` donde:
 
 ## Resumen ejecutivo
 
-| Fase | Foco | Archivo | Subtareas | Done | Pending | Estimado |
-|---|---|---|---|---|---|---|
-| **1** | API libre funcional | [`fase-1-free-functional-api`](checklists/fase-1-free-functional-api.md) | 62 | 40 | 22 | 8-12 semanas |
-| **2** | Web frontend + ads | [`fase-2-web-frontend-ads`](checklists/fase-2-web-frontend-ads.md) | 12 | 0 | 12 | 4-6 semanas |
-| **3** | Mobile app + ads | [`fase-3-mobile-app-ads`](checklists/fase-3-mobile-app-ads.md) | 13 | 0 | 13 | 4-6 semanas |
-| **4** | Auth + límites | [`fase-4-auth-limites`](checklists/fase-4-auth-limites.md) | 17 | 0 | 17 | 4-6 semanas |
-| **5** | Plan Pro flat | [`fase-5-plan-pro-flat`](checklists/fase-5-plan-pro-flat.md) | 11 | 0 | 11 | 2-4 semanas |
-| **6** | Descuentos por ciclo | [`fase-6-descuentos-ciclo`](checklists/fase-6-descuentos-ciclo.md) | 7 | 0 | 7 | 1-2 semanas |
-| **7** | Tarifa Developer | [`fase-7-tarifa-developer`](checklists/fase-7-tarifa-developer.md) | 10 | 0 | 10 | 3-4 semanas |
-| **8** | Ad-free + plugins + obs | [`fase-8-adfree-plugins-obs`](checklists/fase-8-adfree-plugins-obs.md) | 22 | 0 | 22 | 6-8 semanas |
-| **Trans.** | CI/CD, Deploy, Doc, Compliance, Wishlist | [`cross-cutting`](checklists/cross-cutting.md) | 37 | 6 | 31 | continuo |
-| **TOTAL** | | | **191** | **46** | **145** | **32-48 semanas** |
+| Fase | Foco | Archivo | Tareas | Hechas | Pendientes | % | Estimado | Estado |
+|---|---|---|---|---|---|---|---|---|
+| **1** | API libre funcional | [`fase-1-free-functional-api`](checklists/fase-1-free-functional-api.md) | 79 | 40 | 39 | 51% | 8-12 semanas | 🟡 En progreso |
+| **2** | Web frontend + ads | [`fase-2-web-frontend-ads`](checklists/fase-2-web-frontend-ads.md) | 12 | 0 | 12 | 0% | 4-6 semanas | 🔲 Por iniciar |
+| **3** | Mobile app + ads | [`fase-3-mobile-app-ads`](checklists/fase-3-mobile-app-ads.md) | 13 | 0 | 13 | 0% | 4-6 semanas | 🔲 Por iniciar |
+| **4** | Auth + límites | [`fase-4-auth-limites`](checklists/fase-4-auth-limites.md) | 17 | 0 | 17 | 0% | 4-6 semanas | 🔲 Por iniciar |
+| **5** | Plan Pro flat | [`fase-5-plan-pro-flat`](checklists/fase-5-plan-pro-flat.md) | 11 | 0 | 11 | 0% | 2-4 semanas | 🔲 Por iniciar |
+| **6** | Descuentos por ciclo | [`fase-6-descuentos-ciclo`](checklists/fase-6-descuentos-ciclo.md) | 7 | 0 | 7 | 0% | 1-2 semanas | 🔲 Por iniciar |
+| **7** | Tarifa Developer | [`fase-7-tarifa-developer`](checklists/fase-7-tarifa-developer.md) | 10 | 0 | 10 | 0% | 3-4 semanas | 🔲 Por iniciar |
+| **8** | Ad-free + plugins + obs | [`fase-8-adfree-plugins-obs`](checklists/fase-8-adfree-plugins-obs.md) | 22 | 0 | 22 | 0% | 6-8 semanas | 🔲 Por iniciar |
+| **Trans.** | CI/CD, Deploy, Doc, Compliance, Wishlist | [`cross-cutting`](checklists/cross-cutting.md) | 37 | 6 | 31 | 16% | continuo | 🔴 Pendiente |
+| **TOTAL** | | | **208** | **46** | **162** | **22%** | **32-48 semanas** | **🟡 En progreso** |
 
 > Estimados asumen ~20 hrs/semana de dev. Pueden bajar 30-50% con dedicación full-time, o subir 50-100% con interrupciones frecuentes.
 

@@ -3,6 +3,12 @@
 > Canonical de tareas que no pertenecen a una fase específica del roadmap. Convenciones P/C y criterios viven en [`../checklist.md`](../checklist.md).
 > Vista por dominio: [`../checklist-vertical.md`](../checklist-vertical.md).
 
+<!-- resumen-totales:start -->
+| Tareas | Hechas | Pendientes | % avance | Estado |
+|---|---|---|---|---|
+| 37 | 6 | 31 | 16% | 🔴 Pendiente |
+<!-- resumen-totales:end -->
+
 ## CI/CD
 
 - [ ] [P1/C2] GitHub Actions: `cargo test`, `cargo clippy`, `cargo fmt --check`
