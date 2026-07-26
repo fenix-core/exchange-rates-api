@@ -123,7 +123,7 @@ Cuando un mismo nombre aparece en múltiples repos:
 | **Especialización** | Descartar las que sean para otro stack (ej. `web-scraping-python` no sirve si scrapeás con Rust) |
 | **Mantenimiento** | Fecha del último commit en GitHub |
 | **Scope** | Preferir granular sobre monolítica |
-| **License** | Compatible con el proyecto (Apache 2.0 actualmente) |
+| **License** | Compatible con el proyecto (BUSL-1.1 — ver [ADR 0012](decisions/0012-license-busl.md)). Descartar copyleft (GPL/AGPL): es incompatible con BUSL. |
 
 ## Mapeo skill → playbook → spec
 

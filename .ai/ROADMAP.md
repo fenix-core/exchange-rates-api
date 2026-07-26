@@ -401,7 +401,7 @@ Ver [ADR 0005](decisions/0005-framework-axum.md). Estado: handlers migrados, `ca
 8. **Mobile** — Flutter (time-to-market) vs nativo (widget homescreen rico) vs Tauri Mobile.
 9. **Mantenimiento de plugins PHP/JS** — repos en stack distinto. ¿Outsource o aprender?
 10. **Costos infra** — Hetzner/Contabo (~USD 20-40/mes) vs cloud managed (USD 200+).
-11. **Licencia OSS** — el repo tiene Apache 2.0. Si se monetiza, considerar BUSL o split (core OSS, cloud propietario).
+11. ~~**Licencia OSS** — el repo tiene Apache 2.0. Si se monetiza, considerar BUSL o split (core OSS, cloud propietario).~~ **RESUELTO 2026-07-20:** relicenciado a **BUSL-1.1** (Change License Apache-2.0, Change Date a 4 años, Additional Use Grant no-competitivo). Ver [ADR 0012](decisions/0012-license-busl.md).
 
 ---
 

@@ -186,4 +186,10 @@ Full OpenAPI / Swagger UI will be served at `/docs` once `utoipa` is wired (Phas
 
 ## License
 
-[Apache-2.0](./LICENCE).
+[Business Source License 1.1](./LICENSE) (BUSL-1.1) — **source-available, not an OSI-approved open source license.**
+
+- **Non-production use** (development, testing, evaluation, research) is always permitted.
+- **Production use** is permitted, except offering the software to third parties on a hosted or embedded basis as a commercial exchange-rate service that competes with the Licensor's offerings. See the *Additional Use Grant* in [`LICENSE`](./LICENSE).
+- On the **Change Date (2030-07-20)** this version converts to the **Change License**, [Apache-2.0](./LICENSE-APACHE). Each released version converts on its own date, at most four years after publication.
+
+Rationale in [ADR 0012](.ai/decisions/0012-license-busl.md). Releases published before this change remain under Apache-2.0.
