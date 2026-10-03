@@ -4,6 +4,7 @@ description = "A API RESTful for exchange rate queries"
 version = "0.1.0"
 edition = "2021"
 publish = false
+default-run = "exchange-rate-api"
 readme = "README.md"
 repository = "https://github.com/fenix-core/exchange-rate-api"
 # Business Source License 1.1 — source-available, not OSI-approved.
@@ -17,7 +18,7 @@ maintenance = { status = "actively-developed" }
 
 [dependencies]
 # Web framework: Axum 0.8 (migrated from actix-web — see .ai/decisions/0005-framework-axum.md)
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["trace", "cors", "request-id", "compression-full", "timeout"] }
 
@@ -64,7 +65,16 @@ tokio-cron-scheduler = "0.10"
 # Tokio runtime. The spec's implementation example uses `csv_async`; the
 # top-of-spec deps list mentioning the sync `csv` crate is internally
 # inconsistent — we follow the implementation.
-csv-async = "1.3"
+csv-async = { version = "1.3", features = ["tokio"] }
+tokio-stream = "0.1"
+
+# Native (per-provider) bulk formats — spec 08 "Native bulk formats". Central
+# banks publish their history as small spreadsheets or delimited dumps; the
+# declarative engine in `src/importer/native_parser.rs` loads them in memory.
+#   * `csv`      — sync delimited parsing of an in-memory buffer.
+#   * `calamine` — pure-Rust XLS/XLSX/ODS reader (MIT). BCV ships `.xls`.
+csv = "1.3"
+calamine = { version = "0.36", features = ["chrono"] }
 
 # Retry jitter in the scheduler job runner — randomises backoff delays so a
 # fleet of replicas does not synchronise on the same upstream after a failure.

@@ -13,161 +13,19 @@
 // The cluster must first be bootstrapped with `.github/ci/test-db-roles.sql`
 // (project roles + `search_path`). CI does this in the `integration` job.
 
-use std::collections::VecDeque;
-use std::str::FromStr;
-use std::sync::{Arc, Mutex};
-
-use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
-use serde_json::{json, Value as JsonValue};
+use serde_json::Value as JsonValue;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-use crate::app_state::AppState;
-use crate::cache::{Cache, InMemoryCache};
-use crate::providers::{
-	BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind,
-	ProviderMetadata, ProviderRegistry, RawRate, ScheduleHint,
-};
-use crate::repository::{currencies_repo, providers_repo, rates_repo};
+use crate::providers::ProviderError;
+use crate::repository::rates_repo;
 use crate::routes::build_router;
 use crate::scheduler::job::{run_fetch_with_retry, FetchRunOutcome};
 use crate::services::rate_service;
-
-const BCV: &str = "ve_bcv";
-const BCV_CURRENCIES: &[&str] = &["USD", "EUR", "CNY", "RUB", "TRY"];
-
-
-
-// =====================================================================
-// Fixtures
-// =====================================================================
-
-/// Provider double that replays a scripted sequence of fetch results and
-/// then reports `NotFound` forever.
-struct ScriptedProvider {
-	code:      &'static str,
-	responses: Mutex<VecDeque<Result<Vec<RawRate>, ProviderError>>>,
-}
-
-impl ScriptedProvider {
-	fn new(code: &'static str, responses: Vec<Result<Vec<RawRate>, ProviderError>>) -> Arc<Self> {
-		Arc::new(Self { code, responses: Mutex::new(responses.into()) })
-	}
-}
-
-#[async_trait]
-impl ExchangeProvider for ScriptedProvider {
-	fn metadata(&self) -> ProviderMetadata {
-		ProviderMetadata {
-			code:          self.code.to_string(),
-			name:          "Scripted test provider".to_string(),
-			country_code:  "VE".to_string(),
-			kind:          ProviderKind::CentralBank,
-			base_currency: "VES".to_string(),
-			base_url:      None,
-		}
-	}
-
-	fn supported_currencies(&self) -> Vec<CurrencyCode> {
-		BCV_CURRENCIES.iter().map(|code| code.to_string()).collect()
-	}
-
-	fn schedule_hint(&self) -> ScheduleHint {
-		ScheduleHint { cron: "0 0 16 * * MON-FRI".to_string(), timezone: "America/Caracas".to_string() }
-	}
-
-	async fn fetch(&self, _ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
-		self.responses
-			.lock()
-			.unwrap()
-			.pop_front()
-			.unwrap_or(Err(ProviderError::NotFound))
-	}
-
-	fn parse_bulk(&self, _source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-		Err(ProviderError::InvalidBulkFormat("not supported".to_string()))
-	}
-}
-
-fn dec(value: &str) -> Decimal {
-	Decimal::from_str(value).unwrap()
-}
-
-fn at(rfc3339: &str) -> DateTime<Utc> {
-	DateTime::parse_from_rfc3339(rfc3339).unwrap().with_timezone(&Utc)
-}
-
-fn raw_rate(currency: &str, rate: &str, published_at: DateTime<Utc>) -> RawRate {
-	RawRate {
-		currency:      currency.to_string(),
-		rate:          dec(rate),
-		inverted_rate: None,
-		published_at,
-		source_hash:   format!("{currency}|{rate}|{}", published_at.to_rfc3339()),
-		raw:           json!({ "fixture": true }),
-	}
-}
-
-/// One full BCV publication: every supported currency at `base + index`.
-fn bcv_publication(base: &str, published_at: DateTime<Utc>) -> Vec<RawRate> {
-	BCV_CURRENCIES
-		.iter()
-		.enumerate()
-		.map(|(index, currency)| {
-			let rate = dec(base) + Decimal::from(index as i64);
-			raw_rate(currency, &rate.to_string(), published_at)
-		})
-		.collect()
-}
-
-fn state_with(pool: PgPool, providers: Vec<Arc<dyn ExchangeProvider>>) -> AppState {
-	AppState::new(
-		Some(pool),
-		Cache::InMemory(InMemoryCache::new()),
-		ProviderRegistry::from_providers(providers),
-	)
-}
-
-/// Zero-delay retry policy so failure paths do not sleep for minutes.
-async fn fast_retry_policy(pool: &PgPool, code: &str, max_attempts: u16) {
-	sqlx::query(
-		"UPDATE providers
-		 SET retry_policy = jsonb_build_object(
-		     'max_attempts', $2::INT, 'base_delay_s', 0, 'max_delay_s', 0, 'jitter', false)
-		 WHERE code = $1",
-	)
-	.bind(code)
-	.bind(i32::from(max_attempts))
-	.execute(pool)
-	.await
-	.unwrap();
-}
-
-async fn ids(pool: &PgPool, provider: &str, currency: &str) -> (i64, i64) {
-	let providers_id = providers_repo::find_id_by_code(pool, provider).await.unwrap().unwrap();
-	let currencies_id = currencies_repo::find_id_by_code(pool, currency).await.unwrap().unwrap();
-	(providers_id, currencies_id)
-}
-
-/// Parse a Decimal-as-string JSON field. Postgres returns `NUMERIC(28,12)`
-/// with its full scale (`"36.425000000000"`), so compare by value.
-fn dec_field(value: &JsonValue) -> Decimal {
-	dec(value.as_str().unwrap_or_else(|| panic!("expected decimal string, got {value}")))
-}
-
-async fn get_json(state: AppState, uri: &str) -> (StatusCode, JsonValue) {
-	let response = build_router(state)
-		.oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
-		.await
-		.unwrap();
-	let status = response.status();
-	let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-	(status, serde_json::from_slice(&bytes).unwrap())
-}
+use crate::test_support::*;
 
 
 
@@ -390,4 +248,101 @@ async fn unsupported_currency_is_problem_json_404(pool: PgPool) {
 		.unwrap();
 	assert_eq!(response.status(), StatusCode::NOT_FOUND);
 	assert_eq!(response.headers()["content-type"], "application/problem+json");
+}
+
+
+
+// =====================================================================
+// History endpoint
+// =====================================================================
+
+/// Three USD publications over two Caracas days + one in the next month.
+async fn seed_usd_history(pool: &PgPool) {
+	let (providers_id, _) = ids(pool, BCV, "USD").await;
+	let rates = vec![
+		raw_rate("USD", "36.10", at("2026-05-04T13:00:00Z")),
+		raw_rate("USD", "36.20", at("2026-05-04T20:00:00Z")),
+		raw_rate("USD", "36.30", at("2026-05-05T20:00:00Z")),
+		raw_rate("USD", "37.00", at("2026-06-01T20:00:00Z")),
+	];
+	rate_service::persist_raw_rates(pool, providers_id, &rates).await.unwrap();
+}
+
+fn rates_of(body: &JsonValue) -> Vec<Decimal> {
+	body["data"].as_array().unwrap().iter().map(|item| dec_field(&item["rate"])).collect()
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn history_lists_chronologically_with_pagination(pool: PgPool) {
+	seed_usd_history(&pool).await;
+	let state = state_with(pool, vec![]);
+
+	let (status, body) = get_json(state.clone(), "/v1/ve/bcv/usd/history").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(rates_of(&body), vec![dec("36.10"), dec("36.20"), dec("36.30"), dec("37.00")]);
+	assert_eq!(body["meta"]["total"], 4);
+	assert_eq!(body["meta"]["provider"], "ve_bcv");
+	assert_eq!(body["meta"]["base_currency"], "VES");
+	assert_eq!(body["meta"]["granularity"], "raw");
+
+	let (_, page) = get_json(state, "/v1/ve/bcv/usd/history?skip=1&limit=2").await;
+	assert_eq!(rates_of(&page), vec![dec("36.20"), dec("36.30")]);
+	assert_eq!(page["meta"]["total"], 4);
+	assert_eq!(page["meta"]["skip"], 1);
+	assert_eq!(page["meta"]["limit"], 2);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn history_bounds_are_independent_and_empty_range_is_200(pool: PgPool) {
+	seed_usd_history(&pool).await;
+	let state = state_with(pool, vec![]);
+
+	// `to` alone, as a Caracas day (inclusive).
+	let (_, body) = get_json(state.clone(), "/v1/ve/bcv/usd/history?to=2026-05-04").await;
+	assert_eq!(rates_of(&body), vec![dec("36.10"), dec("36.20")]);
+
+	// `from` alone.
+	let (_, body) = get_json(state.clone(), "/v1/ve/bcv/usd/history?from=2026-05-05").await;
+	assert_eq!(rates_of(&body), vec![dec("36.30"), dec("37.00")]);
+
+	let (status, body) = get_json(state, "/v1/ve/bcv/usd/history?from=2020-01-01&to=2020-12-31").await;
+	assert_eq!(status, StatusCode::OK);
+	assert!(body["data"].as_array().unwrap().is_empty());
+	assert_eq!(body["meta"]["total"], 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn history_granularity_keeps_last_publication_per_period(pool: PgPool) {
+	seed_usd_history(&pool).await;
+	let state = state_with(pool, vec![]);
+
+	let (_, daily) = get_json(state.clone(), "/v1/ve/bcv/usd/history?granularity=daily").await;
+	assert_eq!(rates_of(&daily), vec![dec("36.20"), dec("36.30"), dec("37.00")]);
+
+	let (_, monthly) = get_json(state, "/v1/ve/bcv/usd/history?granularity=monthly").await;
+	assert_eq!(rates_of(&monthly), vec![dec("36.30"), dec("37.00")]);
+	assert_eq!(monthly["meta"]["total"], 2);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn history_errors_are_problem_json(pool: PgPool) {
+	let state = state_with(pool, vec![]);
+	for (uri, expected) in [
+		("/v1/ve/bcv/jpy/history", StatusCode::NOT_FOUND),
+		("/v1/ve/nope/usd/history", StatusCode::NOT_FOUND),
+		("/v1/ve/bcv/usd/history?granularity=hourly", StatusCode::BAD_REQUEST),
+		("/v1/ve/bcv/usd/history?from=2026-05-02&to=2026-05-01", StatusCode::BAD_REQUEST),
+		("/v1/ve/bcv/usd/history?limit=0", StatusCode::BAD_REQUEST),
+	] {
+		let response = build_router(state.clone())
+			.oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+			.await
+			.unwrap();
+		assert_eq!(response.status(), expected, "{uri}");
+		assert_eq!(response.headers()["content-type"], "application/problem+json", "{uri}");
+	}
 }

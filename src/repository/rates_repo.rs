@@ -187,6 +187,52 @@ pub async fn insert_rate(
 	Ok(row.map(|(rates_id,)| rates_id))
 }
 
+/// Insert-or-correct used by the bulk importer (spec 08 "ON CONFLICT
+/// strategy"): an existing row for the same `(provider, currency,
+/// published_at)` is overwritten only when its `source_hash` differs, so
+/// re-importing the same file is a no-op and a corrected file fixes
+/// history. Returns `Some(rates_id)` when a row was inserted or updated,
+/// `None` when the stored row was already identical.
+pub async fn upsert_rate(
+	pool:  &PgPool,
+	input: InsertRate,
+) -> Result<Option<i64>, sqlx::Error> {
+	let row: Option<(i64,)> = sqlx::query_as(
+		"INSERT INTO rates (
+		     providers_id, currencies_id, base_currencies_id,
+		     rate, inverted_rate,
+		     published_at, valid_from, valid_until,
+		     source_hash, raw, contributing_sources
+		 )
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		 ON CONFLICT (providers_id, currencies_id, published_at) DO UPDATE
+		 SET rate          = EXCLUDED.rate,
+		     inverted_rate = EXCLUDED.inverted_rate,
+		     valid_from    = EXCLUDED.valid_from,
+		     valid_until   = EXCLUDED.valid_until,
+		     source_hash   = EXCLUDED.source_hash,
+		     raw           = EXCLUDED.raw,
+		     fetched_at    = now()
+		 WHERE rates.source_hash IS DISTINCT FROM EXCLUDED.source_hash
+		 RETURNING rates_id",
+	)
+	.bind(input.providers_id)
+	.bind(input.currencies_id)
+	.bind(input.base_currencies_id)
+	.bind(input.rate)
+	.bind(input.inverted_rate)
+	.bind(input.published_at)
+	.bind(input.valid_from)
+	.bind(input.valid_until)
+	.bind(input.source_hash)
+	.bind(input.raw)
+	.bind(input.contributing_sources)
+	.fetch_optional(pool)
+	.await?;
+
+	Ok(row.map(|(rates_id,)| rates_id))
+}
+
 /// Most recent active rate for `(provider, quote currency)`, ordered by
 /// `published_at DESC`. Returns `None` when the provider has never published
 /// a rate for that currency (or all are soft-disabled / non-active).
@@ -275,6 +321,145 @@ pub async fn history_range(
 		.bind(to)
 		.fetch_all(pool)
 		.await
+}
+
+/// Bucket size for [`history_page`]. `Raw` returns every publication;
+/// the others keep the last publication of each local day / ISO week /
+/// month.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Granularity {
+	Raw,
+	Daily,
+	Weekly,
+	Monthly,
+}
+
+impl Granularity {
+	pub fn parse(value: &str) -> Option<Self> {
+		match value.trim().to_ascii_lowercase().as_str() {
+			"raw" => Some(Self::Raw),
+			"daily" | "day" => Some(Self::Daily),
+			"weekly" | "week" => Some(Self::Weekly),
+			"monthly" | "month" => Some(Self::Monthly),
+			_ => None,
+		}
+	}
+
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Raw => "raw",
+			Self::Daily => "daily",
+			Self::Weekly => "weekly",
+			Self::Monthly => "monthly",
+		}
+	}
+
+	/// `date_trunc` field. `microseconds` leaves every publication in its
+	/// own bucket (they are unique per pair).
+	fn date_trunc_field(&self) -> &'static str {
+		match self {
+			Self::Raw => "microseconds",
+			Self::Daily => "day",
+			Self::Weekly => "week",
+			Self::Monthly => "month",
+		}
+	}
+}
+
+/// Filters for [`history_page`]. `from` is inclusive, `to_exclusive` is
+/// exclusive; each bound is optional and applied independently.
+#[derive(Debug, Clone)]
+pub struct HistoryQuery<'a> {
+	pub providers_id:  i64,
+	pub currencies_id: i64,
+	pub from:          Option<DateTime<Utc>>,
+	pub to_exclusive:  Option<DateTime<Utc>>,
+	pub granularity:   Granularity,
+	/// IANA timezone that defines "day" / "week" / "month" boundaries.
+	pub timezone:      &'a str,
+	pub limit:         i64,
+	pub offset:        i64,
+}
+
+/// One page of history in chronological order plus the total number of
+/// rows (buckets) matching the filters.
+pub async fn history_page(pool: &PgPool, query: &HistoryQuery<'_>) -> Result<(Vec<RateRow>, i64), sqlx::Error> {
+	// `DISTINCT ON (bucket) … ORDER BY bucket, published_at DESC` keeps the
+	// last publication per bucket.
+	let picked = format!(
+		"WITH filtered AS (
+		     SELECT {columns},
+		            date_trunc($5, published_at AT TIME ZONE $6) AS bucket
+		     FROM rates
+		     WHERE providers_id = $1
+		       AND currencies_id = $2
+		       AND is_active
+		       AND status = 'active'
+		       AND ($3::TIMESTAMPTZ IS NULL OR published_at >= $3)
+		       AND ($4::TIMESTAMPTZ IS NULL OR published_at <  $4)
+		 ),
+		 picked AS (
+		     SELECT DISTINCT ON (bucket) *
+		     FROM filtered
+		     ORDER BY bucket, published_at DESC
+		 )",
+		columns = RATE_COLUMNS,
+	);
+
+	let rows = sqlx::query_as::<_, RateRow>(&format!(
+		"{picked}
+		 SELECT {columns} FROM picked
+		 ORDER BY published_at ASC
+		 LIMIT $7 OFFSET $8",
+		columns = RATE_COLUMNS,
+	))
+	.bind(query.providers_id)
+	.bind(query.currencies_id)
+	.bind(query.from)
+	.bind(query.to_exclusive)
+	.bind(query.granularity.date_trunc_field())
+	.bind(query.timezone)
+	.bind(query.limit)
+	.bind(query.offset)
+	.fetch_all(pool)
+	.await?;
+
+	let total: i64 = sqlx::query_scalar(&format!("{picked} SELECT COUNT(*) FROM picked"))
+		.bind(query.providers_id)
+		.bind(query.currencies_id)
+		.bind(query.from)
+		.bind(query.to_exclusive)
+		.bind(query.granularity.date_trunc_field())
+		.bind(query.timezone)
+		.fetch_one(pool)
+		.await?;
+
+	Ok((rows, total))
+}
+
+/// `source_hash` of the latest active rate per quote currency for a provider,
+/// keyed by currency code. Feeds `FetchContext::previous_hashes` so providers
+/// can short-circuit with `ProviderError::NoChange`. Rows without a hash are
+/// omitted.
+pub async fn latest_source_hashes(
+	pool:         &PgPool,
+	providers_id: i64,
+) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
+	let rows: Vec<(String, String)> = sqlx::query_as(
+		"SELECT DISTINCT ON (r.currencies_id) c.code::TEXT, r.source_hash
+		 FROM rates r
+		 JOIN currencies c ON c.currencies_id = r.currencies_id
+		 WHERE r.providers_id = $1
+		   AND r.is_active
+		   AND r.status = 'active'
+		   AND r.source_hash IS NOT NULL
+		 ORDER BY r.currencies_id, r.published_at DESC",
+	)
+	.bind(providers_id)
+	.fetch_all(pool)
+	.await?;
+
+	Ok(rows.into_iter().collect())
 }
 
 #[cfg(test)]

@@ -99,6 +99,12 @@ ENV \
 	# `SCHEDULER_RELOAD_INTERVAL_S` is read once at boot; non-positive values fall back to 300.
 	SCHEDULER_ENABLED="Y" \
 	SCHEDULER_RELOAD_INTERVAL_S="300" \
+	# Per-provider fetch lock TTL (`lock:fetch:{providers_id}`), seconds.
+	SCHEDULER_LOCK_TTL_S="300" \
+	# Admin API (`/admin/*`) bearer token, >= 32 chars. Empty = admin routes off.
+	ADMIN_API_TOKEN="" \
+	# Where bulk-import uploads are spooled while the job runs.
+	IMPORT_SPOOL_DIR="/tmp/exchange-rates-imports" \
 	VERSION=${BUILD_VERSION} \
 	VERSION_DATE=${BUILD_DATE} \
 	TZ="Europe/Berlin"

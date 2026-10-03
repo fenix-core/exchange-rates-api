@@ -1,0 +1,159 @@
+// src/scheduler/integration_tests.rs
+//
+// `#[sqlx::test]` coverage for the scheduler: cron jobs registered from the
+// `providers` table actually fire, the distributed fetch lock, and
+// `NoChange` detection fed by stored `source_hash`es. Ignored by default —
+// see `src/services/integration_tests.rs` for how to run them.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use sqlx::PgPool;
+
+use super::job::{run_fetch_with_retry, FetchRunOutcome};
+use super::{register_provider_jobs, Scheduler, SchedulerConfig};
+use crate::providers::{
+	BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind,
+	ProviderMetadata, RawRate, ScheduleHint,
+};
+use crate::repository::providers_repo;
+use crate::test_support::*;
+
+/// Always returns the same publication, and answers `NoChange` when the
+/// scheduler hands it back the hashes it produced last time — the contract
+/// real providers follow.
+struct StableProvider;
+
+#[async_trait]
+impl ExchangeProvider for StableProvider {
+	fn metadata(&self) -> ProviderMetadata {
+		ProviderMetadata {
+			code:          BCV.to_string(),
+			name:          "Stable test provider".to_string(),
+			country_code:  "VE".to_string(),
+			kind:          ProviderKind::CentralBank,
+			base_currency: "VES".to_string(),
+			base_url:      None,
+		}
+	}
+
+	fn supported_currencies(&self) -> Vec<CurrencyCode> {
+		BCV_CURRENCIES.iter().map(|code| code.to_string()).collect()
+	}
+
+	fn schedule_hint(&self) -> ScheduleHint {
+		ScheduleHint { cron: "* * * * * *".to_string(), timezone: "UTC".to_string() }
+	}
+
+	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
+		let rates = bcv_publication("36", at("2026-05-04T20:00:00Z"));
+		let unchanged = rates
+			.iter()
+			.all(|rate| ctx.previous_hashes.get(&rate.currency) == Some(&rate.source_hash));
+		if unchanged {
+			Err(ProviderError::NoChange)
+		} else {
+			Ok(rates)
+		}
+	}
+
+	fn parse_bulk(&self, _source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
+		Err(ProviderError::InvalidBulkFormat("not supported".to_string()))
+	}
+}
+
+async fn rates_count(pool: &PgPool) -> i64 {
+	sqlx::query_scalar("SELECT COUNT(*) FROM rates").fetch_one(pool).await.unwrap()
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn registered_cron_job_fires_and_persists(pool: PgPool) {
+	sqlx::query("UPDATE providers SET schedule_cron = '* * * * * *' WHERE code = $1")
+		.bind(BCV)
+		.execute(&pool)
+		.await
+		.unwrap();
+	let state = state_with(pool.clone(), vec![Arc::new(StableProvider)]);
+
+	let scheduler = Scheduler::start(SchedulerConfig::default()).await.unwrap();
+	assert_eq!(register_provider_jobs(&scheduler, &state).await, 1);
+
+	// Wait for a *closed* successful attempt: the runner marks the attempt
+	// as `success` only after every rate of the batch is persisted, so
+	// counting `rates` before that races with the inserts.
+	let mut completed = false;
+	for _ in 0..50 {
+		tokio::time::sleep(Duration::from_millis(100)).await;
+		let successes: i64 =
+			sqlx::query_scalar("SELECT COUNT(*) FROM rate_fetch_attempts WHERE fetch_result = 'success'")
+				.fetch_one(&pool)
+				.await
+				.unwrap();
+		if successes > 0 {
+			completed = true;
+			break;
+		}
+	}
+	scheduler.shutdown().await.unwrap();
+	assert!(completed, "the every-second job never completed a fetch");
+	assert_eq!(rates_count(&pool).await, 5, "one publication persisted");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn providers_without_implementation_are_not_registered(pool: PgPool) {
+	// `ve_bcv` has a cron in the seed but nothing is registered in-process.
+	let state = state_with(pool, vec![]);
+	let scheduler = Scheduler::start(SchedulerConfig::default()).await.unwrap();
+	assert_eq!(register_provider_jobs(&scheduler, &state).await, 0);
+	scheduler.shutdown().await.unwrap();
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn invalid_cron_is_skipped_without_failing_registration(pool: PgPool) {
+	sqlx::query("UPDATE providers SET schedule_cron = 'not a cron' WHERE code = $1")
+		.bind(BCV)
+		.execute(&pool)
+		.await
+		.unwrap();
+	let state = state_with(pool, vec![Arc::new(StableProvider)]);
+	let scheduler = Scheduler::start(SchedulerConfig::default()).await.unwrap();
+	assert_eq!(register_provider_jobs(&scheduler, &state).await, 0);
+	scheduler.shutdown().await.unwrap();
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn held_lock_skips_the_tick_and_success_releases_it(pool: PgPool) {
+	let providers_id = providers_repo::find_id_by_code(&pool, BCV).await.unwrap().unwrap();
+	let lock_key = format!("lock:fetch:{providers_id}");
+	let state = state_with(pool.clone(), vec![Arc::new(StableProvider)]);
+
+	state.cache.set_nx(&lock_key, "other-replica", Duration::from_secs(60)).await.unwrap();
+	assert!(matches!(run_fetch_with_retry(&state, BCV).await, FetchRunOutcome::SkippedLocked));
+	assert_eq!(rates_count(&pool).await, 0);
+
+	state.cache.del(&lock_key).await.unwrap();
+	assert!(matches!(run_fetch_with_retry(&state, BCV).await, FetchRunOutcome::Success { rates_inserted: 5 }));
+	assert_eq!(state.cache.get(&lock_key).await.unwrap(), None, "lock released after the run");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn stored_hashes_turn_an_identical_fetch_into_no_change(pool: PgPool) {
+	fast_retry_policy(&pool, BCV, 1).await;
+	let state = state_with(pool.clone(), vec![Arc::new(StableProvider)]);
+
+	assert!(matches!(run_fetch_with_retry(&state, BCV).await, FetchRunOutcome::Success { rates_inserted: 5 }));
+	assert!(matches!(run_fetch_with_retry(&state, BCV).await, FetchRunOutcome::NoChange));
+
+	let results: Vec<String> =
+		sqlx::query_scalar("SELECT fetch_result::TEXT FROM rate_fetch_attempts ORDER BY rate_fetch_attempts_id")
+			.fetch_all(&pool)
+			.await
+			.unwrap();
+	assert_eq!(results, vec!["success".to_string(), "no_change".to_string()]);
+}

@@ -8,7 +8,7 @@ use axum::{
 	response::{IntoResponse, Response},
 	Json,
 };
-use serde_json::json;
+use serde_json::{json, Value as JsonValue};
 
 #[derive(thiserror::Error, Debug)]
 pub enum AppError {
@@ -17,37 +17,88 @@ pub enum AppError {
 
 	#[error("upstream provider failed: {0}")]
 	Upstream(String),
+
+	/// 400 with a specific problem `type` slug (e.g. `invalid-query`,
+	/// `native-format-header-mismatch`) and optional machine-readable
+	/// extension members merged into the body.
+	#[error("bad request ({problem_type}): {detail}")]
+	BadRequest {
+		problem_type: &'static str,
+		detail:       String,
+		extensions:   Option<JsonValue>,
+	},
+
+	#[error("unauthorized")]
+	Unauthorized,
+
+	#[error("internal error: {0}")]
+	Internal(String),
+}
+
+impl AppError {
+	pub fn bad_request(problem_type: &'static str, detail: impl Into<String>) -> Self {
+		Self::BadRequest { problem_type, detail: detail.into(), extensions: None }
+	}
 }
 
 impl IntoResponse for AppError {
 	fn into_response(self) -> Response {
-		let (status, type_uri, title, detail) = match &self {
-			AppError::NotFound(d) => (
-				StatusCode::NOT_FOUND,
-				"not-found",
-				"Not Found",
-				d.clone(),
-			),
-			AppError::Upstream(d) => (
+		let (status, type_uri, title, detail, extensions) = match self {
+			AppError::NotFound(detail) => (StatusCode::NOT_FOUND, "not-found", "Not Found", detail, None),
+			AppError::Upstream(detail) => (
 				StatusCode::BAD_GATEWAY,
 				"upstream-error",
 				"Upstream Provider Error",
-				d.clone(),
+				detail,
+				None,
 			),
+			AppError::BadRequest { problem_type, detail, extensions } => {
+				(StatusCode::BAD_REQUEST, problem_type, "Bad Request", detail, extensions)
+			}
+			AppError::Unauthorized => (
+				StatusCode::UNAUTHORIZED,
+				"unauthorized",
+				"Unauthorized",
+				"missing or invalid credentials".to_string(),
+				None,
+			),
+			AppError::Internal(detail) => {
+				// Log the cause, never leak it to the client.
+				tracing::error!(%detail, "Internal error");
+				(
+					StatusCode::INTERNAL_SERVER_ERROR,
+					"internal-error",
+					"Internal Server Error",
+					"unexpected error — see server logs".to_string(),
+					None,
+				)
+			}
 		};
 
-		let body = Json(json!({
+		let mut body = json!({
 			"type": format!("https://api.dolaraldia.com/errors/{type_uri}"),
 			"title": title,
 			"status": status.as_u16(),
 			"detail": detail,
-		}));
+		});
+		if let (Some(JsonValue::Object(members)), Some(object)) = (extensions, body.as_object_mut()) {
+			object.extend(members);
+		}
 
-		let mut resp = (status, body).into_response();
+		let mut resp = (status, Json(body)).into_response();
 		resp.headers_mut().insert(
 			"content-type",
 			"application/problem+json".parse().unwrap(),
 		);
+		if status == StatusCode::UNAUTHORIZED {
+			resp.headers_mut().insert("www-authenticate", "Bearer".parse().unwrap());
+		}
 		resp
+	}
+}
+
+impl From<sqlx::Error> for AppError {
+	fn from(error: sqlx::Error) -> Self {
+		AppError::Internal(format!("database error: {error}"))
 	}
 }

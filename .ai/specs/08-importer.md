@@ -243,3 +243,94 @@ pub async fn import_handler(
 ## Auth
 
 Solo `admin` o `developer` pueden invocar `/admin/providers/{code}/import`. La key debe tener scope `import:write`.
+
+## Native bulk formats per provider — declarative + versioned
+
+Los bancos centrales publican su histórico en **su propio layout** (BCV: un `.xls` trimestral con una hoja por día; otros: CSV con preámbulo, monedas pivotadas en columnas, Latin-1, etc.). En vez de exigir que el admin lo convierta al CSV genérico, cada provider declara uno o más **formatos nativos versionados** en la tabla `bulk_format_versions` (migración `20261002000000_bulk_format_versions.sql`). El motor `src/importer/native_parser.rs` interpreta el JSONB `spec`; **soportar un layout nuevo es una fila de seed, no Rust nuevo**.
+
+### Tabla `bulk_format_versions`
+
+| Columna | Notas |
+|---|---|
+| `bulk_format_versions_id`, `uuid`, `is_active`, `status`, timestamps | ADR 0006 |
+| `providers_id` | FK `ON DELETE CASCADE` |
+| `version_label` | `v1`, `v2`, … — `UNIQUE (providers_id, version_label)` |
+| `spec` | JSONB declarativo (abajo) |
+| `introduced_date` | primera fecha de publicación cubierta por el layout |
+| `deprecated_date` | `NULL` = versión vigente |
+
+`bulk_imports` gana `bulk_format_versions_id` (qué versión parseó el job) y `dry_run`; `import_format` gana el valor `native`.
+
+### Versionado
+
+Una versión publicada **no se edita**. Si el banco cambia headers/columnas: se inserta `v{N+1}` con su `introduced_date` y la anterior recibe `deprecated_date`. El dispatcher usa la versión explícita (`format_version=v{N}`, aunque esté deprecada — archivos legacy) o, si no se pasa, la vigente (`deprecated_date IS NULL`, `introduced_date` más reciente).
+
+### Shape del `spec`
+
+```jsonc
+{
+  "format_label": "BCV — Tipo de Cambio de Referencia SMC",   // metadata para humanos
+  "format_url":   "https://www.bcv.org.ve/estadisticas/tipo-cambio-de-referencia-smc",
+  "notes":        "…",
+  "container":    "spreadsheet",        // "delimited" (default) | "spreadsheet" (XLS/XLSX/ODS, autodetectado)
+  "encoding":     "utf-8",              // solo delimited: "utf-8" (default, BOM tolerado) | "latin1"
+  "delimiter":    ",",                  // solo delimited: un carácter ("\\t" para tab)
+  "sheets":       "all",                // solo spreadsheet: "all" (default) | "first"
+  "header_row":   9,                    // fila (1-based) con los encabezados
+  "skip_rows":    1,                    // filas a saltar entre el header y el primer dato
+  "timezone":     "America/Caracas",    // ancla las fechas sin hora a medianoche local (default UTC)
+  "published_at_cell": {"cell": "D5", "format": "Fecha Valor: %d/%m/%Y"},  // fecha por hoja desde una celda
+  "stop_when":    {"position": 2, "prefix": "NOTA"},   // corta la hoja al encontrar el pie
+  "columns": [
+    {
+      "position":    2,                 // columna 1-based
+      "source_name": "",                // header esperado ("" = no se valida)
+      "type":        "currency_code",   // date | decimal | string | currency_code | ignored
+      "format":      null,              // date: patrón strftime; decimal (texto): {"thousands": ".", "decimal": ","}
+      "maps_to":     "currency",        // currency | rate | inverted_rate | published_at | rate[currency=USD]
+      "required":    true,
+      "on_unknown":  "skip",            // currency_code: "error" (default) | "skip"
+      "notes":       "…"
+    }
+  ]
+}
+```
+
+Reglas de validación del spec (se rechaza al cargarlo):
+
+- Hace falta o un par `currency` + `rate`, o columnas pivotadas `rate[currency=XXX]` (una por moneda) — no ambos.
+- Hace falta una columna `published_at` o `published_at_cell`.
+- El `type` debe ser coherente con `maps_to` (`rate*` → `decimal`, `currency` → `currency_code`, `published_at` → `date`).
+
+### Motor
+
+1. **Carga**: delimited se decodifica (UTF-8/Latin-1) y se parsea en memoria; spreadsheet usa `calamine` (MIT) y conserva una hoja por worksheet, re-anclada a `A1`. Los archivos oficiales son chicos (BCV ≈ 300 KB/trimestre), por eso el path nativo carga en memoria; el genérico sigue siendo streaming.
+2. **Headers**: cada `source_name` se compara (case/espacios-insensitive) con la celda de `header_row` en su `position`. El dispatcher valida la **primera hoja antes de aceptar el upload** → `400 native-format-header-mismatch` con `missing` / `unexpected`. Hojas siguientes que no calcen se registran como error de hoja (`row_n = 0`) y se saltan.
+3. **Filas**: se ignoran filas vacías; `stop_when` corta; números de planilla (IEEE double) pasan a `Decimal` por su representación decimal más corta (los dígitos que muestra la planilla, ADR 0002). Celdas inválidas → `{sheet, row_n, column, value, message}` en `error_log`.
+4. **Monedas**: whitelist = monedas activas del provider en `provider_currencies` (más estricto que "existe en `currencies`": evita ingerir, p. ej., el ARS que trae la planilla del BCV en un provider que no lo publica).
+
+### Errores del dispatcher (`POST /admin/providers/{code}/import`, `format=native`)
+
+| `type` | Cuándo |
+|---|---|
+| `native-format-no-version` | El provider no tiene versión vigente |
+| `native-format-version-not-found` | `format_version` explícito inexistente |
+| `native-format-header-mismatch` | Headers del archivo ≠ `columns[].source_name` (incluye `missing` / `unexpected`) |
+| `native-format-unreadable` | El archivo no se puede decodificar con el `container`/`encoding` del spec |
+
+### Seed BCV v1
+
+`20261002010000_seed_bcv_bulk_format_v1.sql`: hoja por día, `Fecha Valor` en `D5` como `published_at` (misma convención que el scraper), tasa = columna G `Venta (ASK) Bs./M.E.` — la cifra que publica el home del BCV (USD 871,3689 para fecha valor 05/10/2026 en ambas fuentes). Fixture en `tests/fixtures/bcv/historical/v1/`.
+
+## Decisiones de implementación (2026-10-02)
+
+Precisan o corrigen el borrador de arriba:
+
+- **ON CONFLICT**: la constraint real es `(providers_id, currencies_id, published_at)`. `rates_repo::upsert_rate` actualiza `rate`, `inverted_rate`, ventana de validez, `source_hash`, `raw` y `fetched_at` solo `WHERE rates.source_hash IS DISTINCT FROM EXCLUDED.source_hash`. El hash es `{currency}|{rate}|{published_at}` (`providers::rate_source_hash`), el mismo que usa el scrape, así que reimportar un dato ya scrapeado es no-op.
+- **Fechas futuras**: se aceptan hasta **7 días** adelante. El BCV publica el viernes la tasa del lunes ("fecha valor"); "fecha futura → error" rechazaría datos reales.
+- **Estado final** (contrato del enum `import_progress`): `completed` = 0 filas con error, `failed` = error fatal o ninguna fila válida, `partial` = el resto. Reemplaza la regla "> 10 % de errores → partial".
+- **`error_log`** inline en `GET /admin/imports/{id}` (`{"errors": [...], "truncated": bool, "rows_skipped": n}`, máx. 1000 errores); no hay endpoint `/errors` aparte.
+- **Batching**: progreso en `bulk_imports` cada 500 filas; las filas se escriben con un statement por fila (sin multi-row `INSERT` todavía).
+- **Auth interina**: hasta Fase 4, `/admin/*` se protege con `ADMIN_API_TOKEN` (bearer, ≥ 32 caracteres, comparación en tiempo constante). Sin token, las rutas no se montan. `users_id = 0` (`SYSTEM_USERS_ID`) en `bulk_imports` hasta que exista `users`.
+- **Upload**: el multipart se vuelca a un archivo temporal (`IMPORT_SPOOL_DIR`), se valida y se procesa en una tarea en segundo plano (`202 Accepted`); el archivo se borra al terminar.
+- **CLI**: `cargo run --bin importer -- --provider … --file … [--format …] [--delimiter …] [--format-version …] [--dry-run]`. Imprime el resumen JSON; exit code ≠ 0 si el job quedó `failed`.
