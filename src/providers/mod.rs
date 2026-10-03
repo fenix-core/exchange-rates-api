@@ -319,6 +319,12 @@ pub trait ExchangeProvider: Send + Sync {
 	fn cache_ttl_hint(&self) -> Option<Duration> {
 		None
 	}
+
+	/// Extra public route segments that resolve to this provider
+	/// (`/v1/ve/average` → Dólar Promedio, same as `/v1/ve/promedio`).
+	fn route_aliases(&self) -> Vec<String> {
+		Vec::new()
+	}
 }
 
 
@@ -369,7 +375,9 @@ impl ProviderRegistry {
 			.values()
 			.find(|provider| {
 				let metadata = provider.metadata();
-				metadata.country_code.eq_ignore_ascii_case(country) && metadata.slug.eq_ignore_ascii_case(slug)
+				metadata.country_code.eq_ignore_ascii_case(country)
+					&& (metadata.slug.eq_ignore_ascii_case(slug)
+						|| provider.route_aliases().iter().any(|alias| alias.eq_ignore_ascii_case(slug)))
 			})
 			.cloned()
 	}

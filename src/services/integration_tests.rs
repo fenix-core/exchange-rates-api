@@ -720,3 +720,113 @@ async fn rates_support_conditional_get(pool: PgPool) {
 	let bytes = axum::body::to_bytes(second.into_body(), usize::MAX).await.unwrap();
 	assert!(bytes.is_empty());
 }
+
+
+
+// =====================================================================
+// Average: /average alias, affects_average flag, ?promedio=true
+// =====================================================================
+
+/// BCV USD in force (866.5612) + Binance USDT buy (977.76805) → average.
+async fn seed_average_inputs(pool: &PgPool) -> crate::app_state::AppState {
+	let mut providers = vec![binance_against_mock().await];
+	providers.extend(binance_registry_extras());
+	let state = state_with(pool.clone(), providers);
+	let (bcv_id, _) = ids(pool, BCV, "USD").await;
+	rate_service::persist_raw_rates(pool, bcv_id, &bcv_publication("866.5612", bcv_value_date(-1))).await.unwrap();
+	run_fetch_with_retry(&state, BINANCE).await;
+	state
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn average_alias_serves_the_same_rate(pool: PgPool) {
+	let state = seed_average_inputs(&pool).await;
+	let (status, promedio) = get_json(state.clone(), "/v1/ve/promedio/usd").await;
+	assert_eq!(status, StatusCode::OK, "{promedio}");
+	let (status, average) = get_json(state, "/v1/ve/average/usd").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(promedio["rate"], average["rate"]);
+	// (866.5612 + 977.76805) / 2
+	assert_eq!(dec_field(&average["rate"]), dec("922.164625"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn only_flagged_providers_count_toward_the_average(pool: PgPool) {
+	let state = seed_average_inputs(&pool).await;
+	// A third VE provider publishing USD, flagged out of the average.
+	for statement in [
+		"INSERT INTO providers (code, name, countries_id, kind, base_currencies_id, affects_average)
+		 SELECT 've_casa_cambio', 'Casa de cambio', countries_id, 'exchange_house', base_currencies_id, false
+		 FROM providers WHERE code = 've_bcv'",
+		"INSERT INTO provider_currencies (providers_id, currencies_id)
+		 SELECT p.providers_id, c.currencies_id FROM providers p, currencies c
+		 WHERE p.code = 've_casa_cambio' AND c.code = 'USD'",
+	] {
+		sqlx::query(statement).execute(&pool).await.unwrap();
+	}
+	let (casa_id, _) = ids(&pool, "ve_casa_cambio", "USD").await;
+	rate_service::persist_raw_rates(&pool, casa_id, &[raw_rate("USD", "1000", chrono::Utc::now() - chrono::Duration::minutes(5))])
+		.await
+		.unwrap();
+
+	let average = |pool: PgPool| async move {
+		let (_, body) = get_json(state_with(pool, binance_registry_extras()), "/v1/ve/promedio/usd").await;
+		dec_field(&body["rate"])
+	};
+	assert_eq!(average(pool.clone()).await, dec("922.164625"), "flagged out: unchanged");
+
+	// Flag it in through the admin endpoint → recomputed with three sources.
+	let admin_state = state.with_admin_token(Some(std::sync::Arc::from("test-admin-token-0123456789abcdef")));
+	let request = Request::builder()
+		.method("PUT")
+		.uri("/admin/providers/ve_casa_cambio/affects-average")
+		.header("authorization", "Bearer test-admin-token-0123456789abcdef")
+		.header("content-type", "application/json")
+		.body(Body::from(r#"{"affects_average": true}"#))
+		.unwrap();
+	let (status, _, body) = send(admin_state.clone(), request).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	// (866.5612 + 977.76805 + 1000) / 3
+	assert_eq!(average(pool.clone()).await.round_dp(6), dec("948.109750"));
+
+	// Binance out → BCV + casa de cambio.
+	sqlx::query("UPDATE providers SET affects_average = false WHERE code = 've_binance_p2p'").execute(&pool).await.unwrap();
+	rate_service::compute_dolar_promedio(&pool, chrono::Utc::now()).await.unwrap();
+	assert_eq!(average(pool.clone()).await, dec("933.2806"));
+
+	// A single source left → no new average is published.
+	sqlx::query("UPDATE providers SET affects_average = false WHERE code = 've_casa_cambio'").execute(&pool).await.unwrap();
+	assert_eq!(rate_service::compute_dolar_promedio(&pool, chrono::Utc::now()).await.unwrap(), None);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn average_query_parameter_adds_the_country_average(pool: PgPool) {
+	let state = seed_average_inputs(&pool).await;
+
+	let (status, list) = get_json(state.clone(), "/v1/ve/bcv?promedio=true").await;
+	assert_eq!(status, StatusCode::OK, "{list}");
+	assert_eq!(dec_field(&list["rates"]["USD_AVERAGE"]["rate"]), dec("922.164625"));
+	assert_eq!(list["rates"]["USD_AVERAGE"]["source"], "Dólar Promedio");
+	assert!(list["rates"]["EUR"].is_object(), "regular rows untouched");
+
+	let (_, plain) = get_json(state.clone(), "/v1/ve/bcv").await;
+	assert!(plain["rates"]["USD_AVERAGE"].is_null(), "only on request");
+
+	let (_, usd) = get_json(state.clone(), "/v1/ve/bcv/usd?avg=true").await;
+	assert_eq!(dec_field(&usd["rate"]), dec("866.5612"));
+	assert_eq!(dec_field(&usd["average"]["rate"]), dec("922.164625"));
+
+	// Binance USDT maps to the USD average.
+	let (_, usdt) = get_json(state.clone(), "/v1/ve/binance/usdt?average=true").await;
+	assert_eq!(dec_field(&usdt["average"]["rate"]), dec("922.164625"));
+
+	// The average route itself does not nest itself.
+	let (_, own) = get_json(state.clone(), "/v1/ve/average/usd?average=true").await;
+	assert!(own["average"].is_null());
+
+	let (status, _) = get_json(state, "/v1/ve/bcv?promedio=maybe").await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+}

@@ -1,6 +1,8 @@
 // src/providers/ve/dolar_promedio.rs
 //
-// Dólar Promedio — (BCV USD + Binance P2P USDT buy) / 2 (spec 15 §5).
+// Dólar Promedio — per currency, the mean of the rates in force of every VE
+// provider flagged `affects_average` (today BCV USD + Binance P2P USDT buy,
+// spec 15 §5). Served at `/v1/ve/promedio` and its alias `/v1/ve/average`.
 //
 // Not fetched from anywhere: `rate_service::refresh_aggregates` computes it
 // in-process whenever one of its inputs persists new rates, writing
@@ -55,5 +57,9 @@ impl ExchangeProvider for DolarPromedioProvider {
 
 	fn allow_live_fetch(&self) -> bool {
 		false
+	}
+
+	fn route_aliases(&self) -> Vec<String> {
+		vec!["average".to_string()]
 	}
 }

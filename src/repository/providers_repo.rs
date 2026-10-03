@@ -180,3 +180,76 @@ pub async fn find_summary_by_code(pool: &PgPool, code: &str) -> Result<Option<Pr
 	.fetch_optional(pool)
 	.await
 }
+
+/// A provider pair that contributes to a country average.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AverageInput {
+	pub providers_id:  i64,
+	pub code:          String,
+	/// The pair's own currency (USDT for Binance), not the averaged one.
+	pub currencies_id: i64,
+}
+
+/// Pairs counting toward the average of `average_currencies_id` in the
+/// country of the aggregator `aggregator_id`: active, non-aggregator
+/// providers flagged `affects_average`, whose pair contributes to that
+/// currency (`provider_currencies.average_currencies_id`, default itself).
+pub async fn list_average_inputs(
+	pool:                  &PgPool,
+	aggregator_id:         i64,
+	average_currencies_id: i64,
+) -> Result<Vec<AverageInput>, sqlx::Error> {
+	sqlx::query_as::<_, AverageInput>(
+		"SELECT p.providers_id, p.code, pc.currencies_id
+		 FROM providers p
+		 JOIN provider_currencies pc ON pc.providers_id = p.providers_id
+		 WHERE p.countries_id = (SELECT countries_id FROM providers WHERE providers_id = $1)
+		   AND p.kind <> 'aggregator'
+		   AND p.affects_average
+		   AND p.is_active AND p.status = 'active'
+		   AND pc.is_active AND pc.status = 'active'
+		   AND COALESCE(pc.average_currencies_id, pc.currencies_id) = $2
+		 ORDER BY p.code",
+	)
+	.bind(aggregator_id)
+	.bind(average_currencies_id)
+	.fetch_all(pool)
+	.await
+}
+
+/// Currency each pair of a provider contributes to the average, keyed by
+/// the pair's own code (`USDT` → `USD` for Binance; `USD` → `USD`).
+pub async fn average_currency_map(
+	pool:         &PgPool,
+	providers_id: i64,
+) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
+	let rows: Vec<(String, String)> = sqlx::query_as(
+		"SELECT c.code::TEXT, COALESCE(a.code, c.code)::TEXT
+		 FROM provider_currencies pc
+		 JOIN currencies c      ON c.currencies_id = pc.currencies_id
+		 LEFT JOIN currencies a ON a.currencies_id = pc.average_currencies_id
+		 WHERE pc.providers_id = $1 AND pc.is_active",
+	)
+	.bind(providers_id)
+	.fetch_all(pool)
+	.await?;
+	Ok(rows.into_iter().collect())
+}
+
+/// Read / set `affects_average`. `None` / `false` when the provider does
+/// not exist.
+pub async fn affects_average(pool: &PgPool, code: &str) -> Result<Option<bool>, sqlx::Error> {
+	sqlx::query_scalar("SELECT affects_average FROM providers WHERE code = $1 AND is_active")
+		.bind(code)
+		.fetch_optional(pool)
+		.await
+}
+
+pub async fn set_affects_average(pool: &PgPool, code: &str, value: bool) -> Result<bool, sqlx::Error> {
+	sqlx::query("UPDATE providers SET affects_average = $2 WHERE code = $1 AND is_active AND kind <> 'aggregator'")
+		.bind(code)
+		.bind(value)
+		.execute(pool)
+		.await
+		.map(|result| result.rows_affected() > 0)
+}

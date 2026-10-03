@@ -13,6 +13,12 @@
 // 16:00 the rate valid from Monday 08:00); `404` when there is none. The
 // current rate carries `next_valid_from` when such a rate exists.
 //
+// `?promedio=true` (aliases `avg`, `average`) adds the country average
+// (Dólar Promedio, built from the providers flagged `affects_average`): as
+// `{CURRENCY}_AVERAGE` rows in the list, and as an `average` object on a
+// single rate (mapped through the pair's average currency: Binance USDT →
+// the USD average).
+//
 // `{country}` is ISO 3166-1 alpha-2 and `{provider}` the provider slug
 // (`/v1/ve/bcv`, `/v1/ar/bcra`), both case-insensitive. Resolution prefers
 // the in-process `ProviderRegistry` (route slug) and falls back to the
@@ -48,7 +54,7 @@ use crate::cache::Cache;
 use crate::error::AppError;
 use crate::models::{RateResponse, RatesListResponse};
 use crate::providers::calendar::CalendarPolicy;
-use crate::providers::{ExchangeProvider, RawRate, TradeSide};
+use crate::providers::{ExchangeProvider, ProviderKind, RawRate, TradeSide};
 use crate::repository::{currencies_repo, providers_repo};
 use crate::scheduler::job::build_fetch_context;
 use crate::services::rate_service::{self, RateSelection};
@@ -175,8 +181,53 @@ pub async fn get_provider_rates_handler(
 	let resolved = resolve_provider(&state, &country, &provider).await?;
 	let side = resolved.side_from_params(&params)?;
 	let selection = ResolvedProvider::selection_from_params(&params)?;
-	let response = load_rates(&state, &resolved, side, selection).await?;
+	let mut response = load_rates(&state, &resolved, side, selection).await?;
+	if wants_average(&params)? {
+		if let Some(average) = country_average(&state, &country, &resolved, selection).await {
+			for (currency, rate) in average.rates {
+				response.rates.insert(format!("{currency}_AVERAGE"), rate);
+			}
+		}
+	}
 	conditional_rates_response(&headers, &response)
+}
+
+/// `?promedio=` / `?avg=` / `?average=` — any truthy one asks for the
+/// country average. Invalid values → 400.
+fn wants_average(params: &HashMap<String, String>) -> Result<bool, AppError> {
+	let mut wanted = false;
+	for key in ["promedio", "avg", "average"] {
+		match params.get(key).map(|value| value.trim().to_ascii_lowercase()).as_deref() {
+			None | Some("") | Some("false") | Some("0") | Some("no") => {}
+			Some("true") | Some("1") | Some("yes") => wanted = true,
+			Some(other) => {
+				return Err(AppError::bad_request("invalid-query", format!("invalid `{key}` `{other}` (true/false)")))
+			}
+		}
+	}
+	Ok(wanted)
+}
+
+/// The country's average provider (an aggregator in the registry), loaded
+/// with the same selection. `None` when the country has none, the request
+/// already targets it, or it has no data yet — the average is an extra,
+/// never a reason to fail the main response.
+async fn country_average(
+	state:     &AppState,
+	country:   &str,
+	resolved:  &ResolvedProvider,
+	selection: RateSelection,
+) -> Option<RatesListResponse> {
+	let aggregator = state
+		.provider_registry
+		.list_metadata()
+		.into_iter()
+		.find(|metadata| metadata.country_code.eq_ignore_ascii_case(country) && metadata.kind == ProviderKind::Aggregator)?;
+	if aggregator.code == resolved.code {
+		return None;
+	}
+	let average = resolve_provider(state, country, &aggregator.slug).await.ok()?;
+	load_rates(state, &average, TradeSide::Mid, selection).await.ok()
 }
 
 /// Rate payloads go out with `ETag` / `304` and a `max-age` bounded by the
@@ -205,10 +256,16 @@ pub async fn get_currency_rate_handler(
 	}
 
 	let mut response = load_rates(&state, &resolved, side, selection).await?;
-	let rate = response
+	let mut rate = response
 		.rates
 		.remove(&currency)
 		.ok_or_else(|| AppError::NotFound(format!("{currency} rate not available from {}", resolved.display_name)))?;
+	if wants_average(&params)? {
+		if let Some(mut average) = country_average(&state, &country, &resolved, selection).await {
+			let averaged = average_currency_of(&state, &resolved, &currency).await;
+			rate.average = average.rates.remove(&averaged).map(Box::new);
+		}
+	}
 	conditional_rates_response(&headers, &rate)
 }
 
@@ -217,6 +274,22 @@ pub async fn get_currency_rate_handler(
 // =====================================================================
 // Fallback chain
 // =====================================================================
+
+/// Currency a pair contributes to the average (Binance `USDT` → `USD`);
+/// itself when unknown.
+async fn average_currency_of(state: &AppState, resolved: &ResolvedProvider, currency: &str) -> String {
+	let Some(pool) = state.pool.as_ref() else {
+		return currency.to_string();
+	};
+	let Ok(Some(providers_id)) = providers_repo::find_id_by_code(pool, &resolved.code).await else {
+		return currency.to_string();
+	};
+	providers_repo::average_currency_map(pool, providers_id)
+		.await
+		.ok()
+		.and_then(|map| map.get(currency).cloned())
+		.unwrap_or_else(|| currency.to_string())
+}
 
 pub async fn load_rates(
 	state:     &AppState,
