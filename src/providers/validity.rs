@@ -14,6 +14,11 @@
 //                                `publish_at`/`valid_from`/`valid_until`
 //                                triples. Venezuela BCV.
 //   * `fixed_period`           — rate valid for N days. Bolivia BCB.
+//   * `value_date`             — the source states the date the rate
+//                                applies from (its "fecha valor");
+//                                `published_at` carries that date and the
+//                                rate is valid from `valid_from_at` local
+//                                time that day. Venezuela BCV.
 //   * `intraday`               — multiple publications per business day
 //                                with `rolloff` semantics. Dólar Today /
 //                                Dólar Paralelo.
@@ -164,6 +169,14 @@ pub enum ValidityRule {
 	Immediate {
 		timezone: Tz,
 	},
+	/// `published_at` is the value date (local midnight) announced by the
+	/// source; the rate is valid from `valid_from_at` local time on that
+	/// date until the next rate becomes valid. The source already skips
+	/// weekends and holidays when it picks the value date.
+	ValueDate {
+		timezone:      Tz,
+		valid_from_at: NaiveTime,
+	},
 	NextBusinessDay {
 		timezone:          Tz,
 		valid_from_at:     NaiveTime,
@@ -219,6 +232,11 @@ impl ValidityRule {
 
 		match rule_ty {
 			"immediate" => Some(Self::Immediate { timezone }),
+
+			"value_date" => Some(Self::ValueDate {
+				timezone,
+				valid_from_at: parse_naive_time(object.get("valid_from_at")).unwrap_or_else(midnight),
+			}),
 
 			"next_business_day" => Some(Self::NextBusinessDay {
 				timezone,
@@ -328,6 +346,16 @@ impl ValidityRule {
 	) -> ValidityWindow {
 		match self {
 			Self::Immediate { .. } => ValidityWindow::immediate(published_at),
+
+			Self::ValueDate { timezone, valid_from_at } => {
+				let value_date = published_at.with_timezone(timezone).date_naive();
+				let valid_from = timezone
+					.from_local_datetime(&value_date.and_time(*valid_from_at))
+					.earliest()
+					.map(|local| local.with_timezone(&Utc))
+					.unwrap_or(published_at);
+				ValidityWindow { valid_from, valid_until: None }
+			}
 
 			Self::NextBusinessDay {
 				timezone,
@@ -688,6 +716,48 @@ fn time_within_tolerance(left: NaiveTime, right: NaiveTime, tolerance: Duration)
 // =====================================================================
 // Tests
 // =====================================================================
+
+#[cfg(test)]
+mod value_date_tests {
+	use super::*;
+	use serde_json::json;
+
+	fn utc(rfc3339: &str) -> DateTime<Utc> {
+		DateTime::parse_from_rfc3339(rfc3339).unwrap().with_timezone(&Utc)
+	}
+
+	fn bcv_rule() -> ValidityRule {
+		ValidityRule::from_jsonb(&json!({
+			"type": "value_date",
+			"timezone": "America/Caracas",
+			"valid_from_at": "08:00"
+		}))
+		.unwrap()
+	}
+
+	#[test]
+	fn monday_value_date_is_valid_from_monday_8am_caracas() {
+		// Published Friday 02/10 16:00, page says "Fecha Valor: 05/10/2026"
+		// → stored at 05/10 00:00 Caracas (04:00Z).
+		let window = bcv_rule().evaluate(utc("2026-10-05T04:00:00Z"), &StaticHolidays::new());
+		assert_eq!(window.valid_from, utc("2026-10-05T12:00:00Z"));
+		assert!(window.valid_until.is_none());
+	}
+
+	#[test]
+	fn midweek_value_date() {
+		// Tuesday 16:00 publication → valid Wednesday 08:00.
+		let window = bcv_rule().evaluate(utc("2026-10-07T04:00:00Z"), &StaticHolidays::new());
+		assert_eq!(window.valid_from, utc("2026-10-07T12:00:00Z"));
+	}
+
+	#[test]
+	fn missing_time_defaults_to_midnight() {
+		let rule = ValidityRule::from_jsonb(&json!({"type": "value_date", "timezone": "America/Caracas"})).unwrap();
+		let window = rule.evaluate(utc("2026-10-05T04:00:00Z"), &StaticHolidays::new());
+		assert_eq!(window.valid_from, utc("2026-10-05T04:00:00Z"));
+	}
+}
 
 #[cfg(test)]
 mod tests {

@@ -112,6 +112,14 @@ Tasa publicada hoy vale el siguiente día hábil. Útil para BCR Costa Rica.
 
 El caso VE. Múltiples ventanas posibles según el día/hora de publicación.
 
+### `value_date`
+
+La fuente informa explícitamente la fecha desde la que rige su tasa (su "fecha valor"). El provider la guarda como `published_at` (00:00 local) y la regla fija `valid_from` = esa fecha a `valid_from_at` (default `00:00`) en `timezone`. `valid_until` = `NULL` (hasta que rija la siguiente). La fuente ya saltea fines de semana y feriados al elegir la fecha, así que la regla no consulta `holidays`. Ejemplo: BCV.
+
+```json
+{ "type": "value_date", "timezone": "America/Caracas", "valid_from_at": "08:00" }
+```
+
 ### `intraday`
 
 Múltiples publicaciones intra-día en días hábiles. Caso histórico de los referentes
@@ -252,43 +260,21 @@ Para Venezuela (BCV) la convención es **`shift_forward`**: si el día hábil si
 
 ### Venezuela BCV
 
-BCV publica cada día hábil (L-V) a las 16:00 hora Caracas para que la tasa rija el siguiente día hábil desde las 08:00 hasta la próxima publicación. Sab/dom se saltean por construcción al referenciar `dow: "MON"` desde el viernes.
+BCV publica cada día hábil (L-V) cerca de las 16:00 hora Caracas la tasa que rige **el siguiente día hábil desde las 08:00** hasta que entre la siguiente. Ejemplo: lo publicado el martes 16:00 rige el miércoles 08:00; lo publicado el viernes 16:00 rige el lunes 08:00 (los fines de semana y feriados siguen con la tasa del viernes, aunque por ley se puede usar ya la próxima publicada en días no hábiles).
+
+La página del BCV informa directamente la **fecha valor** (el día desde el que rige), así que no hace falta deducirla de la hora de publicación: el provider guarda esa fecha (00:00 Caracas) como `published_at` y la regla `value_date` la convierte en `valid_from` (2026-10-03, migración `20261003000000_bcv_value_date_and_retry.sql`):
 
 ```json
 {
-  "type": "publish_for_window",
+  "type": "value_date",
   "timezone": "America/Caracas",
-  "holidays_calendar": "VE",
-  "holiday_behavior": "shift_forward",
-  "publish_windows": [
-    {
-      "publish_at": {"dow": "MON", "at": "16:00"},
-      "valid_from": {"dow": "TUE", "at": "08:00"},
-      "valid_until": {"next_publish": true}
-    },
-    {
-      "publish_at": {"dow": "TUE", "at": "16:00"},
-      "valid_from": {"dow": "WED", "at": "08:00"},
-      "valid_until": {"next_publish": true}
-    },
-    {
-      "publish_at": {"dow": "WED", "at": "16:00"},
-      "valid_from": {"dow": "THU", "at": "08:00"},
-      "valid_until": {"next_publish": true}
-    },
-    {
-      "publish_at": {"dow": "THU", "at": "16:00"},
-      "valid_from": {"dow": "FRI", "at": "08:00"},
-      "valid_until": {"next_publish": true}
-    },
-    {
-      "publish_at": {"dow": "FRI", "at": "16:00"},
-      "valid_from": {"dow": "MON", "at": "08:00"},
-      "valid_until": {"next_publish": true}
-    }
-  ]
+  "valid_from_at": "08:00"
 }
 ```
+
+`valid_until` queda abierto: se deriva al leer, como el `valid_from` de la siguiente tasa publicada. La API sirve por defecto la tasa **en vigor** y, con `?next=true`, la próxima ya publicada (ver spec 04).
+
+> Historial: el seed original usaba `publish_for_window` con 5 ventanas (L-V 16:00 → siguiente hábil 08:00). Como lo que se almacena es la fecha valor y no la hora real de publicación, esa regla nunca matcheaba y caía a `immediate` con un warning por moneda en cada fetch/import. El tipo `publish_for_window` sigue disponible para fuentes que sí exponen la hora de publicación.
 
 ### Venezuela Dólar Paralelo (histórico)
 

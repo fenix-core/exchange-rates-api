@@ -88,13 +88,13 @@ async fn current_rate_compares_against_previous_publication(pool: PgPool) {
 async fn persist_raw_rates_applies_provider_validity_rule(pool: PgPool) {
 	let (providers_id, usd) = ids(&pool, BCV, "USD").await;
 
-	// Monday 2026-05-04 16:00 Caracas (UTC-4) → BCV seed rule makes it valid
-	// from Tuesday 08:00 Caracas.
-	let rates = vec![raw_rate("USD", "36.42", at("2026-05-04T20:00:00Z"))];
+	// BCV `value_date` rule: "Fecha Valor: 05/05/2026" is stored as 05/05
+	// 00:00 Caracas (04:00Z) and is valid from 08:00 Caracas that day.
+	let rates = vec![raw_rate("USD", "36.42", at("2026-05-05T04:00:00Z"))];
 	rate_service::persist_raw_rates(&pool, providers_id, &rates).await.unwrap();
 
 	let row = rates_repo::latest_rate(&pool, providers_id, usd, TradeSide::Mid).await.unwrap().unwrap();
-	assert_eq!(row.published_at, at("2026-05-04T20:00:00Z"));
+	assert_eq!(row.published_at, at("2026-05-05T04:00:00Z"));
 	assert_eq!(row.valid_from, at("2026-05-05T12:00:00Z"));
 }
 
@@ -562,4 +562,89 @@ async fn dolar_promedio_needs_both_inputs_and_is_auditable(pool: PgPool) {
 
 	// Recomputing with the same inputs is a no-op.
 	assert_eq!(rate_service::compute_dolar_promedio(&pool, chrono::Utc::now()).await.unwrap(), None);
+}
+
+
+
+
+// =====================================================================
+// Current vs next rate (`?next=true`)
+// =====================================================================
+
+/// Value date `days` from today, as the BCV provider stores it (local
+/// midnight Caracas).
+fn bcv_value_date(days: i64) -> chrono::DateTime<chrono::Utc> {
+	use chrono::TimeZone;
+	let caracas = chrono_tz::America::Caracas;
+	let today = chrono::Utc::now().with_timezone(&caracas).date_naive();
+	caracas
+		.from_local_datetime(&(today + chrono::Duration::days(days)).and_time(chrono::NaiveTime::MIN))
+		.unwrap()
+		.with_timezone(&chrono::Utc)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn current_rate_by_default_next_rate_on_request(pool: PgPool) {
+	let (providers_id, _) = ids(&pool, BCV, "USD").await;
+	// In force: value date yesterday. Published ahead: value date in 2 days.
+	let mut rates = bcv_publication("866.5612", bcv_value_date(-1));
+	rates.extend(bcv_publication("871.3689", bcv_value_date(2)));
+	rate_service::persist_raw_rates(&pool, providers_id, &rates).await.unwrap();
+	let state = state_with(pool, vec![]);
+	let next_valid_from = (bcv_value_date(2) + chrono::Duration::hours(8)).to_rfc3339();
+
+	let (status, current) = get_json(state.clone(), "/v1/ve/bcv/usd").await;
+	assert_eq!(status, StatusCode::OK, "{current}");
+	assert_eq!(dec_field(&current["rate"]), dec("866.5612"), "default = rate in force");
+	assert_eq!(current["valid_from"], (bcv_value_date(-1) + chrono::Duration::hours(8)).to_rfc3339());
+	assert_eq!(current["valid_until"], next_valid_from);
+	assert_eq!(current["next_valid_from"], next_valid_from, "clients can offer the toggle");
+
+	let (status, next) = get_json(state.clone(), "/v1/ve/bcv/usd?next=true").await;
+	assert_eq!(status, StatusCode::OK, "{next}");
+	assert_eq!(dec_field(&next["rate"]), dec("871.3689"));
+	assert_eq!(next["valid_from"], next_valid_from);
+	assert_eq!(dec_field(&next["previous_rate"]), dec("866.5612"), "compared with the rate in force");
+	assert_eq!(next["status"], ">");
+	assert!(next["next_valid_from"].is_null());
+
+	// The two selections are cached separately.
+	let (_, current_again) = get_json(state.clone(), "/v1/ve/bcv/usd").await;
+	assert_eq!(dec_field(&current_again["rate"]), dec("866.5612"));
+
+	let (status, _) = get_json(state, "/v1/ve/bcv/usd?next=maybe").await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn next_rate_is_404_until_published(pool: PgPool) {
+	let (providers_id, _) = ids(&pool, BCV, "USD").await;
+	rate_service::persist_raw_rates(&pool, providers_id, &bcv_publication("866.5612", bcv_value_date(-1)))
+		.await
+		.unwrap();
+	let state = state_with(pool, vec![]);
+
+	let (status, current) = get_json(state.clone(), "/v1/ve/bcv/usd").await;
+	assert_eq!(status, StatusCode::OK);
+	assert!(current["next_valid_from"].is_null());
+	assert!(current["valid_until"].is_null());
+
+	let (status, body) = get_json(state, "/v1/ve/bcv/usd?next=true").await;
+	assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn only_a_future_rate_stored_is_served_as_current(pool: PgPool) {
+	// Fresh install on a Friday night: only Monday's rate exists.
+	let (providers_id, _) = ids(&pool, BCV, "USD").await;
+	rate_service::persist_raw_rates(&pool, providers_id, &bcv_publication("871.3689", bcv_value_date(2)))
+		.await
+		.unwrap();
+	let (status, current) = get_json(state_with(pool, vec![]), "/v1/ve/bcv/usd").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(dec_field(&current["rate"]), dec("871.3689"));
+	assert_eq!(current["valid_from"], (bcv_value_date(2) + chrono::Duration::hours(8)).to_rfc3339());
 }

@@ -200,7 +200,10 @@ GET /                                  → "Currency Rates API RESTful"
 GET /v1                                → API metadata + route catalog
 GET /v1/{country}                      → Providers available for a country (ve, ar, co, mx)
 GET /v1/{country}/{provider}           → All current rates of a provider (/v1/ve/bcv, /v1/ar/bcra, /v1/co/banrep, /v1/mx/banxico)
-GET /v1/{country}/{provider}/{currency}→ Single rate (case-insensitive)
+GET /v1/{country}/{provider}/{currency}→ Single rate (case-insensitive). Default: the rate in force now;
+                                         ?next=true → the next rate already published (BCV publishes Friday 16:00
+                                         the rate valid from Monday 08:00). Includes valid_from / valid_until /
+                                         next_valid_from.
 GET /v1/ve/binance/usdt?trade_side=buy|sell
                                        → Binance P2P USDT/VES (mean of top-20 ads + median_rate, sample_size)
 GET /v1/ve/promedio/usd                → Dólar Promedio = (BCV USD + Binance buy) / 2, with contributing_sources

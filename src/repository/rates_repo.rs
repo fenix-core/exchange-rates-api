@@ -280,37 +280,6 @@ pub async fn latest_rate(
 		.await
 }
 
-/// Second-to-most-recent active rate for `(provider, quote currency)`. Used by
-/// the service layer to compute `previous_rate` / `percent_difference` /
-/// `amount_difference` on the public REST response. Returns `None` when only
-/// zero or one rate exists for that pair.
-pub async fn previous_rate(
-	pool:          &PgPool,
-	providers_id:  i64,
-	currencies_id: i64,
-	trade_side:    TradeSide,
-) -> Result<Option<RateRow>, sqlx::Error> {
-	let query = format!(
-		"SELECT {columns}
-		 FROM rates
-		 WHERE providers_id = $1
-		   AND currencies_id = $2
-		   AND trade_side = $3
-		   AND is_active
-		   AND status = 'active'
-		 ORDER BY published_at DESC
-		 OFFSET 1 LIMIT 1",
-		columns = RATE_COLUMNS,
-	);
-
-	sqlx::query_as::<_, RateRow>(&query)
-		.bind(providers_id)
-		.bind(currencies_id)
-		.bind(trade_side)
-		.fetch_optional(pool)
-		.await
-}
-
 /// Active rates for `(provider, quote currency)` whose `published_at` falls in
 /// `[from, to]` (inclusive on both ends), ordered chronologically. Each bound
 /// is optional — pass `None` to leave that side open.
@@ -346,6 +315,98 @@ pub async fn history_range(
 		.bind(to)
 		.bind(trade_side)
 		.fetch_all(pool)
+		.await
+}
+
+/// Rate in force at `at`: the newest row whose `valid_from <= at`. Rates
+/// published ahead of time (BCV publishes Friday what applies Monday) are
+/// not returned until they take effect — see [`next_after`].
+pub async fn valid_at(
+	pool:          &PgPool,
+	providers_id:  i64,
+	currencies_id: i64,
+	trade_side:    TradeSide,
+	at:            DateTime<Utc>,
+) -> Result<Option<RateRow>, sqlx::Error> {
+	select_one(
+		pool,
+		providers_id,
+		currencies_id,
+		trade_side,
+		at,
+		"valid_from <= $4 ORDER BY valid_from DESC, published_at DESC",
+	)
+	.await
+}
+
+/// The next published rate that is not in force yet at `at`: the earliest
+/// row whose `valid_from > at`.
+pub async fn next_after(
+	pool:          &PgPool,
+	providers_id:  i64,
+	currencies_id: i64,
+	trade_side:    TradeSide,
+	at:            DateTime<Utc>,
+) -> Result<Option<RateRow>, sqlx::Error> {
+	select_one(
+		pool,
+		providers_id,
+		currencies_id,
+		trade_side,
+		at,
+		"valid_from > $4 ORDER BY valid_from ASC, published_at DESC",
+	)
+	.await
+}
+
+/// The rate that was in force right before `valid_from`: the newest row
+/// with an earlier `valid_from`. Used for the previous-rate comparison.
+pub async fn valid_before(
+	pool:          &PgPool,
+	providers_id:  i64,
+	currencies_id: i64,
+	trade_side:    TradeSide,
+	valid_from:    DateTime<Utc>,
+) -> Result<Option<RateRow>, sqlx::Error> {
+	select_one(
+		pool,
+		providers_id,
+		currencies_id,
+		trade_side,
+		valid_from,
+		"valid_from < $4 ORDER BY valid_from DESC, published_at DESC",
+	)
+	.await
+}
+
+/// Shared body of the validity-window lookups. `condition_and_order` is a
+/// static SQL fragment that uses `$4` as the instant.
+async fn select_one(
+	pool:                &PgPool,
+	providers_id:        i64,
+	currencies_id:       i64,
+	trade_side:          TradeSide,
+	instant:             DateTime<Utc>,
+	condition_and_order: &'static str,
+) -> Result<Option<RateRow>, sqlx::Error> {
+	let query = format!(
+		"SELECT {columns}
+		 FROM rates
+		 WHERE providers_id = $1
+		   AND currencies_id = $2
+		   AND trade_side = $3
+		   AND is_active
+		   AND status = 'active'
+		   AND {condition_and_order}
+		 LIMIT 1",
+		columns = RATE_COLUMNS,
+	);
+	sqlx::query_as::<_, RateRow>(&query)
+		.bind(providers_id)
+		.bind(currencies_id)
+		.bind(trade_side)
+		.bind(instant)
+		.fetch_optional(pool)
 		.await
 }
 

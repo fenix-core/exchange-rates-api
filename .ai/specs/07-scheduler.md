@@ -117,6 +117,21 @@ async fn run_fetch_with_retry(state: web::Data<AppState>, provider_id: i64, code
 }
 ```
 
+### Política de reintentos configurable (`providers.retry_policy`) — implementado 2026-10-03
+
+```json
+{
+  "max_attempts": 7,          // intentos por corrida programada
+  "base_delay_s": 600,        // espera entre intentos (exacta con backoff=fixed)
+  "max_delay_s": 600,         // tope para backoff exponencial
+  "backoff": "fixed",         // "fixed" | "exponential" (default)
+  "jitter": false,            // aleatorizar esperas (útil con varias réplicas)
+  "retry_on_no_change": true  // seguir reintentando mientras la fuente devuelve lo ya almacenado
+}
+```
+
+Campos ausentes toman el default (`3`, `60`, `900`, `exponential`, `true`, `true`). BCV usa la de arriba: dispara a las 16:00 y, mientras la página siga mostrando la tasa ya guardada (`NoChange`), reintenta cada 10 min hasta ~17:00. Un `429` respeta `Retry-After` independientemente del backoff. Editable en la fila del provider sin redeploy (el reload loop no hace falta: la política se lee en cada corrida).
+
 ## Reload dinámico
 
 `POST /admin/scheduler/reload` (o el job interno cada 5 min) re-lee `providers` y:

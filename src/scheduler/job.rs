@@ -74,19 +74,35 @@ const DEFAULT_FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 /// a healthy run releases the lock explicitly when it finishes.
 const DEFAULT_LOCK_TTL: Duration = Duration::from_secs(300);
 
+/// How the wait between attempts grows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backoff {
+	/// `base × 2^(attempt-1)`, capped at `max_delay`.
+	Exponential,
+	/// Always `base_delay` (capped at `max_delay`) — e.g. "check BCV every
+	/// 10 minutes until the new rate shows up".
+	Fixed,
+}
+
 /// Retry policy mirroring the JSONB shape stored in `providers.retry_policy`:
 /// `{"max_attempts": int, "base_delay_s": int, "max_delay_s": int,
-///   "jitter": bool}`.
+///   "jitter": bool, "backoff": "exponential"|"fixed",
+///   "retry_on_no_change": bool}`.
 ///
 /// Use [`Self::from_jsonb`] to parse one out of the DB column. Missing or
 /// invalid fields fall back to [`Self::DEFAULT`] — a permissive policy that
 /// still bounds retries.
 #[derive(Debug, Clone, Copy)]
 pub struct RetryPolicy {
-	pub max_attempts: u16,
-	pub base_delay:   Duration,
-	pub max_delay:    Duration,
-	pub jitter:       bool,
+	pub max_attempts:       u16,
+	pub base_delay:         Duration,
+	pub max_delay:          Duration,
+	pub jitter:             bool,
+	pub backoff:            Backoff,
+	/// Keep retrying when the upstream still serves what is already stored
+	/// (`NoChange`) — for sources that publish around a known time but may
+	/// be late. `false` ends the run on the first `NoChange`.
+	pub retry_on_no_change: bool,
 }
 
 impl RetryPolicy {
@@ -95,10 +111,12 @@ impl RetryPolicy {
 	/// `DEFAULT '{"max_attempts":3,"base_delay_s":60,"max_delay_s":900,
 	/// "jitter":true}'::jsonb` in `migrations/20260513025357_…`.
 	pub const DEFAULT: Self = Self {
-		max_attempts: 3,
-		base_delay:   Duration::from_secs(60),
-		max_delay:    Duration::from_secs(900),
-		jitter:       true,
+		max_attempts:       3,
+		base_delay:         Duration::from_secs(60),
+		max_delay:          Duration::from_secs(900),
+		jitter:             true,
+		backoff:            Backoff::Exponential,
+		retry_on_no_change: true,
 	};
 
 	/// Parse a `providers.retry_policy` JSONB value. Per-field defaults are
@@ -135,7 +153,21 @@ impl RetryPolicy {
 			.and_then(JsonValue::as_bool)
 			.unwrap_or(Self::DEFAULT.jitter);
 
-		Self { max_attempts, base_delay, max_delay, jitter }
+		let backoff = match object.get("backoff").and_then(JsonValue::as_str) {
+			Some("fixed") => Backoff::Fixed,
+			Some("exponential") | None => Backoff::Exponential,
+			Some(other) => {
+				warn!(backoff = other, "Unknown `retry_policy.backoff` — using exponential.");
+				Backoff::Exponential
+			}
+		};
+
+		let retry_on_no_change = object
+			.get("retry_on_no_change")
+			.and_then(JsonValue::as_bool)
+			.unwrap_or(Self::DEFAULT.retry_on_no_change);
+
+		Self { max_attempts, base_delay, max_delay, jitter, backoff, retry_on_no_change }
 	}
 
 	/// Exponential backoff: each attempt doubles the previous delay, capped
@@ -149,7 +181,10 @@ impl RetryPolicy {
 	pub fn delay_for_attempt(&self, attempt: u16) -> Duration {
 		let attempt = attempt.max(1);
 		// `attempt - 1` capped at 31 keeps the left-shift safely inside `u64`.
-		let exponent = u32::from((attempt - 1).min(31));
+		let exponent = match self.backoff {
+			Backoff::Exponential => u32::from((attempt - 1).min(31)),
+			Backoff::Fixed => 0,
+		};
 		let multiplier = 1u64.checked_shl(exponent).unwrap_or(u64::MAX);
 		let raw_secs = self.base_delay.as_secs().saturating_mul(multiplier);
 		let capped_secs = raw_secs.min(self.max_delay.as_secs());
@@ -386,9 +421,10 @@ async fn run_attempts(
 					}
 				}
 				// Spec 07 keeps retrying on `NoChange` to catch slightly
-				// delayed publications. After the final attempt we return
-				// `NoChange` as a terminal success.
-				if attempt < policy.max_attempts {
+				// delayed publications (configurable per provider). After
+				// the final attempt we return `NoChange` as a terminal
+				// success.
+				if policy.retry_on_no_change && attempt < policy.max_attempts {
 					let delay = policy.delay_for_attempt(attempt);
 					debug!(
 						provider = provider_code,
@@ -528,6 +564,23 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn retry_policy_parses_backoff_and_no_change_flag() {
+		let value = serde_json::json!({
+			"max_attempts": 7, "base_delay_s": 600, "max_delay_s": 600,
+			"jitter": false, "backoff": "fixed", "retry_on_no_change": false,
+		});
+		let policy = RetryPolicy::from_jsonb(&value);
+		assert_eq!(policy.backoff, Backoff::Fixed);
+		assert!(!policy.retry_on_no_change);
+		// Fixed: every wait is the base delay.
+		for attempt in 1..=6 {
+			assert_eq!(policy.delay_for_attempt(attempt), Duration::from_secs(600));
+		}
+		assert_eq!(RetryPolicy::from_jsonb(&serde_json::json!({})).backoff, Backoff::Exponential);
+		assert!(RetryPolicy::from_jsonb(&serde_json::json!({})).retry_on_no_change);
+	}
+
+	#[test]
 	fn retry_policy_default_matches_db_seed() {
 		let policy = RetryPolicy::DEFAULT;
 		assert_eq!(policy.max_attempts, 3);
@@ -587,6 +640,7 @@ mod tests {
 			base_delay:   Duration::from_secs(10),
 			max_delay:    Duration::from_secs(200),
 			jitter:       false,
+			..RetryPolicy::DEFAULT
 		};
 		assert_eq!(policy.delay_for_attempt(1), Duration::from_secs(10));
 		assert_eq!(policy.delay_for_attempt(2), Duration::from_secs(20));
@@ -605,6 +659,7 @@ mod tests {
 			base_delay:   Duration::from_secs(100),
 			max_delay:    Duration::from_secs(100),
 			jitter:       true,
+			..RetryPolicy::DEFAULT
 		};
 		// Capped value = 100 → equal-jitter band [50, 100].
 		for _ in 0..32 {
@@ -624,6 +679,7 @@ mod tests {
 			base_delay:   Duration::from_secs(10),
 			max_delay:    Duration::from_secs(100),
 			jitter:       false,
+			..RetryPolicy::DEFAULT
 		};
 		// Defensive — 0 should not panic on the underflow in `attempt - 1`.
 		assert_eq!(policy.delay_for_attempt(0), Duration::from_secs(10));
@@ -636,6 +692,7 @@ mod tests {
 			base_delay:   Duration::from_secs(60),
 			max_delay:    Duration::from_secs(900),
 			jitter:       false,
+			..RetryPolicy::DEFAULT
 		};
 		// `attempt - 1` shifted by ~65535 must NOT overflow `u64`.
 		assert_eq!(policy.delay_for_attempt(u16::MAX), Duration::from_secs(900));
