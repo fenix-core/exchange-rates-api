@@ -52,7 +52,7 @@ src/
 |---|---|---|---|---|
 | `ve_bcv` | `/v1/ve/bcv` | HTML bcv.org.ve | USD EUR CNY RUB TRY | reporta fecha valor → `published_at` = día hábil anterior 16:00, `valid_from` = fecha valor 08:00 |
 | `ve_binance_p2p` | `/v1/ve/binance` | API P2P de Binance | USDT (`buy`/`sell`) | media top-20 + mediana; nunca fetch desde requests |
-| `ve_dolar_promedio` | `/v1/ve/promedio` | derivado (BCV + Binance compra) | USD | `contributing_sources` auditable |
+| `ve_dolar_promedio` | `/v1/ve/promedio` (alias `/average`) | derivado: proveedores de VE con `affects_average` (hoy BCV + Binance compra) | USD | `contributing_sources` auditable; `?promedio=true` lo agrega a cualquier ruta |
 | `ar_bcra` | `/v1/ar/bcra` | API BCRA v4, variable 5 (A3500) | USD | ventana de 10 días |
 | `co_banrep` | `/v1/co/banrep` | datos.gov.co TRM | USD | `published_at` = `vigenciadesde` |
 | `mx_banxico` | `/v1/mx/banxico` | API SIE (FIX SF43718) | USD | solo con `BANXICO_TOKEN`; no verificado en vivo |

@@ -215,7 +215,11 @@ GET /v1/{country}/{provider}/{currency}→ Una tasa (case-insensitive). Por defe
                                          next_valid_from.
 GET /v1/ve/binance/usdt?trade_side=buy|sell
                                        → Binance P2P USDT/VES (media del top-20 + median_rate, sample_size)
-GET /v1/ve/promedio/usd                → Dólar Promedio = (BCV USD + Binance compra) / 2, con contributing_sources
+GET /v1/ve/promedio/usd                → Dólar Promedio: media de los proveedores de VE marcados affects_average
+                                         (hoy BCV USD + Binance compra), con contributing_sources.
+                                         Alias: /v1/ve/average/usd. Agregar ?promedio=true (o avg / average) a
+                                         cualquier ruta de tasas para incluir el promedio (filas {MONEDA}_AVERAGE /
+                                         campo `average`).
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Histórico almacenado (raw|daily|weekly|monthly)
 
@@ -223,6 +227,7 @@ POST /admin/providers/{code}/import    → Importación masiva (multipart; requi
 GET  /admin/imports/{id}               → Estado del job de importación
 GET|PUT /admin/notification-policy     → Política global de canales (channels + events)
 GET|PUT|DELETE /admin/providers/{code}/notification-policy → Override por proveedor (DELETE = heredar) + política efectiva
+GET|PUT /admin/providers/{code}/affects-average → Si el proveedor cuenta para el promedio del país
 GET|POST /admin/webhooks               → Suscripciones de webhooks (POST devuelve el secreto de firma una sola vez)
 GET|DELETE /admin/webhooks/{id}, GET /admin/webhooks/{id}/deliveries, POST /admin/webhooks/{id}/test
 ```

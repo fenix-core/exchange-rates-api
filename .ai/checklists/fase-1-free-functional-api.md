@@ -6,7 +6,7 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 95 | 91 | 4 | 96% | 🟡 En progreso |
+| 98 | 94 | 4 | 96% | 🟡 En progreso |
 <!-- resumen-totales:end -->
 
 ## Tarea 1.0 — Migración Actix → Axum [DONE ✅ 2026-05-03]
@@ -154,6 +154,12 @@ El BCV da la tasa oficial; el mercado real opera contra el paralelo, cuyo proxy 
 
 - [x] [P1/C2] Provider `ve_dolar_promedio` (`kind='aggregator'`): `(binance_buy + bcv_usd) / 2`, media simple sin ponderar. **`contributing_sources` obligatorio** con ambos `rates_id` para que sea auditable. Si falta una de las dos fuentes, no se publica fila. (2026-10-03) — `rate_service::compute_dolar_promedio` / `refresh_aggregates`: se recalcula cuando BCV o Binance persisten filas nuevas; `contributing_sources` con `formula` + ambos `rates_id`/tasa/lado; sin una de las dos fuentes no se publica; mismas entradas → no-op. `published_at` = entrada más reciente acotada a `now` (la fecha valor del BCV puede estar días adelante).
 - [x] [P1/C1] `GET /v1/ve/promedio/usd`. (2026-10-03) — entrada de registry `DolarPromedioProvider` (slug `promedio`, nunca programada ni fetcheada).
+
+### Promedio por país (2026-10-03)
+
+- [x] [P1/C2] Alias `/v1/ve/average` = `/v1/ve/promedio` (`ExchangeProvider::route_aliases`).
+- [x] [P1/C2] `providers.affects_average` (default true) + `provider_currencies.average_currencies_id` (USDT → USD); promedio genérico por moneda sobre los proveedores marcados del país (≥ 2 fuentes); admin `GET/PUT /admin/providers/{code}/affects-average` con recálculo inmediato. Corrige que un cambio de composición del promedio se descartaba (ahora `published_at` = instante del cálculo).
+- [x] [P1/C2] `?promedio=true` / `avg` / `average`: filas `{MONEDA}_AVERAGE` en listados, campo `average` en tasas individuales (mapeo por moneda equivalente); también sin persistencia.
 
 ### Tests
 

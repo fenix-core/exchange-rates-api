@@ -216,7 +216,10 @@ GET /v1/{country}/{provider}/{currency}→ Single rate (case-insensitive). Defau
                                          next_valid_from.
 GET /v1/ve/binance/usdt?trade_side=buy|sell
                                        → Binance P2P USDT/VES (mean of top-20 ads + median_rate, sample_size)
-GET /v1/ve/promedio/usd                → Dólar Promedio = (BCV USD + Binance buy) / 2, with contributing_sources
+GET /v1/ve/promedio/usd                → Dólar Promedio: mean of the VE providers flagged affects_average
+                                         (today BCV USD + Binance buy), with contributing_sources.
+                                         Alias: /v1/ve/average/usd. Add ?promedio=true (or avg / average) to any
+                                         rate route to include the average ({CUR}_AVERAGE rows / `average` field).
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Stored history (raw|daily|weekly|monthly)
 
@@ -224,6 +227,7 @@ POST /admin/providers/{code}/import    → Bulk import (multipart; requires ADMI
 GET  /admin/imports/{id}               → Import job status
 GET|PUT /admin/notification-policy     → Global channel policy (channels + events)
 GET|PUT|DELETE /admin/providers/{code}/notification-policy → Per-provider override (DELETE = inherit) + effective policy
+GET|PUT /admin/providers/{code}/affects-average → Whether the provider counts toward the country average
 GET|POST /admin/webhooks               → Webhook subscriptions (POST returns the signing secret once)
 GET|DELETE /admin/webhooks/{id}, GET /admin/webhooks/{id}/deliveries, POST /admin/webhooks/{id}/test
 ```
