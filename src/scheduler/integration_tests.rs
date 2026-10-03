@@ -73,6 +73,8 @@ async fn rates_count(pool: &PgPool) -> i64 {
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
 async fn registered_cron_job_fires_and_persists(pool: PgPool) {
+	// Open every day: this test must pass on weekends too.
+	plain_calendar(&pool, BCV).await;
 	sqlx::query("UPDATE providers SET schedule_cron = '* * * * * *' WHERE code = $1")
 		.bind(BCV)
 		.execute(&pool)
@@ -251,4 +253,48 @@ async fn bcv_seed_uses_value_date_rule_and_fixed_retries(pool: PgPool) {
 	assert!(policy.retry_on_no_change);
 	assert_eq!(policy.max_attempts, 7);
 	assert_eq!(policy.delay_for_attempt(3), Duration::from_secs(600));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn scheduled_tick_honours_the_publication_calendar(pool: PgPool) {
+	use chrono::{DateTime, Utc};
+	use super::job::run_scheduled_tick_at;
+
+	let at = |rfc3339: &str| DateTime::parse_from_rfc3339(rfc3339).unwrap().with_timezone(&Utc);
+	let attempts = |pool: PgPool| async move {
+		let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rate_fetch_attempts").fetch_one(&pool).await.unwrap();
+		count
+	};
+	sqlx::query(
+		"UPDATE providers SET calendar_policy = calendar_policy || '{\"skip_dates\": [\"2026-10-15\"]}'::jsonb
+		 WHERE code = $1",
+	)
+	.bind(BCV)
+	.execute(&pool)
+	.await
+	.unwrap();
+	let state = state_with(pool.clone(), vec![Arc::new(StableProvider)]);
+
+	// 16:00 Caracas (20:00Z) on: Saturday, VE holiday (12/10), skip_dates.
+	for instant in ["2026-10-03T20:00:00Z", "2026-10-12T20:00:00Z", "2026-10-15T20:00:00Z"] {
+		assert!(
+			matches!(run_scheduled_tick_at(&state, BCV, at(instant)).await, FetchRunOutcome::SkippedNonBusinessDay),
+			"{instant} should be skipped"
+		);
+	}
+	assert_eq!(attempts(pool.clone()).await, 0, "the source was never called");
+
+	// A regular Friday runs.
+	assert!(matches!(
+		run_scheduled_tick_at(&state, BCV, at("2026-10-02T20:00:00Z")).await,
+		FetchRunOutcome::Success { .. }
+	));
+
+	// Binance trades 24/7: Saturday runs too.
+	let binance_state = state_with(pool.clone(), vec![]);
+	assert!(!matches!(
+		run_scheduled_tick_at(&binance_state, "ve_binance_p2p", at("2026-10-03T20:00:00Z")).await,
+		FetchRunOutcome::SkippedNonBusinessDay
+	));
 }

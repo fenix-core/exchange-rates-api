@@ -75,7 +75,7 @@ async fn current_rate_compares_against_previous_publication(pool: PgPool) {
 	let current = rate_service::current_rate(&pool, providers_id, usd, TradeSide::Mid).await.unwrap().unwrap();
 	assert_eq!(current.latest.rate, dec("36.4250"));
 
-	let response = current.to_response("BCV", "VES", "USD");
+	let response = current.to_response("BCV", "VES", "USD", &crate::providers::calendar::CalendarPolicy::permissive(chrono_tz::UTC));
 	assert_eq!(response.previous_rate, Some(dec("36.1830")));
 	assert_eq!(response.amount_difference, Some(dec("0.2420")));
 	assert_eq!(response.percent_difference, Some(dec("0.6688")));
@@ -94,7 +94,9 @@ async fn persist_raw_rates_applies_provider_validity_rule(pool: PgPool) {
 	rate_service::persist_raw_rates(&pool, providers_id, &rates).await.unwrap();
 
 	let row = rates_repo::latest_rate(&pool, providers_id, usd, TradeSide::Mid).await.unwrap().unwrap();
-	assert_eq!(row.published_at, at("2026-05-05T04:00:00Z"));
+	// ADR 0013: the real publication — previous business day (Mon 04/05)
+	// at 16:00 Caracas — is stored as `published_at`.
+	assert_eq!(row.published_at, at("2026-05-04T20:00:00Z"));
 	assert_eq!(row.valid_from, at("2026-05-05T12:00:00Z"));
 }
 
@@ -256,8 +258,10 @@ async fn unsupported_currency_is_problem_json_404(pool: PgPool) {
 // History endpoint
 // =====================================================================
 
-/// Three USD publications over two Caracas days + one in the next month.
+/// Three USD publications over two Caracas days + one in the next month,
+/// on a plain publication-date provider (several per day allowed).
 async fn seed_usd_history(pool: &PgPool) {
+	plain_calendar(pool, BCV).await;
 	let (providers_id, _) = ids(pool, BCV, "USD").await;
 	let rates = vec![
 		raw_rate("USD", "36.10", at("2026-05-04T13:00:00Z")),
@@ -647,4 +651,72 @@ async fn only_a_future_rate_stored_is_served_as_current(pool: PgPool) {
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(dec_field(&current["rate"]), dec("871.3689"));
 	assert_eq!(current["valid_from"], (bcv_value_date(2) + chrono::Duration::hours(8)).to_rfc3339());
+}
+
+
+
+
+// =====================================================================
+// ADR 0013 — publication vs value date, holidays, conditional GET
+// =====================================================================
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn bcv_response_carries_both_dates_and_the_legacy_timestamp(pool: PgPool) {
+	let (providers_id, _) = ids(&pool, BCV, "USD").await;
+	// Value date Monday 05/10/2026 (stored by the provider as 00:00 Caracas).
+	rate_service::persist_raw_rates(&pool, providers_id, &bcv_publication("871.3689", at("2026-10-05T04:00:00Z")))
+		.await
+		.unwrap();
+	let (status, body) = get_json(state_with(pool, vec![]), "/v1/ve/bcv/usd").await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["published_at"], "2026-10-02T20:00:00+00:00", "Friday 16:00 Caracas");
+	assert_eq!(body["value_date"], "2026-10-05");
+	assert_eq!(body["valid_from"], "2026-10-05T12:00:00+00:00", "Monday 08:00 Caracas");
+	assert_eq!(body["timestamp"], "2026-10-05T04:00:00+00:00", "/v1 timestamp unchanged: value date");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn holidays_endpoint(pool: PgPool) {
+	let state = state_with(pool, vec![]);
+	let (status, body) = get_json(state.clone(), "/v1/ve/holidays?year=2026").await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["meta"]["country"], "VE");
+	assert_eq!(body["meta"]["total"], 12);
+	assert_eq!(body["data"][0]["date"], "2026-01-01");
+
+	let (status, empty) = get_json(state.clone(), "/v1/ar/holidays?year=2026").await;
+	assert_eq!(status, StatusCode::OK, "known country, no rows yet");
+	assert_eq!(empty["meta"]["total"], 0);
+
+	let (status, _) = get_json(state.clone(), "/v1/zz/holidays").await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	let (status, _) = get_json(state, "/v1/ve/holidays?year=abc").await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn rates_support_conditional_get(pool: PgPool) {
+	let (providers_id, _) = ids(&pool, BCV, "USD").await;
+	rate_service::persist_raw_rates(&pool, providers_id, &bcv_publication("866.5612", at("2026-10-02T04:00:00Z")))
+		.await
+		.unwrap();
+	let state = state_with(pool, vec![]);
+
+	let request = || Request::builder().uri("/v1/ve/bcv/usd");
+	let first = build_router(state.clone()).oneshot(request().body(Body::empty()).unwrap()).await.unwrap();
+	assert_eq!(first.status(), StatusCode::OK);
+	let etag = first.headers()["etag"].clone();
+	assert!(first.headers()["cache-control"].to_str().unwrap().starts_with("public, max-age="));
+
+	let second = build_router(state)
+		.oneshot(request().header("if-none-match", etag.clone()).body(Body::empty()).unwrap())
+		.await
+		.unwrap();
+	assert_eq!(second.status(), StatusCode::NOT_MODIFIED);
+	assert_eq!(second.headers()["etag"], etag);
+	let bytes = axum::body::to_bytes(second.into_body(), usize::MAX).await.unwrap();
+	assert!(bytes.is_empty());
 }

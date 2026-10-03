@@ -160,6 +160,22 @@ pub async fn get_json(state: AppState, uri: &str) -> (StatusCode, JsonValue) {
 
 
 
+/// Make `provider` a plain publication-date source open every day:
+/// `calendar_policy` NULL + `immediate` validity. For tests about generic
+/// behaviour (history, scheduler firing) that use BCV only as a vehicle.
+pub async fn plain_calendar(pool: &PgPool, provider: &str) {
+	sqlx::query(
+		"UPDATE providers
+		 SET calendar_policy = NULL,
+		     validity_rule = '{\"type\": \"immediate\", \"timezone\": \"America/Caracas\"}'::jsonb
+		 WHERE code = $1",
+	)
+	.bind(provider)
+	.execute(pool)
+	.await
+	.unwrap();
+}
+
 /// Send any request through the real router.
 pub async fn send(state: AppState, request: Request<Body>) -> (StatusCode, axum::http::HeaderMap, JsonValue) {
 	let response = build_router(state).oneshot(request).await.unwrap();

@@ -85,8 +85,11 @@ pub async fn find_base_currencies_id_by_id(
 /// of the provider's country, used to load its holiday calendar.
 #[derive(Debug, Clone)]
 pub struct ValidityContext {
-	pub validity_rule: Option<serde_json::Value>,
-	pub country_code:  String,
+	pub validity_rule:   Option<serde_json::Value>,
+	pub calendar_policy: Option<serde_json::Value>,
+	pub country_code:    String,
+	/// IANA zone of the provider's country — default calendar timezone.
+	pub timezone:        String,
 }
 
 /// Fetch the [`ValidityContext`] for a provider. Returns `None` when the
@@ -95,8 +98,8 @@ pub async fn find_validity_context_by_id(
 	pool:         &PgPool,
 	providers_id: i64,
 ) -> Result<Option<ValidityContext>, sqlx::Error> {
-	let row: Option<(Option<serde_json::Value>, String)> = sqlx::query_as(
-		"SELECT p.validity_rule, c.code::TEXT
+	let row: Option<(Option<serde_json::Value>, Option<serde_json::Value>, String, String)> = sqlx::query_as(
+		"SELECT p.validity_rule, p.calendar_policy, c.code::TEXT, c.default_timezone
 		 FROM providers p
 		 JOIN countries c ON c.countries_id = p.countries_id
 		 WHERE p.providers_id = $1
@@ -106,7 +109,12 @@ pub async fn find_validity_context_by_id(
 	.fetch_optional(pool)
 	.await?;
 
-	Ok(row.map(|(validity_rule, country_code)| ValidityContext { validity_rule, country_code }))
+	Ok(row.map(|(validity_rule, calendar_policy, country_code, timezone)| ValidityContext {
+		validity_rule,
+		calendar_policy,
+		country_code,
+		timezone,
+	}))
 }
 
 /// A provider row the scheduler should register a cron job for.
@@ -148,6 +156,7 @@ pub struct ProviderSummary {
 	/// IANA timezone of the provider's country.
 	pub timezone:      String,
 	pub base_url:      Option<String>,
+	pub calendar_policy: Option<serde_json::Value>,
 }
 
 /// Active provider by `code`, joined with its country and base currency.
@@ -157,7 +166,8 @@ pub async fn find_summary_by_code(pool: &PgPool, code: &str) -> Result<Option<Pr
 		        c.code::TEXT AS country_code,
 		        b.code::TEXT AS base_currency,
 		        c.default_timezone AS timezone,
-		        p.base_url
+		        p.base_url,
+		        p.calendar_policy
 		 FROM providers p
 		 JOIN countries c  ON c.countries_id  = p.countries_id
 		 JOIN currencies b ON b.currencies_id = p.base_currencies_id

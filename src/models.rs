@@ -51,6 +51,14 @@ pub struct RateResponse {
 	// Validity window of this rate. `valid_until` is open (`null`) until a
 	// newer rate is published. `next_valid_from` appears on the rate in force
 	// when the source already published the next one (`?next=true` serves it).
+	// Real publication instant ("fecha de operación") and the local date
+	// the rate applies from ("fecha valor"). For most sources they match;
+	// BCV publishes Friday 16:00 a Monday value date. `timestamp` keeps its
+	// historical meaning (value date for BCV) for `/v1` compatibility.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub published_at: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub value_date: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub valid_from: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,6 +88,8 @@ impl Default for RateResponse {
 			trade_side: None,
 			median_rate: None,
 			sample_size: None,
+			published_at: None,
+			value_date: None,
 			valid_from: None,
 			valid_until: None,
 			next_valid_from: None,

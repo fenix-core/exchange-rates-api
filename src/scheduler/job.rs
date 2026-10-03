@@ -41,7 +41,7 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use rand::Rng;
 use serde_json::Value as JsonValue;
 use tracing::{debug, error, info, warn};
@@ -56,7 +56,9 @@ use uuid::Uuid;
 use crate::app_state::AppState;
 use crate::cache::Cache;
 use crate::providers::{CurrencyCode, ExchangeProvider, FetchContext, ProviderError};
-use crate::repository::{providers_repo, rate_fetch_attempts_repo, rates_repo};
+use crate::providers::calendar::CalendarPolicy;
+use crate::providers::validity::StaticHolidays;
+use crate::repository::{holidays_repo, providers_repo, rate_fetch_attempts_repo, rates_repo};
 use crate::services::rate_service;
 
 /// Default user agent used by the scheduler's fetch context. Identifies the
@@ -235,6 +237,55 @@ pub enum FetchRunOutcome {
 	/// Another run (this or another replica) holds
 	/// `lock:fetch:{providers_id}`. The tick is skipped.
 	SkippedLocked,
+
+	/// The provider's `calendar_policy` says the source does not publish
+	/// today (weekend, holiday, `skip_dates`). Nothing was fetched.
+	SkippedNonBusinessDay,
+}
+
+/// Entry point of a scheduled cron tick: honour the provider's publication
+/// calendar (ADR 0013), then run [`run_fetch_with_retry`]. Calendar lookup
+/// failures fail open — a DB hiccup must not silence a publication day.
+pub async fn run_scheduled_tick(state: &AppState, provider_code: &str) -> FetchRunOutcome {
+	run_scheduled_tick_at(state, provider_code, Utc::now()).await
+}
+
+/// [`run_scheduled_tick`] with an explicit clock (tests).
+pub async fn run_scheduled_tick_at(state: &AppState, provider_code: &str, now: DateTime<Utc>) -> FetchRunOutcome {
+	if let Some(pool) = state.pool.as_ref() {
+		if let Some(local_date) = non_business_day(pool, provider_code, now).await {
+			info!(provider = provider_code, %local_date, "Not a business day for this provider — tick skipped.");
+			return FetchRunOutcome::SkippedNonBusinessDay;
+		}
+	}
+	run_fetch_with_retry(state, provider_code).await
+}
+
+/// `Some(local date)` when `now` falls on a non-business day of the
+/// provider's calendar; `None` when it is a business day or when the
+/// calendar cannot be loaded.
+async fn non_business_day(pool: &PgPool, provider_code: &str, now: DateTime<Utc>) -> Option<chrono::NaiveDate> {
+	let providers_id = providers_repo::find_id_by_code(pool, provider_code).await.ok()??;
+	let context = match providers_repo::find_validity_context_by_id(pool, providers_id).await {
+		Ok(Some(context)) => context,
+		Ok(None) => return None,
+		Err(error) => {
+			warn!(provider = provider_code, %error, "DB error loading calendar_policy — running the tick anyway.");
+			return None;
+		}
+	};
+	let calendar = CalendarPolicy::from_jsonb(
+		context.calendar_policy.as_ref(),
+		context.timezone.parse().unwrap_or(chrono_tz::UTC),
+	);
+	let holidays = holidays_repo::load_static_for_country(pool, &context.country_code)
+		.await
+		.unwrap_or_else(|error| {
+			warn!(provider = provider_code, %error, "DB error loading holidays — ignoring them for this tick.");
+			StaticHolidays::new()
+		});
+	let local_date = calendar.local_date(now);
+	(!calendar.is_business_day(local_date, &holidays)).then_some(local_date)
 }
 
 /// Drive one cron tick for `provider_code`. See the module-level docs for

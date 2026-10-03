@@ -52,3 +52,46 @@ pub async fn load_static_for_country(
 	let dates = rows.into_iter().map(|(date,)| date);
 	Ok(StaticHolidays::new().with(country_code.to_string(), dates))
 }
+
+/// A holiday as exposed by `GET /v1/{country}/holidays`.
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+pub struct HolidayRow {
+	#[serde(rename = "date")]
+	pub holiday_date: NaiveDate,
+	pub name:         String,
+}
+
+/// Active holidays of a country in `year`, chronological. `None` when the
+/// country is not in the catalog (lets the handler answer 404 instead of an
+/// ambiguous empty list).
+pub async fn list_for_country_year(
+	pool:         &PgPool,
+	country_code: &str,
+	year:         i32,
+) -> Result<Option<Vec<HolidayRow>>, sqlx::Error> {
+	let country_exists: bool = sqlx::query_scalar(
+		"SELECT EXISTS (SELECT 1 FROM countries WHERE code = $1 AND is_active AND status = 'active')",
+	)
+	.bind(country_code)
+	.fetch_one(pool)
+	.await?;
+	if !country_exists {
+		return Ok(None);
+	}
+
+	let rows = sqlx::query_as::<_, HolidayRow>(
+		"SELECT h.holiday_date, h.name
+		 FROM holidays h
+		 JOIN countries c ON c.countries_id = h.countries_id
+		 WHERE c.code = $1
+		   AND EXTRACT(YEAR FROM h.holiday_date) = $2
+		   AND h.is_active
+		   AND h.status = 'active'
+		 ORDER BY h.holiday_date",
+	)
+	.bind(country_code)
+	.bind(year)
+	.fetch_all(pool)
+	.await?;
+	Ok(Some(rows))
+}

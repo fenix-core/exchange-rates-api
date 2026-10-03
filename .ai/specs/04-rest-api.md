@@ -279,6 +279,25 @@ Algunas fuentes publican antes de que la tasa rija (BCV: el viernes 16:00 public
 
 Campos agregados al DTO actual (omitidos cuando no aplican): `valid_from`, `valid_until`, `next_valid_from`. La cache separa vigente y próxima y nunca vive más allá del momento en que cambia la respuesta (`next_valid_from`).
 
+### Fechas de publicación y vigencia — implementado 2026-10-03 (ADR 0013, etapa 1)
+
+Cada tasa trae ambas fechas:
+
+| Campo | Significado | BCV (publica vie 16:00 la del lunes) |
+|---|---|---|
+| `published_at` | instante real de publicación ("fecha de operación") | `2026-10-02T20:00:00Z` |
+| `value_date` | fecha local desde la que rige ("fecha valor") | `2026-10-05` |
+| `valid_from` | instante de entrada en vigencia | `2026-10-05T12:00:00Z` (08:00 Caracas) |
+| `timestamp` | **compatibilidad `/v1`**: fecha valor a medianoche local para fuentes `value_date`, `published_at` para el resto. Deprecado — usar los campos de arriba | `2026-10-05T04:00:00Z` |
+
+### GET condicional
+
+Las respuestas de tasas, histórico y feriados llevan `ETag` (débil) y `Cache-Control: public, max-age=N`. Con `If-None-Match` igual al `ETag` la API responde `304 Not Modified` sin cuerpo. En tasas, `max-age` = 60 s acotado al próximo cambio de vigencia (`next_valid_from` / `valid_from` futuro). Es el canal base para clientes que solo pueden hacer polling (plugins PHP, ERPs on-premise).
+
+### Feriados
+
+`GET /v1/{country}/holidays?year=YYYY` (default: año actual) → `{"data": [{"date": "2026-01-01", "name": "Año Nuevo"}], "meta": {"country": "VE", "year": 2026, "total": 12}}`. País desconocido → 404; país sin feriados cargados → 200 con lista vacía.
+
 ## Caching HTTP
 
 - Endpoints públicos de tasas: `Cache-Control: public, max-age=60` + `ETag` basado en `(provider_id, currency, published_at)`.

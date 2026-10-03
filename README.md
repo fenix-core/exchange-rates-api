@@ -171,7 +171,12 @@ CI runs the same thing in the `integration` job with Postgres + Redis service co
 
 ## Bulk import (offline CLI)
 
-Same engine as `POST /admin/providers/{code}/import`, without the 50 MB upload cap:
+Same engine as `GET /v1/{country}/holidays?year=YYYY  → National holidays used by the publication calendars
+
+Rate responses carry published_at (real publication), value_date and valid_from, plus ETag /
+Cache-Control (send If-None-Match to get 304 Not Modified). `timestamp` is kept for compatibility.
+
+POST /admin/providers/{code}/import`, without the 50 MB upload cap:
 
 ```bash
 cargo run --bin importer -- --provider ve_bcv --file ./history.csv                 # generic date,currency,rate[,inverted_rate]
