@@ -1,0 +1,138 @@
+# ADR 0013 — Política de calendario por proveedor y canales de notificación a consumidores
+
+- **Status:** Propuesto
+- **Fecha:** 2026-10-03
+- **Relacionado:** [ADR 0003](0003-validity-rule-jsonb.md) (validity_rule JSONB), [spec 07](../specs/07-scheduler.md), [spec 11](../specs/11-webhooks.md), [spec 13](../specs/13-domain-rules.md), PR #57 (tasa vigente vs `?next=true`)
+
+## Contexto
+
+### 1. Dos fechas distintas por tasa
+
+Cada publicación tiene **dos instantes** que en la mayoría de las fuentes coinciden y en el BCV no:
+
+| Fuente | Fecha de publicación ("operación") | Fecha de vigencia ("valor") |
+|---|---|---|
+| BCV | martes 16:00 | miércoles 08:00 |
+| BCV | viernes 16:00 | lunes 08:00 (sáb/dom/feriado siguen con la del viernes) |
+| BCRA A3500, Banxico FIX | día D (~15:00 / ~12:00) | día D (inmediata) |
+| Banrep TRM | viernes | sábado 00:00 → lunes (vigencia explícita en la fuente) |
+| Binance P2P | cada poll | inmediata |
+
+Desde #57 la API expone `valid_from` correcto (regla `value_date`) y sirve la tasa en vigor por defecto. Pero para el BCV, `published_at` (y `timestamp` en la respuesta) sigue guardando la **fecha valor**: no existe la fecha de operación real.
+
+### 2. El scheduler no conoce el calendario
+
+Lo configurable hoy por proveedor: `schedule_cron` (días/horas en la zona del país), `retry_policy` (intentos, espera, backoff, jitter, `retry_on_no_change`) y `validity_rule`. **No** hay forma de saltar feriados ni fechas puntuales: un feriado el job del BCV corre, recibe lo ya guardado y reintenta 7 veces. La tabla `holidays` existe (VE 2025-2027) pero solo la usa el motor de vigencia.
+
+### 3. Cómo consume hoy el ERP propio (optibienestar-360)
+
+Revisado en `optibienestar-360-backend` (`modules/exchangerate`, `V85__exchange_rates.sql`, `V93__exchange_rate_ingestion.sql`) y `centro-optico-vicente` (ADR 0015 + plan del conversor):
+
+- **Polling** `GET /v1/ve/bcv/{usd,eur}` con un job `FETCH_EXCHANGE_RATES` a las **17:30 L-V**.
+- Interpreta `timestamp` como **fecha valor** y **re-deriva** `valid_from` (fecha valor 08:00 Caracas) y `operation_date` (día hábil anterior) con su propio `BusinessDayCalculator` y su propia tabla `holidays` (con recurrencia anual y alcance país/estado/ciudad). Esa tabla tiene deuda operativa: Semana Santa se carga a mano cada año.
+- Idempotencia por `(base, quote, operation_date)`; fallback manual si la API cae.
+
+Consecuencias: (a) la lógica de calendario está **duplicada en cada consumidor**; (b) si el BCV publica después de las 17:30, el ERP no se entera hasta el día siguiente; (c) cualquier cambio de semántica de `timestamp` rompe al ERP.
+
+### 4. Roadmap de consumidores
+
+1. ERPs/sistemas administrativos propios (hoy).
+2. Web con calculadoras (Fase 2).
+3. App móvil (Fase 3).
+4. Plugins e-commerce: WordPress/WooCommerce, PrestaShop, Shopify, Magento… (PHP/JS, hosting compartido, cron de WP).
+5. Plugins para ERPs de terceros: Odoo, ADempiere/iDempiere, ERPNext, Galac, Confía, Valery… (muchos on-premise, sin endpoint público).
+
+Volumen de eventos: **bajo** (bancos centrales ~1/día por moneda; Binance 2 lados cada 30 min). Lo que importa no es el throughput, es **avisar a tiempo** y que cada tipo de cliente pueda recibirlo con la tecnología que tiene.
+
+## Decisión
+
+### A. Política de calendario por proveedor (`providers.calendar_policy`, JSONB)
+
+Una sola definición del calendario de cada fuente, usada por el scheduler, el motor de vigencia y la derivación de fechas:
+
+```jsonc
+{
+  "timezone": "America/Caracas",
+  "business_days": ["MON", "TUE", "WED", "THU", "FRI"],
+  "holidays_calendar": "VE",        // filas de `holidays` del país
+  "skip_holidays": true,            // el scheduler no dispara en feriados
+  "skip_dates": ["2026-12-31"],     // fechas puntuales sin publicación (decretos)
+  "extra_business_dates": [],       // excepciones: días que sí publica
+  "publish_time": "16:00",          // hora nominal de publicación
+  "source_date": "value_date"       // "publication" (default) | "value_date": qué fecha informa la fuente
+}
+```
+
+- **Scheduler**: antes de cada tick, si la fecha local no es hábil (fin de semana, feriado, `skip_dates`) se salta sin llamar a la fuente y se registra el salto (log + métrica, sin fila de intento fallido). Binance: `business_days` = los 7 días, `skip_holidays: false`.
+- **Dos fechas por tasa** (sin cambiar el esquema: `published_at` + `valid_from`):
+  - `source_date = "publication"` (BCRA, Banxico, Binance): `published_at` = lo que da la fuente; `valid_from` según `validity_rule` (normalmente `immediate`).
+  - `source_date = "value_date"` (BCV): la fuente da la fecha valor ⇒ `valid_from` = fecha valor + hora (`validity_rule`), y `published_at` = **día hábil anterior** a la fecha valor (según este calendario) a `publish_time`. El histórico XLS del BCV trae además "Fecha Operación" explícita (celda B5) y se usa directamente.
+  - Migración de datos para recalcular `published_at` de las filas BCV existentes (clave de dedup determinística).
+- **Contrato de API (sin romper `/v1`)**: se agregan `published_at` (operación) y `value_date` (fecha local de vigencia) junto a `valid_from` / `valid_until` / `next_valid_from` (#57). **`timestamp` mantiene su significado actual (fecha valor del BCV)** y se marca como deprecado en la documentación, porque el ERP lo interpreta así. Un cambio de semántica de `timestamp` queda para `/v2`.
+- **Feriados como servicio**: `GET /v1/{country}/holidays?year=` para que los consumidores dejen de mantener su propia tabla. Se evaluará adoptar la recurrencia anual del modelo del ERP (`is_recurring`/`recurrence_type`), que evita recargar cada año los feriados fijos.
+
+Con esto el ERP puede eliminar el cálculo propio para tasas: lee `published_at` (su `operation_date`) y `valid_from` tal cual.
+
+### B. Canales de notificación — evaluación
+
+| Canal | Qué es | A favor | En contra | Encaja con |
+|---|---|---|---|---|
+| **REST + GET condicional** (ETag / `Last-Modified` / `Cache-Control` hasta el próximo cambio de vigencia) | Polling barato: `304 Not Modified` si nada cambió | Cero infraestructura; funciona en cualquier stack (PHP en hosting compartido, ERPs on-prem, cron de WordPress); ya sabemos cuándo cambia la respuesta (`next_valid_from`) | Latencia = intervalo de polling | **Todos** (base obligatoria) |
+| **Webhooks** (HTTP POST firmado HMAC, reintentos, log de entregas — spec 11) | Push servidor→servidor | Estándar B2B; el consumidor no hace nada hasta que hay evento; trivial de consumir en Spring, Odoo, ERPNext, Shopify app | El consumidor necesita un endpoint HTTPS público (muchos on-prem no lo tienen); gestión de reintentos/secretos | ERP propio, ERPs de terceros con URL pública, Shopify/WooCommerce en hosting público |
+| **SSE** (Server-Sent Events) | Stream unidireccional sobre HTTP | Nativo en navegadores (`EventSource`, reconexión con `Last-Event-ID`); Axum lo trae; pasa por NPM/Traefik (desactivar buffering) | Una conexión abierta por cliente; con 2 réplicas requiere fan-out (Redis pub/sub) | Web con calculadoras (Fase 2), paneles internos |
+| **WebSocket** | Canal bidireccional | Baja latencia, bidireccional | Innecesario para datos de un solo sentido; upgrade de proxy, heartbeats, auth por conexión, más código | Solo si aparece un caso bidireccional (chat, trading). **No ahora** |
+| **Push móvil** (FCM, APNs) | Notificación al dispositivo aunque la app esté cerrada | Es lo que realmente necesita la app ("el BCV publicó la del lunes"); FCM sin costo; topics por proveedor | Cuenta Apple Developer para APNs (ya necesaria para publicar la app) | App móvil (Fase 3) |
+| **gRPC** (+ server streaming) | RPC binario con contrato protobuf | Eficiente, tipado, streaming | Navegador necesita grpc-web + proxy; soporte pobre en PHP/plugins; mantener un segundo contrato además de REST/OpenAPI | Solo B2B de alto volumen. **No ahora** |
+| **WebRTC** | Comunicación P2P de medios/datos | — | No aplica: no hay pares ni medios | **Descartado** |
+| **Kafka / RabbitMQ / NATS / MQTT** | Broker de mensajes | Desacople y replay a gran escala | Operación pesada en un VPS único (Kafka: RAM/JVM); exponer un broker a terceros es una superficie de seguridad y soporte enorme; el volumen no lo justifica | Integración interna a futuro. **No ahora**: interno con outbox + Redis (ya existe) |
+
+**Arquitectura de eventos (interna, una sola fuente de verdad):**
+
+1. `rate_service` escribe, en la misma transacción que la tasa, una fila en una tabla **outbox** `domain_events` (ADR 0006).
+2. Eventos:
+   - `rate.published`: nueva tasa almacenada (incluye `published_at`, `valid_from`).
+   - `rate.effective`: una tasa publicada **entra en vigencia** (BCV lunes 08:00). La agenda el scheduler al persistir una tasa con `valid_from` futuro.
+   - `provider.fetch_failed`: se agotaron los reintentos.
+3. Un despachador (con el lock distribuido existente, para correr una sola vez entre réplicas) reparte a cada canal: webhooks y fan-out por Redis pub/sub hacia los streams SSE de cada réplica; más adelante FCM.
+4. Garantía *at-least-once* + `event_id` estable ⇒ los consumidores deduplican (el ERP ya es idempotente por `operation_date`).
+
+### C. Qué implementar y cuándo
+
+| Etapa | Entregable | Para quién |
+|---|---|---|
+| **1 (ahora, Fase 1.5)** | `calendar_policy` + skip de feriados/fechas en el scheduler; `published_at` real del BCV + `value_date` en la respuesta; `GET /v1/{country}/holidays`; ETag / `Cache-Control` / 304 | ERP propio, todos los consumidores |
+| **2** | Outbox `domain_events` + `rate.published` / `rate.effective` / `provider.fetch_failed` + **webhooks** (suscripciones dadas de alta por admin, firma HMAC, reintentos, log) — spec 11 sin la parte self-service | ERP propio (deja de depender del cron de las 17:30) |
+| **3 (Fase 2 web)** | **SSE** `GET /v1/stream?providers=ve_bcv,ve_binance_p2p` con fan-out por Redis | Web con calculadoras |
+| **4 (Fase 3 app)** | **Push FCM/APNs** por topic de proveedor | App móvil |
+| **5 (Fase 4+)** | Webhooks self-service por API key (spec 11 completo); plugins e-commerce y ERPs de terceros con REST condicional + webhooks opcionales; OpenAPI + SDKs | Plugins y ERPs de terceros |
+| **No planificado** | WebSocket, gRPC, WebRTC, broker externo (Kafka/RabbitMQ/NATS/MQTT) | Reevaluar solo con un caso concreto (bidireccionalidad, volumen B2B alto, integración enterprise que exija broker) |
+
+## Consecuencias
+
+### Positivas
+
+- Un solo lugar define el calendario de cada fuente; los consumidores dejan de reimplementarlo (y de mantener Semana Santa a mano).
+- El scheduler deja de golpear fuentes en días sin publicación.
+- Cada segmento del roadmap tiene un canal adecuado a su tecnología, sin infraestructura nueva paga (ADR 0007): REST condicional y webhooks sirven también a PHP en hosting compartido y a ERPs on-prem.
+- `rate.effective` resuelve el caso "lunes 08:00" para clientes que no pueden razonar sobre vigencias.
+
+### Negativas / a mitigar
+
+- `timestamp` queda con semántica histórica (fecha valor del BCV) hasta `/v2`: documentarlo y marcarlo deprecado.
+- Migración de `published_at` del BCV: cambia la clave de dedup de filas existentes. Hacerla determinística y testeada contra el histórico importado.
+- Webhooks y SSE agregan estado operativo (suscripciones, secretos, conexiones abiertas, fan-out entre réplicas).
+- Push móvil depende de Google/Apple (free tier / cuenta de developer ya requerida).
+
+## Alternativas consideradas
+
+- **Dejar que cada consumidor calcule el calendario** (estado actual del ERP): descartada, porque duplica la lógica y se rompe de forma distinta en cada consumidor.
+- **Exponer un broker (Kafka/RabbitMQ) a clientes**: descartada para este volumen y este perfil de clientes.
+- **WebSocket en vez de SSE para la web**: sin beneficio para datos unidireccionales y con más complejidad.
+- **Cambiar ya la semántica de `timestamp`**: descartada, porque rompe al ERP en producción.
+
+## Tareas derivadas
+
+- [ ] Etapa 1: migración `calendar_policy` + seeds por proveedor; skip en el scheduler; derivación de `published_at` para `source_date = value_date`; migración de datos BCV; campos `published_at` / `value_date` en `RateResponse`; `GET /v1/{country}/holidays`; ETag / 304.
+- [ ] Etapa 2: outbox `domain_events`; despachador; webhooks admin (spec 11 reducido).
+- [ ] ERP optibienestar-360: consumir `published_at` / `valid_from` y retirar el `BusinessDayCalculator` del flujo de tasas; suscribirse a webhooks cuando estén.
+- [ ] Etapas 3-5 según el roadmap.
