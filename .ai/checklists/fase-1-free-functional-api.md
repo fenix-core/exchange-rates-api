@@ -6,7 +6,7 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 91 | 88 | 3 | 97% | 🟡 En progreso |
+| 95 | 91 | 4 | 96% | 🟡 En progreso |
 <!-- resumen-totales:end -->
 
 ## Tarea 1.0 — Migración Actix → Axum [DONE ✅ 2026-05-03]
@@ -114,6 +114,13 @@
 - [x] [P2/C2] `GET /v1/{country}/holidays?year=` (2026-10-03).
 - [x] [P1/C2] GET condicional (2026-10-03) — `ETag` + `Cache-Control` (max-age acotado al próximo cambio de vigencia) + `304` en tasas, histórico y feriados (`src/v1/conditional.rs`).
 - [ ] [P2/C2] Recurrencia de feriados (fijos anuales sin recarga anual, como el modelo del ERP) — evaluada en ADR 0013, pendiente.
+
+## Tarea 1.6 — Notificaciones: eventos, política de canales y webhooks (ADR 0013, etapa 2)
+
+- [x] [P1/C3] Outbox `domain_events` (2026-10-03) — `rate.published` / `rate.effective` (diferido hasta `valid_from`) / `provider.fetch_failed`; insertados en la misma transacción que la tasa; solo la publicación más reciente del par/lado (el back-fill y las importaciones no notifican).
+- [x] [P1/C2] Política de canales global + override por proveedor (2026-10-03) — `notification_settings` (global) y `providers.notification_policy`; sobrescritura por campo, `[]` desactiva, intersección con los canales disponibles en el despliegue; admin `GET/PUT /admin/notification-policy`, `GET/PUT/DELETE /admin/providers/{code}/notification-policy` con vista efectiva.
+- [x] [P1/C3] Webhooks admin (2026-10-03) — `/admin/webhooks` (crear/listar/ver/desactivar/entregas/test), filtros por evento/proveedor/moneda, firma HMAC spec 11 con secreto derivado de `WEBHOOK_SIGNING_KEY` (no se almacena), reintentos 0/30 s/2 min/10 min/1 h/6 h/24 h → `dead_letter`, *lease* + `SKIP LOCKED` multi-réplica.
+- [ ] [P2/C2] Etapa 2b (Telegram, Discord, Slack, email, RSS) — diferida por decisión 2026-10-03.
 
 ## Tarea 1.4 — Binance P2P (USDT/VES) + Dólar Promedio
 

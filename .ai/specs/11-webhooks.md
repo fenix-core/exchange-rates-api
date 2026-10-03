@@ -1,5 +1,16 @@
 # Spec 11 — Webhooks y eventos
 
+> **Implementado 2026-10-03 (ADR 0013, etapa 2) — parte admin.** Diferencias con el diseño original de abajo:
+>
+> - **Eventos**: `rate.published` (tasa nueva almacenada; solo la publicación más reciente del par/lado, nunca el histórico importado), `rate.effective` (la tasa entra en vigencia — BCV: lunes 08:00 para lo publicado el viernes) y `provider.fetch_failed`. Reemplazan a `rate.updated`. Los demás eventos (alertas, suscripciones, API keys) llegan con sus fases.
+> - **Outbox transaccional** `domain_events`: la tasa y sus eventos se insertan en la misma transacción; un despachador (cada `NOTIFICATIONS_POLL_INTERVAL_S`, `FOR UPDATE SKIP LOCKED`) aplica la **política de canales** (global en `notification_settings` + override en `providers.notification_policy`, ver ADR 0013) y crea `webhook_deliveries`.
+> - **Suscripciones administradas por admin** (`/admin/webhooks`, bearer `ADMIN_API_TOKEN`) con filtros `events` / `providers` / `currencies` (vacío = todo). El self-service `/me/webhooks` queda para Fase 4 (requiere usuarios).
+> - **Secreto**: no se almacena (ni siquiera su hash, que no serviría para firmar). Se deriva como `hex(HMAC_SHA256(WEBHOOK_SIGNING_KEY, subscription_uuid))` y se devuelve una sola vez al crear la suscripción. Rotar `WEBHOOK_SIGNING_KEY` rota todos los secretos.
+> - **Headers y firma**: exactamente los de abajo (`X-Event-Type`, `X-Event-Id`, `X-Timestamp`, `X-Delivery-Attempt`, `X-Signature: sha256=HMAC(secret, "{timestamp}.{body}")`). Body `{id, type, created_at, data}`; `data` trae `provider`, `country`, `currency`, `base_currency`, `trade_side`, `rate`, `inverted_rate`, `published_at`, `value_date`, `valid_from`, `contributing_sources`.
+> - **Reintentos**: calendario de abajo (0, 30 s, 2 min, 10 min, 1 h, 6 h, 24 h → `dead_letter`), respetando `Retry-After` cuando pide más; cualquier no-2xx o error de red se reintenta; hasta 5 redirecciones. Entrega con *lease* de 5 min (seguro con varias réplicas). Notificación por email del dead-letter: pendiente (etapa 2b).
+> - **URLs**: solo `https` (`WEBHOOK_ALLOW_HTTP=Y` para desarrollo).
+> - **Test**: `POST /admin/webhooks/{id}/test` envía un `webhook.test` firmado y devuelve la respuesta del receptor.
+
 ## Eventos emitidos
 
 | Evento | Cuándo se dispara |

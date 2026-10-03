@@ -14,6 +14,7 @@ pub mod db;
 pub mod error;
 pub mod importer;
 pub mod models;
+pub mod notifications;
 pub mod providers;
 pub mod repository;
 pub mod routes;

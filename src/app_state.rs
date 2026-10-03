@@ -5,6 +5,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 
 use crate::cache::Cache;
+use crate::notifications::NotificationsConfig;
 use crate::providers::ProviderRegistry;
 
 // Application state shared across all Axum handlers and the scheduler job runner.
@@ -30,6 +31,7 @@ pub struct AppState {
 	pub cache:             Cache,
 	pub provider_registry: ProviderRegistry,
 	pub admin_token:       Option<Arc<str>>,
+	pub notifications:     NotificationsConfig,
 }
 
 impl AppState {
@@ -40,12 +42,19 @@ impl AppState {
 			cache,
 			provider_registry,
 			admin_token: None,
+			notifications: NotificationsConfig::default(),
 		}
 	}
 
 	/// Enable the `/admin/*` routes behind `token`.
 	pub fn with_admin_token(mut self, token: Option<Arc<str>>) -> Self {
 		self.admin_token = token;
+		self
+	}
+
+	/// Notification channel settings (ADR 0013 stage 2).
+	pub fn with_notifications(mut self, notifications: NotificationsConfig) -> Self {
+		self.notifications = notifications;
 		self
 	}
 
@@ -82,6 +91,7 @@ impl std::fmt::Debug for AppState {
 			.field("cache", &self.cache)
 			.field("provider_registry", &self.provider_registry)
 			.field("admin_token", &self.admin_token.as_ref().map(|_| "<redacted>"))
+			.field("notifications", &self.notifications)
 			.finish()
 	}
 }

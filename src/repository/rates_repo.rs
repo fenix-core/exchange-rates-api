@@ -170,9 +170,9 @@ const RATE_COLUMNS: &str = "rates_id, uuid, providers_id, currencies_id, base_cu
 /// published_at, trade_side)` is unique — calling this twice with the same triple
 /// is a no-op. Returns `Some(rates_id)` on insert, `None` when the row already
 /// existed (idempotent — safe for scheduler retries mid-failure).
-pub async fn insert_rate(
-	pool:  &PgPool,
-	input: InsertRate,
+pub async fn insert_rate<'e, E: sqlx::PgExecutor<'e>>(
+	executor: E,
+	input:    InsertRate,
 ) -> Result<Option<i64>, sqlx::Error> {
 	let row: Option<(i64,)> = sqlx::query_as(
 		"INSERT INTO rates (
@@ -197,7 +197,7 @@ pub async fn insert_rate(
 	.bind(input.raw)
 	.bind(input.contributing_sources)
 	.bind(input.trade_side)
-	.fetch_optional(pool)
+	.fetch_optional(executor)
 	.await?;
 
 	Ok(row.map(|(rates_id,)| rates_id))

@@ -191,8 +191,8 @@ La política global/por proveedor (sección anterior) lista estos canales con lo
 
 ## Tareas derivadas
 
-- [ ] Etapa 1: migración `calendar_policy` + seeds por proveedor; skip en el scheduler; derivación de `published_at` para `source_date = value_date`; migración de datos BCV; campos `published_at` / `value_date` en `RateResponse`; `GET /v1/{country}/holidays`; ETag / 304.
-- [ ] Etapa 2: outbox `domain_events`; despachador; política de canales (`notification_settings` global + `providers.notification_policy` con herencia y sobrescritura, endpoints admin y vista efectiva); webhooks admin (spec 11 reducido).
+- [x] Etapa 1 (2026-10-03, #59): migración `calendar_policy` + seeds por proveedor; skip en el scheduler; derivación de `published_at` para `source_date = value_date`; migración de datos BCV; campos `published_at` / `value_date` en `RateResponse`; `GET /v1/{country}/holidays`; ETag / 304.
+- [x] Etapa 2 (2026-10-03): outbox `domain_events`; despachador; política de canales (`notification_settings` global + `providers.notification_policy` con herencia y sobrescritura, endpoints admin y vista efectiva); webhooks admin (spec 11 reducido).
 - [ ] ERP optibienestar-360: consumir `published_at` / `valid_from` y retirar el `BusinessDayCalculator` del flujo de tasas; suscribirse a webhooks cuando estén.
 - [ ] Etapa 2b: `notification_destinations` + plantillas + anti-ruido; Telegram, Discord, Slack; email (alertas + resumen); feed RSS/Atom.
 - [ ] Etapas 3-5 según el roadmap (Web Push con la web; FCM con la app).

@@ -33,7 +33,7 @@ use crate::providers::calendar::{CalendarPolicy, SourceDate};
 use crate::providers::validity::{StaticHolidays, ValidityRule};
 use crate::providers::{RawRate, TradeSide, ValidityWindow};
 use crate::repository::rates_repo::{self, RateRow};
-use crate::repository::{currencies_repo, holidays_repo, providers_repo};
+use crate::repository::{currencies_repo, events_repo, holidays_repo, providers_repo};
 
 /// Lower bound for any cache TTL — spec 05-cache. Prevents a rate that is
 /// about to expire from being cached for a few milliseconds and stampeding
@@ -406,8 +406,14 @@ pub async fn persist_rates(
 	let validity = load_validity(pool, providers_id).await;
 	let mut currency_ids: HashMap<String, Option<i64>> = HashMap::new();
 
+	// Newest first: only the newest publication of a pair emits events
+	// (`events_repo::record_rate_events`), so a back-filled window (BCRA's
+	// 10 days) notifies once, not once per day.
+	let mut ordered: Vec<&RawRate> = rates.iter().collect();
+	ordered.sort_by(|left, right| right.published_at.cmp(&left.published_at));
+
 	let mut inserted: u32 = 0;
-	for raw in rates {
+	for raw in ordered {
 		let currencies_id = match currency_ids.get(&raw.currency) {
 			Some(cached) => *cached,
 			None => {
@@ -448,7 +454,7 @@ pub async fn persist_rates(
 		}
 
 		let written = match mode {
-			WriteMode::InsertOnly => rates_repo::insert_rate(pool, insert).await,
+			WriteMode::InsertOnly => insert_with_events(pool, insert).await,
 			WriteMode::Upsert => rates_repo::upsert_rate(pool, insert).await,
 		};
 		match written {
@@ -582,7 +588,20 @@ pub async fn compute_dolar_promedio(pool: &PgPool, now: DateTime<Utc>) -> Result
 	if let Some(inverted) = invert(rate) {
 		insert = insert.with_inverted_rate(inverted);
 	}
-	rates_repo::insert_rate(pool, insert).await
+	insert_with_events(pool, insert).await
+}
+
+/// Insert a live rate and, in the same transaction, its outbox events
+/// (`rate.published` / `rate.effective`, ADR 0013 stage 2). Bulk imports use
+/// `upsert_rate` directly and never notify: they are history, not news.
+async fn insert_with_events(pool: &PgPool, insert: rates_repo::InsertRate) -> Result<Option<i64>, sqlx::Error> {
+	let mut tx = pool.begin().await?;
+	let inserted = rates_repo::insert_rate(&mut *tx, insert).await?;
+	if let Some(rates_id) = inserted {
+		events_repo::record_rate_events(&mut *tx, rates_id).await?;
+	}
+	tx.commit().await?;
+	Ok(inserted)
 }
 
 fn invert(rate: Decimal) -> Option<Decimal> {

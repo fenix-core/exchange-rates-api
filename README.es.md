@@ -66,6 +66,11 @@ Cargadas desde `.env`. Mínimas para correr local:
 | `ADMIN_API_TOKEN` | *(vacío)* | Bearer token (≥ 32 caracteres) para `/admin/*` (importación masiva). Vacío o más corto → las rutas admin no se montan. Interino hasta usuarios/API keys (Fase 4). |
 | `BANXICO_TOKEN` | *(vacío)* | Token de la API SIE de Banxico ([registro gratuito](https://www.banxico.org.mx/SieAPIRest/service/v1/token)). Vacío → el provider MX/Banxico no se registra. |
 | `BINANCE_P2P_TRANS_AMOUNT` | `10000` | Monto de referencia en VES para la búsqueda de Binance P2P (anuncios que un usuario común puede tomar). Subirlo a medida que se devalúa el bolívar. |
+| `NOTIFICATIONS_ENABLED` | `Y` | Ejecuta el despachador de notificaciones (outbox → canales, ADR 0013). |
+| `NOTIFICATIONS_POLL_INTERVAL_S` | `10` | Cada cuánto el despachador busca eventos y entregas pendientes. |
+| `WEBHOOK_SIGNING_KEY` | *(vacío)* | Clave maestra (≥ 32 caracteres) de la que se deriva el secreto de firma de cada suscripción. Vacía → canal webhook desactivado. |
+| `WEBHOOK_TIMEOUT_S` | `10` | Timeout de cada POST de webhook. |
+| `WEBHOOK_ALLOW_HTTP` | `N` | Aceptar URLs `http://` (solo desarrollo). |
 | `IMPORT_SPOOL_DIR` | *temp del sistema*`/exchange-rates-imports` | Directorio donde se guardan los uploads de importación mientras corre el job en segundo plano. |
 
 Si `DB_URL` está vacío, o la base de datos no responde al arrancar, la API funciona **sin persistencia**: cada proveedor se consulta en vivo (Binance P2P incluido) y el resultado se cachea (BCV/BCRA/TRM 5 min, Binance 30 min), y el Dólar Promedio se calcula al vuelo con los demás proveedores de VE. Sin histórico, sin comparación con la tasa previa, sin scheduler ni notificaciones; el BCV muestra la última tasa publicada en su página (que puede ser la próxima). La conexión solo se intenta al arrancar: reiniciar cuando la base de datos esté disponible.
@@ -216,6 +221,10 @@ GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&lim
 
 POST /admin/providers/{code}/import    → Importación masiva (multipart; requiere ADMIN_API_TOKEN)
 GET  /admin/imports/{id}               → Estado del job de importación
+GET|PUT /admin/notification-policy     → Política global de canales (channels + events)
+GET|PUT|DELETE /admin/providers/{code}/notification-policy → Override por proveedor (DELETE = heredar) + política efectiva
+GET|POST /admin/webhooks               → Suscripciones de webhooks (POST devuelve el secreto de firma una sola vez)
+GET|DELETE /admin/webhooks/{id}, GET /admin/webhooks/{id}/deliveries, POST /admin/webhooks/{id}/test
 ```
 
 OpenAPI / Swagger UI completo se servirá en `/docs` cuando se integre `utoipa` (Fase 4+).
