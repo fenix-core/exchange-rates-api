@@ -1,6 +1,6 @@
 # ADR 0013 — Política de calendario por proveedor y canales de notificación a consumidores
 
-- **Status:** Propuesto
+- **Status:** Aceptado (2026-10-03)
 - **Fecha:** 2026-10-03
 - **Relacionado:** [ADR 0003](0003-validity-rule-jsonb.md) (validity_rule JSONB), [spec 07](../specs/07-scheduler.md), [spec 11](../specs/11-webhooks.md), [spec 13](../specs/13-domain-rules.md), PR #57 (tasa vigente vs `?next=true`)
 
