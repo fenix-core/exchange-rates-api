@@ -6,7 +6,7 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 85 | 83 | 2 | 98% | 🟡 En progreso |
+| 91 | 88 | 3 | 97% | 🟡 En progreso |
 <!-- resumen-totales:end -->
 
 ## Tarea 1.0 — Migración Actix → Axum [DONE ✅ 2026-05-03]
@@ -105,6 +105,15 @@
 - [x] [P1/C2] Tests for each new provider (mock HTTP response, verify parsing) (2026-10-02) — por provider: parseo de respuestas reales capturadas (BCRA, TRM) o documentadas (Banxico), payloads inesperados, y fetch contra `providers::mock_http` (servidor axum efímero que registra la request): query/headers enviados, `NoChange` por hash, 429 → `RateLimited`, 403 → `SchemaChanged`, ventana vacía → `NotFound`, token inválido → `NotConfigured`. `live_fetch` opt-in con `LIVE_PROVIDER_TESTS=1`. Integración: ruta genérica con BCRA contra el mock (fetch → persist → comparación con el día previo), modo sin DB, provider solo-catálogo → 502, listado por país y catálogo de `/v1`.
 - [x] [P1/C2] Seeds — `bulk_format_versions` v1 para AR/BCRA, CO/Banrep (formato histórico oficial de cada banco central). Una vez que el motor declarativo `src/importer/native_parser.rs` exista (Tarea 1.2), agregar soporte para un provider nuevo es **solo agregar una fila de seed** a `bulk_format_versions` con el JSONB descriptivo de su archivo — sin Rust nuevo salvo casos extremos. Una seed migration por provider con su fixture + integration test end-to-end. Cuando los bancos centrales cambien el formato en el tiempo, se agrega una v2 manteniendo la v1 con `deprecated_date` poblada — los archivos legacy siguen parseando con su versión original. (2026-10-02) — `migrations/20261002030000_seed_ar_co_bulk_format_v1.sql`: `ar_bcra` v1 = `com3500.xls` (hoja 1, headers fila 4, fecha en C, tasa en D) y `co_banrep` v1 = export CSV de datos.gov.co (`vigenciadesde` con `%Y-%m-%dT%H:%M:%S%.3f`). **Cero Rust nuevo**: el mismo motor del BCV. Fixtures `tests/fixtures/{ar/bcra,co/banrep}/historical/v1/` (BCRA recortado a 15 días, TRM sin modificar) + tests end-to-end; el de BCRA verifica además que un fetch en vivo de los mismos días no inserta nada.
 - [ ] [P2/C2] Seeds — `bulk_format_versions` v1 para MX/Banxico (pendiente 2026-10-02): los exports oficiales del SIE requieren token y no se pudo verificar su layout sin uno. Mientras tanto, histórico MX vía importador genérico (CSV `date,currency,rate`).
+
+## Tarea 1.5 — Calendario de publicación y fechas (ADR 0013, etapa 1)
+
+- [x] [P1/C3] `providers.calendar_policy` (2026-10-03) — `src/providers/calendar.rs`: días hábiles, feriados del país (`skip_holidays`), `skip_dates`, `extra_business_dates`, `publish_time`, `source_date` (`publication` | `value_date`); defaults permisivos. Migración `20261003010000_provider_calendar_policy.sql` con seeds por provider.
+- [x] [P1/C2] Scheduler — saltar días no hábiles (2026-10-03) — `job::run_scheduled_tick` → `SkippedNonBusinessDay` sin llamar a la fuente ni crear intentos; fail-open si el calendario no se puede leer.
+- [x] [P1/C3] Fecha de publicación real + fecha valor (2026-10-03) — para `source_date = value_date` (BCV) se guarda como `published_at` el día hábil anterior a las `publish_time`; backfill de filas BCV existentes; respuesta con `published_at`, `value_date`, `valid_from`; `timestamp` conserva su semántica `/v1` (fecha valor) por compatibilidad con consumidores (ERP optibienestar-360).
+- [x] [P2/C2] `GET /v1/{country}/holidays?year=` (2026-10-03).
+- [x] [P1/C2] GET condicional (2026-10-03) — `ETag` + `Cache-Control` (max-age acotado al próximo cambio de vigencia) + `304` en tasas, histórico y feriados (`src/v1/conditional.rs`).
+- [ ] [P2/C2] Recurrencia de feriados (fijos anuales sin recarga anual, como el modelo del ERP) — evaluada en ADR 0013, pendiente.
 
 ## Tarea 1.4 — Binance P2P (USDT/VES) + Dólar Promedio
 

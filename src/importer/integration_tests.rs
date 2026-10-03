@@ -69,20 +69,22 @@ async fn job_for(pool: &PgPool, provider: &str, path: &str, format: ImportFormat
 	}
 }
 
-async fn stored_rate(pool: &PgPool, currency: &str, published_at: &str) -> Option<Decimal> {
-	stored_rate_for(pool, BCV, currency, published_at).await
+/// Rate stored for a pair whose validity starts at `valid_from` (BCV: value
+/// date 08:00 Caracas; immediate providers: the publication instant).
+async fn stored_rate(pool: &PgPool, currency: &str, valid_from: &str) -> Option<Decimal> {
+	stored_rate_for(pool, BCV, currency, valid_from).await
 }
 
-async fn stored_rate_for(pool: &PgPool, provider: &str, currency: &str, published_at: &str) -> Option<Decimal> {
+async fn stored_rate_for(pool: &PgPool, provider: &str, currency: &str, valid_from: &str) -> Option<Decimal> {
 	sqlx::query_scalar(
 		"SELECT r.rate FROM rates r
 		 JOIN currencies c USING (currencies_id)
 		 JOIN providers p USING (providers_id)
-		 WHERE p.code = $1 AND c.code = $2 AND r.published_at = $3::TIMESTAMPTZ",
+		 WHERE p.code = $1 AND c.code = $2 AND r.valid_from = $3::TIMESTAMPTZ",
 	)
 	.bind(provider)
 	.bind(currency)
-	.bind(published_at)
+	.bind(valid_from)
 	.fetch_optional(pool)
 	.await
 	.unwrap()
@@ -103,8 +105,17 @@ async fn native_bcv_workbook_imports_and_reimport_is_idempotent(pool: PgPool) {
 	assert!(first.rows_skipped > 0);
 	assert_eq!(first.rows_err, 0);
 
-	assert_eq!(stored_rate(&pool, "USD", "2026-10-05T04:00:00Z").await, Some(dec("871.3689")));
-	assert_eq!(stored_rate(&pool, "USD", "2026-10-02T04:00:00Z").await, Some(dec("866.5612")));
+	assert_eq!(stored_rate(&pool, "USD", "2026-10-05T12:00:00Z").await, Some(dec("871.3689")));
+	assert_eq!(stored_rate(&pool, "USD", "2026-10-02T12:00:00Z").await, Some(dec("866.5612")));
+	// ADR 0013: "Fecha Valor 05/10" was published Friday 02/10 16:00 Caracas.
+	let published: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+		"SELECT r.published_at FROM rates r JOIN currencies c USING (currencies_id)
+		 WHERE c.code = 'USD' AND r.valid_from = '2026-10-05T12:00:00Z'",
+	)
+	.fetch_one(&pool)
+	.await
+	.unwrap();
+	assert_eq!(published.to_rfc3339(), "2026-10-02T20:00:00+00:00");
 
 	let row = bulk_imports_repo::find_by_id(&pool, first.bulk_imports_id).await.unwrap().unwrap();
 	assert_eq!(row.progress, "completed");
@@ -133,9 +144,9 @@ async fn generic_csv_reports_row_errors_as_partial(pool: PgPool) {
 	assert!(messages[2].contains("> 0"));
 	assert!(messages[3].contains("future"));
 
-	// Date-only rows are anchored at midnight Caracas.
-	assert_eq!(stored_rate(&pool, "USD", "2026-09-28T04:00:00Z").await, Some(dec("850.1200")));
-	assert_eq!(stored_rate(&pool, "USD", "2026-09-29T20:00:00Z").await, Some(dec("852.3300")));
+	// BCV reports value dates: each row is valid from 08:00 Caracas that day.
+	assert_eq!(stored_rate(&pool, "USD", "2026-09-28T12:00:00Z").await, Some(dec("850.1200")));
+	assert_eq!(stored_rate(&pool, "USD", "2026-09-29T12:00:00Z").await, Some(dec("852.3300")));
 
 	let row = bulk_imports_repo::find_by_id(&pool, summary.bulk_imports_id).await.unwrap().unwrap();
 	assert_eq!(row.rows_ok, 3);
@@ -155,7 +166,7 @@ async fn reimport_with_different_value_corrects_history(pool: PgPool) {
 
 	assert_eq!(summary.progress, "completed");
 	assert_eq!(summary.rates_written, 1);
-	assert_eq!(stored_rate(&pool, "USD", "2026-09-28T04:00:00Z").await, Some(dec("850.9900")));
+	assert_eq!(stored_rate(&pool, "USD", "2026-09-28T12:00:00Z").await, Some(dec("850.9900")));
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -318,7 +329,7 @@ async fn admin_native_import_runs_in_background(pool: PgPool) {
 	let finished = wait_for_import(&state, import_id).await;
 	assert_eq!(finished["data"]["status"], "completed", "{finished}");
 	assert_eq!(finished["data"]["rows_err"], 0);
-	assert_eq!(stored_rate(&pool, "EUR", "2026-10-05T04:00:00Z").await, Some(dec("981.17880877")));
+	assert_eq!(stored_rate(&pool, "EUR", "2026-10-05T12:00:00Z").await, Some(dec("981.17880877")));
 
 }
 

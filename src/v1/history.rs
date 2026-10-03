@@ -19,9 +19,8 @@
 use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};
-use axum::http::header;
-use axum::response::IntoResponse;
-use axum::Json;
+use axum::http::HeaderMap;
+use axum::response::Response;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use rust_decimal::Decimal;
@@ -31,6 +30,7 @@ use crate::app_state::AppState;
 use crate::error::AppError;
 use crate::repository::rates_repo::{self, Granularity, HistoryQuery, RateRow};
 use crate::repository::{currencies_repo, providers_repo};
+use crate::v1::conditional::{json_with_etag, RATES_MAX_AGE};
 use crate::v1::rates::resolve_provider;
 
 const DEFAULT_LIMIT: i64 = 100;
@@ -86,7 +86,8 @@ pub async fn get_rate_history_handler(
 	// Raw map so malformed values become problem+json instead of axum's
 	// plain-text rejection.
 	Query(params): Query<HashMap<String, String>>,
-) -> Result<impl IntoResponse, AppError> {
+	headers: HeaderMap,
+) -> Result<Response, AppError> {
 	let pool = state
 		.pool
 		.as_ref()
@@ -137,7 +138,7 @@ pub async fn get_rate_history_handler(
 			limit:         filters.limit,
 		},
 	};
-	Ok(([(header::CACHE_CONTROL, "public, max-age=60")], Json(response)))
+	json_with_etag(&headers, &response, RATES_MAX_AGE)
 }
 
 

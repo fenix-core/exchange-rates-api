@@ -132,6 +132,10 @@ async fn run_fetch_with_retry(state: web::Data<AppState>, provider_id: i64, code
 
 Campos ausentes toman el default (`3`, `60`, `900`, `exponential`, `true`, `true`). BCV usa la de arriba: dispara a las 16:00 y, mientras la página siga mostrando la tasa ya guardada (`NoChange`), reintenta cada 10 min hasta ~17:00. Un `429` respeta `Retry-After` independientemente del backoff. Editable en la fila del provider sin redeploy (el reload loop no hace falta: la política se lee en cada corrida).
 
+### Calendario de publicación (`providers.calendar_policy`) — implementado 2026-10-03 (ADR 0013)
+
+Cada tick programado consulta primero el calendario del provider en su hora local: si el día no es hábil (fuera de `business_days`, feriado con `skip_holidays`, o en `skip_dates`, salvo que esté en `extra_business_dates`) el tick termina como `SkippedNonBusinessDay` sin llamar a la fuente ni crear filas en `rate_fetch_attempts`. Si el calendario no se puede leer, el tick corre igual (fail-open). Seeds: BCV/BCRA/Banrep/Banxico L-V con feriados de su país; Binance y Dólar Promedio los 7 días.
+
 ## Reload dinámico
 
 `POST /admin/scheduler/reload` (o el job interno cada 5 min) re-lee `providers` y:

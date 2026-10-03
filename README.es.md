@@ -171,7 +171,12 @@ CI corre lo mismo en el job `integration` con contenedores de servicio Postgres 
 
 ## Importación masiva (CLI offline)
 
-Mismo motor que `POST /admin/providers/{code}/import`, sin el tope de 50 MB del upload:
+Mismo motor que `GET /v1/{country}/holidays?year=YYYY  → Feriados nacionales que usan los calendarios de publicación
+
+Las respuestas de tasas traen published_at (publicación real), value_date y valid_from, además de ETag /
+Cache-Control (enviar If-None-Match para recibir 304 Not Modified). `timestamp` se mantiene por compatibilidad.
+
+POST /admin/providers/{code}/import`, sin el tope de 50 MB del upload:
 
 ```bash
 cargo run --bin importer -- --provider ve_bcv --file ./historico.csv                 # genérico date,currency,rate[,inverted_rate]

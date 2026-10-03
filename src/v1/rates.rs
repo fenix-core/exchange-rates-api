@@ -36,7 +36,8 @@ use std::time::Duration;
 use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};
-use axum::Json;
+use axum::http::HeaderMap;
+use axum::response::Response;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -46,10 +47,12 @@ use crate::app_state::AppState;
 use crate::cache::Cache;
 use crate::error::AppError;
 use crate::models::{RateResponse, RatesListResponse};
+use crate::providers::calendar::CalendarPolicy;
 use crate::providers::{ExchangeProvider, RawRate, TradeSide};
 use crate::repository::{currencies_repo, providers_repo};
 use crate::scheduler::job::build_fetch_context;
 use crate::services::rate_service::{self, RateSelection};
+use crate::v1::conditional::{json_with_etag, max_age_for_rates};
 
 /// A provider resolved from the public route.
 pub struct ResolvedProvider {
@@ -63,6 +66,9 @@ pub struct ResolvedProvider {
 	pub default_side:   TradeSide,
 	/// TTL for open-ended rates (`valid_until IS NULL`).
 	pub open_ended_ttl: Duration,
+	/// Publication calendar (ADR 0013) — drives `published_at` /
+	/// `value_date` / the legacy `timestamp` in responses.
+	pub calendar:       CalendarPolicy,
 	pub implementation: Option<Arc<dyn ExchangeProvider>>,
 }
 
@@ -120,10 +126,16 @@ pub async fn resolve_provider(state: &AppState, country: &str, slug: &str) -> Re
 	};
 
 	// The catalog (`provider_currencies`) is authoritative when available:
-	// admins can switch a pair off without a redeploy.
+	// admins can switch a pair off without a redeploy. It also holds the
+	// provider's publication calendar.
+	let mut calendar = CalendarPolicy::permissive(chrono_tz::UTC);
 	if let Some(pool) = state.pool.as_ref() {
-		if let Some(providers_id) = providers_repo::find_id_by_code(pool, &code).await? {
-			let published = currencies_repo::list_codes_for_provider(pool, providers_id).await?;
+		if let Some(summary) = providers_repo::find_summary_by_code(pool, &code).await? {
+			calendar = CalendarPolicy::from_jsonb(
+				summary.calendar_policy.as_ref(),
+				summary.timezone.parse().unwrap_or(chrono_tz::UTC),
+			);
+			let published = currencies_repo::list_codes_for_provider(pool, summary.providers_id).await?;
 			if !published.is_empty() {
 				currencies = published.into_iter().collect();
 			}
@@ -149,6 +161,7 @@ pub async fn resolve_provider(state: &AppState, country: &str, slug: &str) -> Re
 		trade_sides,
 		default_side,
 		open_ended_ttl,
+		calendar,
 		implementation,
 	})
 }
@@ -157,18 +170,29 @@ pub async fn get_provider_rates_handler(
 	State(state): State<AppState>,
 	Path((country, provider)): Path<(String, String)>,
 	Query(params): Query<HashMap<String, String>>,
-) -> Result<Json<RatesListResponse>, AppError> {
+	headers: HeaderMap,
+) -> Result<Response, AppError> {
 	let resolved = resolve_provider(&state, &country, &provider).await?;
 	let side = resolved.side_from_params(&params)?;
 	let selection = ResolvedProvider::selection_from_params(&params)?;
-	load_rates(&state, &resolved, side, selection).await.map(Json)
+	let response = load_rates(&state, &resolved, side, selection).await?;
+	conditional_rates_response(&headers, &response)
+}
+
+/// Rate payloads go out with `ETag` / `304` and a `max-age` bounded by the
+/// next validity switch (ADR 0013).
+fn conditional_rates_response<T: serde::Serialize>(headers: &HeaderMap, body: &T) -> Result<Response, AppError> {
+	let value = serde_json::to_value(body).map_err(|error| AppError::Internal(format!("encode response: {error}")))?;
+	let max_age = max_age_for_rates(&value, Utc::now());
+	json_with_etag(headers, &value, max_age)
 }
 
 pub async fn get_currency_rate_handler(
 	State(state): State<AppState>,
 	Path((country, provider, currency)): Path<(String, String, String)>,
 	Query(params): Query<HashMap<String, String>>,
-) -> Result<Json<RateResponse>, AppError> {
+	headers: HeaderMap,
+) -> Result<Response, AppError> {
 	let resolved = resolve_provider(&state, &country, &provider).await?;
 	let side = resolved.side_from_params(&params)?;
 	let selection = ResolvedProvider::selection_from_params(&params)?;
@@ -181,11 +205,11 @@ pub async fn get_currency_rate_handler(
 	}
 
 	let mut response = load_rates(&state, &resolved, side, selection).await?;
-	response
+	let rate = response
 		.rates
 		.remove(&currency)
-		.map(Json)
-		.ok_or_else(|| AppError::NotFound(format!("{currency} rate not available from {}", resolved.display_name)))
+		.ok_or_else(|| AppError::NotFound(format!("{currency} rate not available from {}", resolved.display_name)))?;
+	conditional_rates_response(&headers, &rate)
 }
 
 
@@ -330,7 +354,8 @@ async fn db_read(
 				return None;
 			}
 		};
-		latest = Some(latest.map_or(current.latest.published_at, |prev| prev.max(current.latest.published_at)));
+		let stamp = current.legacy_timestamp(&resolved.calendar);
+		latest = Some(latest.map_or(stamp, |prev| prev.max(stamp)));
 		let rate_ttl = match current.latest.valid_until {
 			Some(_) => current.cache_ttl(now),
 			None => resolved.open_ended_ttl,
@@ -343,7 +368,7 @@ async fn db_read(
 		}
 		rates.insert(
 			currency.clone(),
-			current.to_response(&resolved.display_name, &resolved.base_currency, currency),
+			current.to_response(&resolved.display_name, &resolved.base_currency, currency, &resolved.calendar),
 		);
 	}
 

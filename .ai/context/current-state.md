@@ -2,7 +2,7 @@
 
 > Snapshot del estado actual del código. Útil para que la IA distinga lo planeado (en `ROADMAP.md`) de lo construido. **Mantener actualizado al final de cada fase.**
 
-Última actualización: **2026-10-03** (cierre de la Fase 1, PRs #53–#57).
+Última actualización: **2026-10-03** (cierre de la Fase 1, PRs #53–#57 + ADR 0013 etapa 1).
 
 ## Resumen ejecutivo
 
@@ -50,7 +50,7 @@ src/
 
 | Código | Ruta | Fuente | Monedas | Notas |
 |---|---|---|---|---|
-| `ve_bcv` | `/v1/ve/bcv` | HTML bcv.org.ve | USD EUR CNY RUB TRY | `published_at` = fecha valor; regla `value_date` → vigente desde 08:00 |
+| `ve_bcv` | `/v1/ve/bcv` | HTML bcv.org.ve | USD EUR CNY RUB TRY | reporta fecha valor → `published_at` = día hábil anterior 16:00, `valid_from` = fecha valor 08:00 |
 | `ve_binance_p2p` | `/v1/ve/binance` | API P2P de Binance | USDT (`buy`/`sell`) | media top-20 + mediana; nunca fetch desde requests |
 | `ve_dolar_promedio` | `/v1/ve/promedio` | derivado (BCV + Binance compra) | USD | `contributing_sources` auditable |
 | `ar_bcra` | `/v1/ar/bcra` | API BCRA v4, variable 5 (A3500) | USD | ventana de 10 días |
@@ -64,11 +64,12 @@ src/
 | `GET /`, `GET /v1` | info + catálogo de rutas (derivado del registry) |
 | `GET /v1/{country}` | providers del país |
 | `GET /v1/{country}/{provider}[/{currency}]` | tasa **en vigor** (default) o `?next=true` la próxima ya publicada; cache → DB → fetch en vivo (si el provider lo permite); `?trade_side=` en Binance |
+| `GET /v1/{country}/holidays` | feriados nacionales del año (`?year=`) |
 | `GET /v1/{country}/{provider}/{currency}/history` | `from`/`to`, `granularity` raw/daily/weekly/monthly, `skip`/`limit` + `total` |
 | `POST /admin/providers/{code}/import` | multipart; CSV/TSV/PSV/TXT o `native` (versionado); 202 + job en background |
 | `GET /admin/imports/{id}` | estado del job |
 
-Errores en RFC 7807 problem+json. Valores monetarios como string.
+Errores en RFC 7807 problem+json. Valores monetarios como string. Respuestas con `published_at` / `value_date` / `valid_from` (`timestamp` = compatibilidad `/v1`), `ETag` + `Cache-Control` y `304` con `If-None-Match`.
 
 ## Base de datos (`migrations/`)
 
@@ -76,7 +77,7 @@ Schema `app`, 4 roles (`_migration`, `_app`, `_readonly`, `_public`). Tablas: `c
 
 ## Scheduler
 
-Un job cron por provider activo con `schedule_cron` (hora local del país) y con implementación en el binario; un reload loop re-sincroniza cada `SCHEDULER_RELOAD_INTERVAL_S`. Cada tick: lock `lock:fetch:{providers_id}` (SET NX EX), `previous_hashes` para `NoChange`, reintentos según `retry_policy` (backoff fijo o exponencial, jitter, reintentar o no ante `NoChange`), una fila en `rate_fetch_attempts` por intento, persistencia con ventana de validez, invalidación de cache y recálculo de agregados.
+Un job cron por provider activo con `schedule_cron` (hora local del país) y con implementación en el binario; un reload loop re-sincroniza cada `SCHEDULER_RELOAD_INTERVAL_S`. Cada tick: respeta `calendar_policy` (días hábiles, feriados del país, fechas excluidas — en días no hábiles se salta sin llamar a la fuente), lock `lock:fetch:{providers_id}` (SET NX EX), `previous_hashes` para `NoChange`, reintentos según `retry_policy` (backoff fijo o exponencial, jitter, reintentar o no ante `NoChange`), una fila en `rate_fetch_attempts` por intento, persistencia con ventana de validez y fecha de publicación real, invalidación de cache y recálculo de agregados.
 
 ## Tests y CI
 

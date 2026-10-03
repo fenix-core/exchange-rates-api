@@ -272,7 +272,9 @@ La página del BCV informa directamente la **fecha valor** (el día desde el que
 }
 ```
 
-`valid_until` queda abierto: se deriva al leer, como el `valid_from` de la siguiente tasa publicada. La API sirve por defecto la tasa **en vigor** y, con `?next=true`, la próxima ya publicada (ver spec 04).
+`valid_until` queda abierto: se deriva al leer, como el `valid_from` de la siguiente tasa publicada.
+
+Desde ADR 0013 (`providers.calendar_policy` con `source_date: "value_date"`, `publish_time: "16:00"`), al persistir se guarda como `published_at` la **publicación real**: día hábil anterior a la fecha valor (L-V, sin feriados VE) a las 16:00. La regla `value_date` se evalúa sobre la fecha reportada por la fuente, así que `valid_from` no cambia. Las filas previas se recalcularon en la migración `20261003010000_provider_calendar_policy.sql`. La API sirve por defecto la tasa **en vigor** y, con `?next=true`, la próxima ya publicada (ver spec 04).
 
 > Historial: el seed original usaba `publish_for_window` con 5 ventanas (L-V 16:00 → siguiente hábil 08:00). Como lo que se almacena es la fecha valor y no la hora real de publicación, esa regla nunca matcheaba y caía a `immediate` con un warning por moneda en cada fetch/import. El tipo `publish_for_window` sigue disponible para fuentes que sí exponen la hora de publicación.
 

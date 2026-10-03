@@ -29,6 +29,7 @@ use tracing::{debug, warn};
 use crate::app_state::AppState;
 use crate::cache::Cache;
 use crate::models::RateResponse;
+use crate::providers::calendar::{CalendarPolicy, SourceDate};
 use crate::providers::validity::{StaticHolidays, ValidityRule};
 use crate::providers::{RawRate, TradeSide, ValidityWindow};
 use crate::repository::rates_repo::{self, RateRow};
@@ -207,12 +208,18 @@ pub struct CurrentRate {
 impl CurrentRate {
 	/// Map onto the public DTO. `source` / `base_currency` / `currency` are
 	/// passed in because `RateRow` only carries foreign keys.
-	pub fn to_response(&self, source: &str, base_currency: &str, currency: &str) -> RateResponse {
+	pub fn to_response(
+		&self,
+		source:        &str,
+		base_currency: &str,
+		currency:      &str,
+		calendar:      &CalendarPolicy,
+	) -> RateResponse {
 		let mut response = RateResponse::default()
 			.set_source(source)
 			.set_base_currency(base_currency)
 			.set_currency(currency)
-			.set_timestamp(self.latest.published_at.to_rfc3339())
+			.set_timestamp(self.legacy_timestamp(calendar).to_rfc3339())
 			.set_rate(self.latest.rate)
 			.set_status(self.change.direction.as_symbol());
 
@@ -230,6 +237,8 @@ impl CurrentRate {
 				.and_then(|value| u32::try_from(value).ok());
 		}
 		response.contributing_sources = self.latest.contributing_sources.clone();
+		response.published_at = Some(self.latest.published_at.to_rfc3339());
+		response.value_date = Some(calendar.local_date(self.latest.valid_from).to_string());
 		response.valid_from = Some(self.latest.valid_from.to_rfc3339());
 		response.valid_until = self.valid_until.map(|instant| instant.to_rfc3339());
 		response.next_valid_from = self.next_valid_from.map(|instant| instant.to_rfc3339());
@@ -247,6 +256,18 @@ impl CurrentRate {
 			response = response.set_percent_difference(percent_difference);
 		}
 		response
+	}
+
+	/// `/v1` `timestamp`: for value-date sources the value date at local
+	/// midnight (its meaning before ADR 0013, parsed by existing consumers);
+	/// otherwise the publication instant.
+	pub fn legacy_timestamp(&self, calendar: &CalendarPolicy) -> DateTime<Utc> {
+		match calendar.source_date {
+			SourceDate::Publication => self.latest.published_at,
+			SourceDate::ValueDate => calendar
+				.value_date_midnight(calendar.local_date(self.latest.valid_from))
+				.unwrap_or(self.latest.published_at),
+		}
 	}
 
 	/// Cache TTL for this rate — see [`cache_ttl`].
@@ -405,12 +426,13 @@ pub async fn persist_rates(
 		};
 
 		let window = validity.window_for(raw.published_at);
+		let published_at = validity.publication_instant(raw.published_at);
 		let mut insert = rates_repo::InsertRate::new(
 				providers_id,
 				currencies_id,
 				base_currencies_id,
 				raw.rate,
-				raw.published_at,
+				published_at,
 			)
 			.with_trade_side(raw.trade_side)
 			.with_valid_window(window.valid_from, window.valid_until)
@@ -574,14 +596,36 @@ fn invert(rate: Decimal) -> Option<Decimal> {
 /// Validity rule + holiday snapshot for one provider, loaded once per batch.
 struct ProviderValidity {
 	rule:     Option<ValidityRule>,
+	calendar: CalendarPolicy,
 	holidays: StaticHolidays,
 }
 
 impl ProviderValidity {
-	fn window_for(&self, published_at: DateTime<Utc>) -> ValidityWindow {
+	fn fallback() -> Self {
+		Self { rule: None, calendar: CalendarPolicy::permissive(chrono_tz::UTC), holidays: StaticHolidays::new() }
+	}
+
+	/// `reported` is the date the source gave (for value-date sources, the
+	/// value date at local midnight) — the validity rule interprets it.
+	fn window_for(&self, reported: DateTime<Utc>) -> ValidityWindow {
 		match &self.rule {
-			Some(rule) => rule.evaluate(published_at, &self.holidays),
-			None => ValidityWindow::immediate(published_at),
+			Some(rule) => rule.evaluate(reported, &self.holidays),
+			None => ValidityWindow::immediate(reported),
+		}
+	}
+
+	/// Real publication instant to store as `published_at` (ADR 0013): the
+	/// reported date itself, or — for `source_date = value_date` — the
+	/// previous business day at `publish_time` (BCV: value date Monday →
+	/// published Friday 16:00). Falls back to the reported date when the
+	/// calendar has no business day to offer.
+	fn publication_instant(&self, reported: DateTime<Utc>) -> DateTime<Utc> {
+		match self.calendar.source_date {
+			SourceDate::Publication => reported,
+			SourceDate::ValueDate => self
+				.calendar
+				.publication_for_value_date(self.calendar.local_date(reported), &self.holidays)
+				.unwrap_or(reported),
 		}
 	}
 }
@@ -591,16 +635,18 @@ impl ProviderValidity {
 async fn load_validity(pool: &PgPool, providers_id: i64) -> ProviderValidity {
 	let context = match providers_repo::find_validity_context_by_id(pool, providers_id).await {
 		Ok(Some(context)) => context,
-		Ok(None) => {
-			return ProviderValidity { rule: None, holidays: StaticHolidays::new() };
-		}
+		Ok(None) => return ProviderValidity::fallback(),
 		Err(error) => {
 			warn!(providers_id, %error, "DB error reading `validity_rule` — using immediate validity.");
-			return ProviderValidity { rule: None, holidays: StaticHolidays::new() };
+			return ProviderValidity::fallback();
 		}
 	};
 
 	let rule = context.validity_rule.as_ref().and_then(ValidityRule::from_jsonb);
+	let calendar = CalendarPolicy::from_jsonb(
+		context.calendar_policy.as_ref(),
+		context.timezone.parse().unwrap_or(chrono_tz::UTC),
+	);
 	let holidays = match holidays_repo::load_static_for_country(pool, &context.country_code).await {
 		Ok(holidays) => holidays,
 		Err(error) => {
@@ -614,7 +660,7 @@ async fn load_validity(pool: &PgPool, providers_id: i64) -> ProviderValidity {
 		}
 	};
 
-	ProviderValidity { rule, holidays }
+	ProviderValidity { rule, calendar, holidays }
 }
 
 

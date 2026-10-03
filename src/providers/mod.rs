@@ -11,6 +11,7 @@ use thiserror::Error;
 use tokio::io::AsyncRead;
 
 pub mod ar;
+pub mod calendar;
 pub mod co;
 pub mod http;
 #[cfg(test)]

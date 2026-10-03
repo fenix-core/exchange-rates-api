@@ -342,7 +342,7 @@ fn build_provider_job(provider: &ScheduledProvider, state: AppState) -> Result<J
 		let state = state.clone();
 		let code = code.clone();
 		Box::pin(async move {
-			let outcome = job::run_fetch_with_retry(&state, &code).await;
+			let outcome = job::run_scheduled_tick(&state, &code).await;
 			debug!(provider = code, ?outcome, "Scheduled fetch finished.");
 		})
 	})
