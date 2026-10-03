@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use sqlx::PgPool;
 
 use super::job::{run_fetch_with_retry, FetchRunOutcome};
-use super::{register_provider_jobs, Scheduler, SchedulerConfig};
+use super::{register_provider_jobs, sync_provider_jobs, Scheduler, SchedulerConfig, SyncReport};
 use crate::providers::{
 	BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind,
 	ProviderMetadata, RawRate, ScheduleHint,
@@ -159,4 +159,41 @@ async fn stored_hashes_turn_an_identical_fetch_into_no_change(pool: PgPool) {
 			.await
 			.unwrap();
 	assert_eq!(results, vec!["success".to_string(), "no_change".to_string()]);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn sync_applies_catalog_changes_without_restart(pool: PgPool) {
+	let state = state_with(pool.clone(), vec![Arc::new(StableProvider)]);
+	let scheduler = Scheduler::start(SchedulerConfig::default()).await.unwrap();
+	let set_cron = |cron: Option<&'static str>| {
+		let pool = pool.clone();
+		async move {
+			sqlx::query("UPDATE providers SET schedule_cron = $2 WHERE code = $1")
+				.bind(BCV)
+				.bind(cron)
+				.execute(&pool)
+				.await
+				.unwrap();
+		}
+	};
+
+	let first = sync_provider_jobs(&scheduler, &state).await;
+	assert_eq!(first, SyncReport { added: 1, ..SyncReport::default() });
+
+	let idle = sync_provider_jobs(&scheduler, &state).await;
+	assert_eq!(idle, SyncReport { unchanged: 1, ..SyncReport::default() });
+	assert!(!idle.changed());
+
+	set_cron(Some("0 0 17 * * MON-FRI")).await;
+	let updated = sync_provider_jobs(&scheduler, &state).await;
+	assert_eq!(updated, SyncReport { updated: 1, ..SyncReport::default() });
+	assert_eq!(updated.active(), 1);
+
+	set_cron(None).await;
+	let removed = sync_provider_jobs(&scheduler, &state).await;
+	assert_eq!(removed, SyncReport { removed: 1, ..SyncReport::default() });
+	assert_eq!(removed.active(), 0);
+
+	scheduler.shutdown().await.unwrap();
 }

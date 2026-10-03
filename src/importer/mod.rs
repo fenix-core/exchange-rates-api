@@ -33,7 +33,7 @@ use sqlx::PgPool;
 use tokio_stream::StreamExt;
 use tracing::{info, warn};
 
-use crate::providers::{rate_source_hash, RawRate};
+use crate::providers::{TradeSide, rate_source_hash, RawRate};
 use crate::repository::{bulk_format_versions_repo, bulk_imports_repo, currencies_repo};
 use crate::services::rate_service::{self, WriteMode};
 
@@ -609,6 +609,7 @@ fn parse_generic_row(
 	};
 
 	let raw_rate = RawRate {
+		trade_side: TradeSide::Mid,
 		source_hash: rate_source_hash(&currency, rate, published_at),
 		raw: json!({ "source": "generic_import", "row": row_n }),
 		currency,
@@ -684,6 +685,7 @@ mod tests {
 	fn validate_rate_rules() {
 		let now = Utc::now();
 		let base = RawRate {
+			trade_side: TradeSide::Mid,
 			currency: "USD".to_string(),
 			rate: Decimal::ONE,
 			inverted_rate: None,

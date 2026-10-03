@@ -6,9 +6,10 @@
 // `job::run_fetch_with_retry`, which owns retries, the `rate_fetch_attempts`
 // audit, persistence and the `lock:fetch:{providers_id}` distributed lock.
 //
-// Still pending (checklist): the reload loop that diffs the `providers`
-// table against the registered jobs every `SCHEDULER_RELOAD_INTERVAL_S` —
-// today a cron change needs a restart.
+// `spawn_reload_loop` re-runs `sync_provider_jobs` every
+// `SCHEDULER_RELOAD_INTERVAL_S`, diffing the `providers` table against the
+// registered jobs (added / disabled / cron or timezone changed), so catalog
+// edits apply without a restart (spec 07 "Reload dinámico").
 //
 // `build_scheduler()` returns `Option<Scheduler>` so the binary degrades
 // gracefully when scheduling is disabled (dev, CI) or the executor fails
@@ -22,7 +23,11 @@ mod integration_tests;
 use std::env;
 use std::time::Duration;
 
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
 use chrono_tz::Tz;
+use tokio::sync::Mutex;
 use tokio_cron_scheduler::{Job, JobScheduler, JobSchedulerError};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -40,9 +45,8 @@ pub struct SchedulerConfig {
 	/// When `false` the scheduler is not initialised at all — useful for
 	/// local dev and CI where scraping upstream providers is undesirable.
 	pub enabled:         bool,
-	/// How often the future reload loop will poll `providers` for changes
-	/// (added / disabled / cron updated). Read here so the eventual wiring
-	/// pulls the same value the rest of the system was configured with.
+	/// How often the reload loop re-syncs jobs with the `providers` table
+	/// (added / disabled / cron updated).
 	pub reload_interval: Duration,
 }
 
@@ -90,15 +94,45 @@ impl SchedulerConfig {
 	}
 }
 
-/// Owns the running [`JobScheduler`] executor and presents the surface
-/// this project needs (add jobs, query the reload interval, shut down).
+/// Owns the running [`JobScheduler`] executor plus the provider jobs it
+/// registered, and presents the surface this project needs (sync jobs,
+/// reload loop, shut down).
 ///
-/// `JobScheduler` is cheap to clone — its state lives behind an `Arc`.
-/// Keeping the wrapper non-`Clone` makes lifetime ownership explicit (a
-/// single binding in `main`), mirroring how we hold the DB pool.
+/// Cheap to clone: `JobScheduler` and the job map are `Arc`-backed. The
+/// reload loop holds a clone; `main` keeps the original binding.
+#[derive(Clone)]
 pub struct Scheduler {
 	inner:  JobScheduler,
 	config: SchedulerConfig,
+	jobs:   Arc<Mutex<HashMap<String, RegisteredJob>>>,
+}
+
+/// A provider fetch job currently in the executor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RegisteredJob {
+	job_id:   Uuid,
+	cron:     String,
+	timezone: String,
+}
+
+/// Outcome of one [`sync_provider_jobs`] pass.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SyncReport {
+	pub added:     usize,
+	pub updated:   usize,
+	pub removed:   usize,
+	pub unchanged: usize,
+}
+
+impl SyncReport {
+	pub fn changed(&self) -> bool {
+		self.added + self.updated + self.removed > 0
+	}
+
+	/// Jobs registered after the pass.
+	pub fn active(&self) -> usize {
+		self.added + self.updated + self.unchanged
+	}
 }
 
 // Manual `Debug` — `tokio_cron_scheduler::JobScheduler` does not implement
@@ -120,7 +154,7 @@ impl Scheduler {
 	pub async fn start(config: SchedulerConfig) -> Result<Self, JobSchedulerError> {
 		let inner = JobScheduler::new().await?;
 		inner.start().await?;
-		Ok(Self { inner, config })
+		Ok(Self { inner, config, jobs: Arc::new(Mutex::new(HashMap::new())) })
 	}
 
 	/// Register a job. Returns the assigned UUID so callers can later
@@ -171,48 +205,123 @@ pub async fn build_scheduler() -> Option<Scheduler> {
 	}
 }
 
-/// Register one cron job per active provider that has a `schedule_cron` in
-/// the catalog AND an implementation in `state.provider_registry`. Returns
-/// the number of jobs registered. Providers that fail to register (bad cron
-/// or timezone) are logged and skipped — one misconfigured row must not
-/// leave every other provider unscheduled.
+/// Initial registration — one cron job per active provider that has a
+/// `schedule_cron` in the catalog AND an implementation in
+/// `state.provider_registry`. Returns the number of registered jobs.
 pub async fn register_provider_jobs(scheduler: &Scheduler, state: &AppState) -> usize {
+	sync_provider_jobs(scheduler, state).await.active()
+}
+
+/// Bring the registered jobs in line with the `providers` table: add jobs
+/// for new providers, drop jobs of providers that were disabled or lost their
+/// cron, and rebuild jobs whose cron or timezone changed. Rows with an
+/// invalid cron/timezone are logged and skipped — one bad row never blocks
+/// the rest. A DB error leaves the current jobs untouched.
+pub async fn sync_provider_jobs(scheduler: &Scheduler, state: &AppState) -> SyncReport {
+	let mut report = SyncReport::default();
 	let Some(pool) = state.pool.as_ref() else {
 		info!("No DB pool — provider fetch jobs not registered.");
-		return 0;
+		return report;
 	};
-
 	let scheduled = match providers_repo::list_scheduled(pool).await {
 		Ok(rows) => rows,
 		Err(error) => {
-			warn!(%error, "Failed to list scheduled providers — no fetch jobs registered.");
-			return 0;
+			warn!(%error, "Failed to list scheduled providers — keeping current jobs.");
+			let jobs = scheduler.jobs.lock().await;
+			report.unchanged = jobs.len();
+			return report;
 		}
 	};
 
-	let mut registered = 0;
-	for provider in scheduled {
-		if !state.provider_registry.contains(&provider.code) {
-			debug!(provider = provider.code, "Provider has a cron but no implementation in this binary — skipped.");
+	let mut jobs = scheduler.jobs.lock().await;
+	let wanted: HashMap<&str, &ScheduledProvider> = scheduled
+		.iter()
+		.filter(|provider| {
+			let implemented = state.provider_registry.contains(&provider.code);
+			if !implemented {
+				debug!(provider = provider.code, "Provider has a cron but no implementation in this binary — skipped.");
+			}
+			implemented
+		})
+		.map(|provider| (provider.code.as_str(), provider))
+		.collect();
+
+	// Remove jobs whose provider disappeared or changed schedule.
+	let stale: Vec<String> = jobs
+		.iter()
+		.filter(|(code, job)| match wanted.get(code.as_str()) {
+			Some(provider) => provider.schedule_cron != job.cron || provider.timezone != job.timezone,
+			None => true,
+		})
+		.map(|(code, _)| code.clone())
+		.collect();
+	let mut rebuilding: HashSet<String> = HashSet::new();
+	for code in stale {
+		let job = jobs.remove(&code).expect("listed above");
+		if let Err(error) = scheduler.inner.remove(&job.job_id).await {
+			warn!(provider = code, %error, "Failed to remove provider fetch job.");
+		}
+		if wanted.contains_key(code.as_str()) {
+			rebuilding.insert(code);
+		} else {
+			info!(provider = code, "Provider fetch job removed.");
+			report.removed += 1;
+		}
+	}
+
+	// Add jobs for providers without one (new, or just removed for update).
+	for (code, provider) in wanted {
+		if jobs.contains_key(code) {
+			report.unchanged += 1;
 			continue;
 		}
-		match build_provider_job(&provider, state.clone()) {
+		match build_provider_job(provider, state.clone()) {
 			Ok(job) => match scheduler.add_job(job).await {
-				Ok(_) => {
+				Ok(job_id) => {
 					info!(
-						provider = provider.code,
+						provider = code,
 						cron = provider.schedule_cron,
 						timezone = provider.timezone,
 						"Registered provider fetch job."
 					);
-					registered += 1;
+					jobs.insert(
+						code.to_string(),
+						RegisteredJob {
+							job_id,
+							cron: provider.schedule_cron.clone(),
+							timezone: provider.timezone.clone(),
+						},
+					);
+					if rebuilding.contains(code) {
+						report.updated += 1;
+					} else {
+						report.added += 1;
+					}
 				}
-				Err(error) => warn!(provider = provider.code, %error, "Failed to add provider fetch job."),
+				Err(error) => warn!(provider = code, %error, "Failed to add provider fetch job."),
 			},
-			Err(reason) => warn!(provider = provider.code, reason, "Invalid provider schedule — job skipped."),
+			Err(reason) => warn!(provider = code, reason, "Invalid provider schedule — job skipped."),
 		}
 	}
-	registered
+	report
+}
+
+/// Re-sync jobs every `reload_interval` for the lifetime of the process.
+pub fn spawn_reload_loop(scheduler: Scheduler, state: AppState) -> tokio::task::JoinHandle<()> {
+	tokio::spawn(async move {
+		let mut ticker = tokio::time::interval(scheduler.reload_interval());
+		ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+		ticker.tick().await; // first tick fires immediately; startup already synced
+		loop {
+			ticker.tick().await;
+			let report = sync_provider_jobs(&scheduler, &state).await;
+			if report.changed() {
+				info!(?report, "Scheduler reload applied provider changes.");
+			} else {
+				debug!(?report, "Scheduler reload: no provider changes.");
+			}
+		}
+	})
 }
 
 /// Build the cron job for one provider. The schedule is evaluated in the

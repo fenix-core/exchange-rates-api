@@ -9,7 +9,7 @@ use scraper::{Html, Selector};
 use serde_json::json;
 use tracing::{error, info, warn};
 
-use crate::providers::{
+use crate::providers::{TradeSide, 
 	http, BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind,
 	ProviderMetadata, RawRate, ScheduleHint,
 };
@@ -189,6 +189,7 @@ fn parse_rates(
 		let source_hash = format!("{currency}|{rate}|{}", published_at.to_rfc3339());
 
 		rates.push(RawRate {
+			trade_side: TradeSide::Mid,
 			currency: currency.to_string(),
 			rate,
 			inverted_rate,
@@ -357,6 +358,7 @@ mod tests {
 		let published_at = Utc::now();
 		let source_hash = format!("{currency}|{rate}|{}", published_at.to_rfc3339());
 		RawRate {
+			trade_side: TradeSide::Mid,
 			currency: currency.to_string(),
 			rate,
 			inverted_rate: Decimal::ONE.checked_div(rate),

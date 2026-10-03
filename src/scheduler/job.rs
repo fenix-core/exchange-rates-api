@@ -344,14 +344,8 @@ async fn run_attempts(
 					}
 				};
 				if inserted > 0 {
-					let cache_key = rate_service::cache_key_all(provider_code);
-					if let Err(error) = state.cache.del(&cache_key).await {
-						warn!(
-							provider = provider_code,
-							%error,
-							"Failed to invalidate cached rates after fetch."
-						);
-					}
+					rate_service::invalidate_cache(&state.cache, provider_code).await;
+					rate_service::refresh_aggregates(state, provider_code).await;
 				}
 				if attempt_id >= 0 {
 					if let Err(error) = rate_fetch_attempts_repo::complete_success(

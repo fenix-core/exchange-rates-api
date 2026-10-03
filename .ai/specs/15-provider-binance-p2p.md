@@ -34,7 +34,7 @@ Es la misma API que alimenta la pantalla pública de P2P de Binance. No requiere
   "rows": 20,
   "tradeType": "BUY",
   "asset": "USDT",
-  "transAmount": "100",
+  "transAmount": "10000",
   "countries": [],
   "proMerchantAds": false,
   "shieldMerchantAds": false,
@@ -56,7 +56,7 @@ Es la misma API que alimenta la pantalla pública de P2P de Binance. No requiere
 | `tradeType` | variable | `BUY` \| `SELL`. Ver [§3](#3-buy-vs-sell). |
 | `rows` | variable, **máx 20** | Límite duro de la API. Pedir más devuelve error. |
 | `page` | `1` | **No se pagina.** Solo interesa el top del libro. |
-| `transAmount` | `"100"` | Monto de referencia en `fiat`. **Filtra anuncios no operables** para un usuario típico. String, no número. |
+| `transAmount` | `"10000"` (configurable: `BINANCE_P2P_TRANS_AMOUNT`) | Monto de referencia en `fiat`. **Filtra anuncios no operables** para un usuario típico. String, no número. Ver nota abajo. |
 | `filterType` | `"tradable"` | Solo anuncios con stock y dentro de horario. Filtro de calidad server-side. |
 | `publisherType` | `null` | No discrimina merchant vs usuario común. |
 | `payTypes` | `[]` | Todos los métodos de pago (Pago Móvil, Banesco, Zelle…). |
@@ -67,6 +67,8 @@ Es la misma API que alimenta la pantalla pública de P2P de Binance. No requiere
 | `periods` / `tradedWith` / `followed` | `[]` / `false` / `false` | Sin filtros de antigüedad ni relación previa. |
 
 > **`transAmount` es obligatorio en nuestra implementación.** Omitirlo (como hacen implementaciones ingenuas) mete en la muestra anuncios con mínimos irreales — p. ej. mínimo 50.000 VES — que ningún usuario común puede tomar, sesgando el promedio al alza. Es el parámetro de mayor impacto sobre la calidad del dato.
+>
+> **Corrección 2026-10-03 — `"100"` no funciona.** El valor original de esta spec (`"100"`) devolvió **cero anuncios** en ambos lados (verificado en vivo el 2026-10-02): 100 VES ≈ USD 0,10, por debajo del mínimo de cualquier anuncio. Con `"10000"` (≈ USD 10) la API devuelve 20 anuncios operables (BUY media 977,77 / SELL 970,55). Sin `transAmount` vuelve además un anuncio promocionado atípico (1024 vs ~975), lo que confirma que el filtro sí importa. Como el VES se devalúa, el monto es configurable por env y debe revisarse periódicamente.
 
 ### Respuesta
 
@@ -111,7 +113,7 @@ El backoff exponencial con jitter y la auditoría por intento **ya existen** en 
 
 ```
 fetch(fiat, asset, trade_type) -> RawRate:
-    body     = payload(fiat, asset, trade_type, rows = 20, trans_amount = "100")
+    body     = payload(fiat, asset, trade_type, rows = 20, trans_amount = "10000")
     response = POST(endpoint, body)                    // 15 s timeout
 
     if response.code != "000000" or response.data is empty:
@@ -325,7 +327,7 @@ Además, la respuesta paginada debe incluir `skip`/`limit` además del total, pa
 |---|---|---|
 | Sin recorte de outliers | La media es sensible a anuncios extremos | Se publica también la mediana; evaluar recorte de percentiles con datos reales |
 | Sin deduplicar por anunciante | Un merchant con N anuncios pesa N veces | Agrupar por `advertiser` antes de promediar |
-| `transAmount` fijo en `"100"` | El precio refleja una operación de ese tamaño | Parametrizar por tier de monto |
+| `transAmount` fijo en VES (`"10000"` por default) | El precio refleja una operación de ese tamaño; con la devaluación el monto queda chico y hay que subirlo | Expresarlo en USD y convertir con la última tasa BCV; o parametrizar por tier |
 | Solo `page = 1` (top 20) | No refleja profundidad del libro | Suficiente como referencia de precio; paginar sería otro producto |
 | Dependencia de una API no documentada | Binance puede cambiarla o bloquearla sin aviso | `SchemaChanged` explícito + alerta; el histórico persistido no se pierde |
 
@@ -351,3 +353,16 @@ La licencia del proyecto lo impide. Bajo **BUSL-1.1** ([ADR 0012](../decisions/0
 - [Spec 06 — Providers](06-providers.md) — trait `ExchangeProvider`
 - [Spec 13 — Domain rules](13-domain-rules.md) — motor de validez
 - [Playbook — new provider](../playbooks/new-provider.md)
+
+---
+
+## Decisiones de implementación (2026-10-03)
+
+- **Esquema**: `migrations/20261002040000_binance_p2p_trade_side.sql` aplica §6 tal cual (`VARCHAR(10)`, `rates_trade_side`, constraint e índices nuevos) y siembra `USDT`, `ve_binance_p2p` y `ve_dolar_promedio`.
+- **Payload**: el ejemplo de §1 tiene 17 claves (la spec dice "16 campos"); se envía el ejemplo completo.
+- **Filas**: se truncan defensivamente a 20 aunque la API devuelva más (sin `transAmount` vuelven 21).
+- **Publicación**: `published_at` = instante de observación (segundos). Por ciclo se publican solo los lados cuyo libro cambió; si ninguno cambió → `NoChange`. `source_hash` = `{side}|{precios ordenados normalizados}`; las claves de `previous_hashes` son `USDT:buy` / `USDT:sell`.
+- **Respuesta**: `RateResponse` gana `trade_side`, `median_rate`, `sample_size` (desde `raw`) y `contributing_sources`, todos omitidos cuando no aplican — el payload del BCV no cambia. Rutas: `/v1/ve/binance/usdt` (`?trade_side=buy|sell`, default `buy`; `mid` → 400) y `/history` con el mismo parámetro.
+- **Sin fetch en vivo**: el provider declara `allow_live_fetch = false`; sin datos en DB la API responde 502 en vez de llamar a Binance. Cache TTL = 30 min (`cache_ttl_hint`); el scheduler invalida la cache al publicar.
+- **Dólar Promedio**: `rate_service::refresh_aggregates` lo recalcula cuando BCV o Binance persisten filas nuevas (scheduler o fetch en vivo del BCV). Usa la última tasa de cada fuente; `source_hash` = `rates_id` de ambas, así que recalcular con las mismas entradas es no-op. `published_at` = la entrada más reciente **acotada a `now`**: la "fecha valor" del BCV puede estar días adelante y anclar el promedio ahí lo congelaría todo el fin de semana mientras Binance se mueve. Ruta: `/v1/ve/promedio/usd` (entrada de registry `DolarPromedioProvider`, nunca programada ni fetcheada).
+

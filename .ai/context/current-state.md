@@ -2,130 +2,103 @@
 
 > Snapshot del estado actual del código. Útil para que la IA distinga lo planeado (en `ROADMAP.md`) de lo construido. **Mantener actualizado al final de cada fase.**
 
-Última actualización: **2026-05-02** (al crear la estructura `.ai/`).
+Última actualización: **2026-10-03** (cierre de la Fase 1, PRs #53–#56).
 
 ## Resumen ejecutivo
 
-Microservicio Rust + Actix-web stateless con **un solo proveedor** (BCV de Venezuela). Todo se scrapea on-demand por request. Sin DB, sin Redis, sin scheduler, sin auth, sin billing. Es un **proof-of-concept** funcional pero lejos del SaaS planeado.
+API REST en Rust + **Axum 0.8** con persistencia en **PostgreSQL 16** (sqlx), cache in-memory o Redis-compatible, **scheduler** cron por provider con retries, lock distribuido y auditoría, **importador masivo** (CSV genérico + formatos nativos declarativos de cada banco central) y **6 providers en 4 países**. La Fase 1 (API libre funcional) está al 96 %: quedan 3 tareas que dependen de decisiones o recursos externos (ver al final).
 
-## Stack actual (`Cargo.toml`)
+Todavía **no** hay auth de usuarios, planes, billing, webhooks, OpenAPI ni frontends (Fases 2–8).
 
-```toml
-actix-web = "4.11.0"        # ← se removerá en Fase 1 Tarea 0 (migración a Axum)
-actix-cors = "0.7.1"        # ← se removerá en Fase 1 Tarea 0
-tokio = "1.4.51"
-serde = "1.0.219"
-serde_json = "1"
-reqwest = { version = "0.12", features = ["rustls-tls"] }
-scraper = "0.23"
-chrono = "0.4.41"
-log = "0.4.27"
-env_logger = "0.11.8"
-simple_logger = "5.0.0"
-dotenv = "0.15.0"
-```
+## Stack (`Cargo.toml`)
 
-**Pendiente decidido pero no aplicado:** migrar `actix-web` → `axum 0.8` + `tower-http`. Ver [ADR 0005](../decisions/0005-framework-axum.md). El binario sigue corriendo en Actix hasta que arranque Fase 1.
+- **HTTP**: `axum` 0.8 (feature `multipart`) + `tower` / `tower-http` (trace, CORS, request-id, compresión, timeout).
+- **Runtime**: `tokio`; `async-trait`.
+- **DB**: `sqlx` 0.8 (Postgres, migraciones embebidas, `rust_decimal`, `chrono`, `uuid`, `json`). `build.rs` fuerza recompilar cuando cambia `migrations/`.
+- **Cache**: `redis` 0.27 (`ConnectionManager`) o backend in-memory propio.
+- **Scheduler**: `tokio-cron-scheduler` 0.10, `rand` (jitter).
+- **Importador**: `csv-async` (streaming), `tokio-stream`, `csv`, `calamine` 0.36 (XLS/XLSX/ODS, MIT).
+- **Money**: `rust_decimal` en todo el flujo — nunca `f64` (ADR 0002). Los números JSON de upstream se leen con `serde_json` `raw_value`.
+- **HTTP client**: `reqwest` (rustls); `scraper` para el HTML del BCV.
+- **Errores / logs**: `thiserror`, `anyhow`, `tracing`.
 
-**No hay:** axum, tower, tower-http, sqlx, redis, tokio-cron-scheduler, rust_decimal, jsonwebtoken, argon2, csv, utoipa, rsql-rs.
+Crate **lib + 2 binarios**: `exchange-rate-api` (`serve` / `migrate`, `default-run`) y `importer` (CLI offline).
 
 ## Estructura de `src/`
 
 ```
 src/
-├── main.rs                       # Bootstrap Actix, CORS, registra rutas (se reescribe a Axum en Fase 1 Tarea 0)
-├── models.rs                     # RateResponse, RatesListResponse, SourceInfo, ApiInfoResponse
-├── app_state.rs                  # AppState (vacío hoy, sólo placeholder)
-├── v1/
-│   ├── root.rs                   # GET /v1 — info de la API
-│   └── ve/
-│       ├── sources.rs            # GET /v1/ve — lista sources de Venezuela
-│       └── bcv/
-│           └── mod.rs            # GET /v1/ve/bcv, /usd, /eur, /cny, /rub, /try
-└── scrapers/
-    └── ve/
-        ├── mod.rs
-        └── bcv_scraper.rs        # Scraper HTML de bcv.org.ve
+├── lib.rs / main.rs / routes.rs / app_state.rs / error.rs / models.rs
+├── bin/importer.rs              # CLI de importación offline
+├── admin/                       # /admin/* (bearer ADMIN_API_TOKEN): imports
+├── v1/                          # root, sources (/v1/{country}), rates (genérico), history
+├── services/rate_service.rs     # cambio vs previo, TTL de cache, persistencia, agregados
+├── providers/
+│   ├── mod.rs                   # trait ExchangeProvider, registry, RawRate, TradeSide
+│   ├── http.rs                  # cliente común, mapeo 429/403, Decimal exacto
+│   ├── validity.rs              # motor declarativo validity_rule (5 tipos)
+│   ├── ve/{bcv, binance_p2p, dolar_promedio}.rs
+│   ├── ar/bcra.rs  co/banrep.rs  mx/banxico.rs
+├── scheduler/{mod,job}.rs       # jobs cron por provider, reload loop, retries, lock
+├── importer/{mod,native_parser}.rs
+├── repository/                  # rates, providers, currencies, holidays, attempts, bulk_*
+├── cache/  db/
+└── test_support.rs              # fixtures de tests (cfg(test))
 ```
 
-## Endpoints existentes
+## Providers
 
-| Endpoint | Status |
+| Código | Ruta | Fuente | Monedas | Notas |
+|---|---|---|---|---|
+| `ve_bcv` | `/v1/ve/bcv` | HTML bcv.org.ve | USD EUR CNY RUB TRY | `published_at` = fecha valor |
+| `ve_binance_p2p` | `/v1/ve/binance` | API P2P de Binance | USDT (`buy`/`sell`) | media top-20 + mediana; nunca fetch desde requests |
+| `ve_dolar_promedio` | `/v1/ve/promedio` | derivado (BCV + Binance compra) | USD | `contributing_sources` auditable |
+| `ar_bcra` | `/v1/ar/bcra` | API BCRA v4, variable 5 (A3500) | USD | ventana de 10 días |
+| `co_banrep` | `/v1/co/banrep` | datos.gov.co TRM | USD | `published_at` = `vigenciadesde` |
+| `mx_banxico` | `/v1/mx/banxico` | API SIE (FIX SF43718) | USD | solo con `BANXICO_TOKEN`; no verificado en vivo |
+
+## Endpoints
+
+| Endpoint | Notas |
 |---|---|
-| `GET /` | "Currency Rates API RESTful" |
-| `GET /v1` | JSON con info de la API (versión, rutas) |
-| `GET /v1/ve` | Lista de sources del país (sólo BCV hoy) |
-| `GET /v1/ve/bcv` | Todas las tasas BCV scrapeadas en vivo |
-| `GET /v1/ve/bcv/usd` | Tasa USD |
-| `GET /v1/ve/bcv/eur` | Tasa EUR |
-| `GET /v1/ve/bcv/cny` | Tasa CNY |
-| `GET /v1/ve/bcv/rub` | Tasa RUB |
-| `GET /v1/ve/bcv/try` | Tasa TRY |
+| `GET /`, `GET /v1` | info + catálogo de rutas (derivado del registry) |
+| `GET /v1/{country}` | providers del país |
+| `GET /v1/{country}/{provider}[/{currency}]` | cache → DB → fetch en vivo (si el provider lo permite); `?trade_side=` en Binance |
+| `GET /v1/{country}/{provider}/{currency}/history` | `from`/`to`, `granularity` raw/daily/weekly/monthly, `skip`/`limit` + `total` |
+| `POST /admin/providers/{code}/import` | multipart; CSV/TSV/PSV/TXT o `native` (versionado); 202 + job en background |
+| `GET /admin/imports/{id}` | estado del job |
 
-Cada request a `/v1/ve/bcv/...` dispara un fetch HTTP fresco a `bcv.org.ve` y parsea el HTML.
+Errores en RFC 7807 problem+json. Valores monetarios como string.
 
-## Modelos (`src/models.rs`)
+## Base de datos (`migrations/`)
 
-`RateResponse` ya tiene los campos finales planeados:
-- `source`, `currency`, `base_currency`, `timestamp`
-- `rate`, `inverted_rate` ← **hoy `f64`, deben ser `Decimal`**
-- `previous_rate`, `percent_difference`, `amount_difference` ← **hoy siempre 0** (no hay histórico)
-- `status` ← `<` down, `=` same, `>` up, `?` unknown ← **hoy siempre `?`**
+Schema `app`, 4 roles (`_migration`, `_app`, `_readonly`, `_public`). Tablas: `countries`, `currencies` (`code` VARCHAR(10)), `providers`, `provider_currencies`, `rates` (con `trade_side` mid/buy/sell, único por provider+moneda+`published_at`+lado), `rate_fetch_attempts`, `holidays` (VE 2025-2027), `bulk_imports`, `bulk_format_versions` (BCV v1 = XLS trimestral, BCRA v1 = `com3500.xls`, Banrep v1 = CSV de la TRM). Seeds: VE, AR, CO, MX con sus providers.
 
-Builder pattern implementado.
+## Scheduler
 
-## Configuración (`.env`)
+Un job cron por provider activo con `schedule_cron` (hora local del país) y con implementación en el binario; un reload loop re-sincroniza cada `SCHEDULER_RELOAD_INTERVAL_S`. Cada tick: lock `lock:fetch:{providers_id}` (SET NX EX), `previous_hashes` para `NoChange`, retry con backoff + jitter, una fila en `rate_fetch_attempts` por intento, persistencia con ventana de validez, invalidación de cache y recálculo de agregados.
 
-```
-RUST_LOG=info
-PORT=8181
-EXTERNAL_PORT=8181
-ALLOWED_ORIGINS=*
-VERSION=1.0.0-dev
-TZ=America/Caracas
-```
+## Tests y CI
 
-## Docker
+- `cargo test` → unitarias (sin servicios externos).
+- `cargo test -- --ignored` → `#[sqlx::test]` + Redis (≈ 50 tests): repos, servicio, scheduler, importador, endpoints, admin. Requiere un cluster bootstrapeado con `.github/ci/test-db-roles.sql`.
+- `LIVE_PROVIDER_TESTS=1` → llamadas reales a BCRA, TRM, Binance (y Banxico con token).
+- CI (`.github/workflows/ci.yaml`): job `Build and Test` + job `Integration Tests` con servicios Postgres 16 y Redis 7.
 
-`docker/docker-compose.yaml` con perfiles `api` (default), `database`, `cache`. Imagen rest-api: `fenixcoreenterprises/exchange-rates-api:0.0.011-alpine`. Postgres 16 y Redis 7 con healthchecks y volúmenes declarados (arrancan vía perfiles).
+## Configuración nueva (además de `DB_*` / `CACHE_*`)
 
-Dockerfiles: `docker/debian.Dockerfile`, `docker/alpine.Dockerfile` (build context = repo root).
+`SCHEDULER_ENABLED`, `SCHEDULER_RELOAD_INTERVAL_S`, `SCHEDULER_LOCK_TTL_S`, `ADMIN_API_TOKEN`, `IMPORT_SPOOL_DIR`, `BANXICO_TOKEN`, `BINANCE_P2P_TRANS_AMOUNT`. Documentadas en `README.md`, `docker/env_template.env`, compose y Dockerfiles.
 
-## Infraestructura en producción (snapshot 2026-05-20)
+## Infraestructura en producción (snapshot 2026-05-20, sin cambios)
 
-- **VPS**: Contabo Cloud VPS 20 (Ubuntu, host compartido con otros proyectos del mismo dueño). Coincide con [ADR 0008](../decisions/0008-infrastructure.md).
-- **Dominio**: `jeaninformatico.com` registrado en **Cloudflare** (DNS + registrar). Subdominio `rates-api.jeaninformatico.com` apunta al VPS.
-- **App en vivo**: https://rates-api.jeaninformatico.com/ — sirve el MVP actual (scrape on-demand de BCV, sin persistencia).
-- **Proxy al borde**: nginx-proxy-manager (NPM), no Traefik. Maneja TLS Let's Encrypt + subdominios para todos los proyectos del VPS. Ver [ADR 0010](../decisions/0010-proxy-two-tier.md) que supersede la sección Traefik-at-edge del ADR 0008.
-- **Traefik interno**: ❌ aún no instalado dentro del stack `exchange-rates-api` — pendiente para cuando se activen las réplicas + zero-downtime via docker-rollout.
-- **Réplicas**: 1 (no hay balanceo todavía).
-- **Cloudflare R2**: ❌ no configurado (no urgente — entra cuando haya exports/backups grandes).
-- **Backups Postgres**: N/A todavía (Postgres no corre en prod).
+Contabo Cloud VPS 20 + Cloudflare; `https://rates-api.jeaninformatico.com/` detrás de nginx-proxy-manager (ADR 0010). Traefik interno y réplicas aún no activos. Postgres en producción: pendiente de habilitar con este código.
 
-## Lo que NO existe (a construir)
+## Pendiente de la Fase 1
 
-- ❌ PostgreSQL (driver, migraciones, repositorios)
-- ❌ Redis (cache, locks, quotas)
-- ❌ Trait `ExchangeProvider` (todo está acoplado a BCV)
-- ❌ Cualquier provider que no sea BCV
-- ❌ Scheduler de fondo (`tokio-cron-scheduler`)
-- ❌ Retries con backoff
-- ❌ Validity windows / regla VE jueves-viernes
-- ❌ Bulk importer
-- ❌ Endpoint `/history`
-- ❌ Auth (JWT, API keys, hash de passwords)
-- ❌ Planes / suscripciones / quotas
-- ❌ Developer License
-- ❌ Plugins (Shopify/PrestaShop)
-- ❌ Webhooks
-- ❌ Frontend web
-- ❌ App móvil
-- ❌ Observabilidad (`tracing`, métricas Prometheus)
-- ❌ Documentación OpenAPI / Swagger UI (`utoipa`)
-- ❌ Filtros complejos vía RSQL en endpoints de listado e historial
+1. **BCV — fecha valor vs hora de publicación**: la regla `publish_for_window` nunca matchea (warning por moneda en cada fetch/import). Requiere decidir el modelo.
+2. **Formato nativo MX/Banxico**: los exports oficiales requieren token; usar el importador genérico mientras tanto.
+3. **Verificación manual Binance**: contrastar con la app.
 
 ## Próximo paso esperado
 
-Iniciar **Fase 1** del [`ROADMAP.md`](../ROADMAP.md):
-1. **Tarea 0:** migrar `actix-web` → `axum 0.8` + `tower-http` (semana 1).
-2. **Tarea 1+:** cimentar persistencia + abstracción de providers (sqlx, Redis, trait `ExchangeProvider`).
+Fase 2 (web frontend + ads) según [`ROADMAP.md`](../ROADMAP.md), o cerrar los 3 pendientes de arriba.

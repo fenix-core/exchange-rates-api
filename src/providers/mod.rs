@@ -134,11 +134,56 @@ impl FetchContext {
 	}
 }
 
+/// Side of the book a rate belongs to. Mirrors the `rates_trade_side`
+/// Postgres enum. `Mid` = single value without a side (central banks);
+/// order books (Binance P2P) publish `Buy` and `Sell` separately and the two
+/// are never averaged together — the spread is data (spec 15 §3).
+#[derive(
+	Debug, Clone, Copy, PartialEq, Eq, Hash, Default, sqlx::Type, serde::Serialize, serde::Deserialize,
+)]
+#[sqlx(type_name = "rates_trade_side", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum TradeSide {
+	#[default]
+	Mid,
+	Buy,
+	Sell,
+}
+
+impl TradeSide {
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Mid => "mid",
+			Self::Buy => "buy",
+			Self::Sell => "sell",
+		}
+	}
+
+	pub fn parse(value: &str) -> Option<Self> {
+		match value.trim().to_ascii_lowercase().as_str() {
+			"mid" => Some(Self::Mid),
+			"buy" => Some(Self::Buy),
+			"sell" => Some(Self::Sell),
+			_ => None,
+		}
+	}
+}
+
+/// Key of `FetchContext::previous_hashes`: the currency code for `Mid`
+/// (unchanged for every single-value provider), `{currency}:{side}` otherwise.
+pub fn source_hash_key(currency: &str, side: TradeSide) -> String {
+	match side {
+		TradeSide::Mid => currency.to_string(),
+		side => format!("{currency}:{}", side.as_str()),
+	}
+}
+
 /// Single rate row produced by a provider — domain shape, decoupled from the
 /// REST DTOs in `crate::models`. Decimal precision per ADR 0002.
 #[derive(Debug, Clone)]
 pub struct RawRate {
 	pub currency: CurrencyCode,
+	pub trade_side: TradeSide,
 	pub rate: Decimal,
 	pub inverted_rate: Option<Decimal>,
 	pub published_at: DateTime<Utc>,
@@ -164,10 +209,10 @@ pub fn latest_rates_unchanged(rates: &[RawRate], previous_hashes: &HashMap<Curre
 	if rates.is_empty() || previous_hashes.is_empty() {
 		return false;
 	}
-	let mut latest: HashMap<&str, &RawRate> = HashMap::new();
+	let mut latest: HashMap<String, &RawRate> = HashMap::new();
 	for rate in rates {
 		latest
-			.entry(rate.currency.as_str())
+			.entry(source_hash_key(&rate.currency, rate.trade_side))
 			.and_modify(|current| {
 				if rate.published_at > current.published_at {
 					*current = rate;
@@ -176,8 +221,8 @@ pub fn latest_rates_unchanged(rates: &[RawRate], previous_hashes: &HashMap<Curre
 			.or_insert(rate);
 	}
 	latest
-		.values()
-		.all(|rate| previous_hashes.get(&rate.currency) == Some(&rate.source_hash))
+		.iter()
+		.all(|(key, rate)| previous_hashes.get(key) == Some(&rate.source_hash))
 }
 
 /// Input variants for bulk historical imports. See spec 08-importer.
@@ -256,6 +301,22 @@ pub trait ExchangeProvider: Send + Sync {
 	/// return `false` so only the scheduler ever touches them.
 	fn allow_live_fetch(&self) -> bool {
 		true
+	}
+
+	/// Book sides this provider publishes. Single-value sources: `[Mid]`.
+	fn trade_sides(&self) -> Vec<TradeSide> {
+		vec![TradeSide::Mid]
+	}
+
+	/// Side served when a request does not pass `?trade_side=`.
+	fn default_trade_side(&self) -> TradeSide {
+		self.trade_sides().first().copied().unwrap_or_default()
+	}
+
+	/// Cache TTL for open-ended rates, when the generic default (5 min) does
+	/// not match the provider's publication cadence.
+	fn cache_ttl_hint(&self) -> Option<Duration> {
+		None
 	}
 }
 

@@ -1,0 +1,289 @@
+{
+ "code": "000000",
+ "message": null,
+ "messageDetail": null,
+ "total": 217,
+ "success": true,
+ "data": [
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.000",
+    "minSingleTransAmount": "3000",
+    "maxSingleTransAmount": "4000000",
+    "tradableQuantity": "35.60"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.200",
+    "minSingleTransAmount": "3000",
+    "maxSingleTransAmount": "977449",
+    "tradableQuantity": "136.58"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.280",
+    "minSingleTransAmount": "5000",
+    "maxSingleTransAmount": "4000000",
+    "tradableQuantity": "944.51"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.400",
+    "minSingleTransAmount": "8000",
+    "maxSingleTransAmount": "97000",
+    "tradableQuantity": "14.84"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.450",
+    "minSingleTransAmount": "2000",
+    "maxSingleTransAmount": "50000",
+    "tradableQuantity": "14.45"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.597",
+    "minSingleTransAmount": "10000",
+    "maxSingleTransAmount": "4000000",
+    "tradableQuantity": "126.52"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.800",
+    "minSingleTransAmount": "300",
+    "maxSingleTransAmount": "10000",
+    "tradableQuantity": "108.95"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.859",
+    "minSingleTransAmount": "300",
+    "maxSingleTransAmount": "10000",
+    "tradableQuantity": "98.53"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.890",
+    "minSingleTransAmount": "10000",
+    "maxSingleTransAmount": "1000000",
+    "tradableQuantity": "850.87"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.900",
+    "minSingleTransAmount": "10000",
+    "maxSingleTransAmount": "4000000",
+    "tradableQuantity": "151.32"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.990",
+    "minSingleTransAmount": "300",
+    "maxSingleTransAmount": "4000000",
+    "tradableQuantity": "168.46"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.998",
+    "minSingleTransAmount": "300",
+    "maxSingleTransAmount": "191000",
+    "tradableQuantity": "188.82"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.999",
+    "minSingleTransAmount": "300",
+    "maxSingleTransAmount": "15000",
+    "tradableQuantity": "26.19"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.999",
+    "minSingleTransAmount": "300",
+    "maxSingleTransAmount": "143930",
+    "tradableQuantity": "16.53"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "977.999",
+    "minSingleTransAmount": "960",
+    "maxSingleTransAmount": "326100",
+    "tradableQuantity": "179.89"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "978.000",
+    "minSingleTransAmount": "9000",
+    "maxSingleTransAmount": "420000",
+    "tradableQuantity": "35.96"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "978.000",
+    "minSingleTransAmount": "3000",
+    "maxSingleTransAmount": "300000",
+    "tradableQuantity": "655.72"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "978.000",
+    "minSingleTransAmount": "300",
+    "maxSingleTransAmount": "130000",
+    "tradableQuantity": "14.19"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "978.000",
+    "minSingleTransAmount": "10000",
+    "maxSingleTransAmount": "210764",
+    "tradableQuantity": "217.07"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  },
+  {
+   "adv": {
+    "tradeType": "SELL",
+    "asset": "USDT",
+    "fiatUnit": "VES",
+    "price": "978.000",
+    "minSingleTransAmount": "300",
+    "maxSingleTransAmount": "194113",
+    "tradableQuantity": "21.42"
+   },
+   "advertiser": {
+    "userType": "user"
+   }
+  }
+ ]
+}

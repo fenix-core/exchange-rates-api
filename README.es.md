@@ -61,10 +61,11 @@ Cargadas desde `.env`. Mínimas para correr local:
 | `CACHE_PASSWORD_FILE` | *(vacío)* | Path al archivo con el password del cache. Misma semántica de prioridad que `DB_PASSWORD_FILE`. |
 | `CACHE_MEMORY_CLEANUP_INTERVAL_SECS` | `60` | Backend in-memory: cada cuánto la tarea de limpieza barre entradas vencidas |
 | `SCHEDULER_ENABLED` | `Y` | Cuando es truthy (`Y`/`YES`/`TRUE`/`T`/`1`), el executor de `tokio-cron-scheduler` arranca al boot. Setear a cualquier otro valor para runs de dev/CI que no deben scrapear providers upstream. |
-| `SCHEDULER_RELOAD_INTERVAL_S` | `300` | Intervalo (segundos) del loop de reload usado por la próxima tarea de refresh de jobs. Debe ser entero positivo; valores no positivos o no parseables caen al default. |
+| `SCHEDULER_RELOAD_INTERVAL_S` | `300` | Cada cuántos segundos el scheduler re-sincroniza sus jobs con la tabla `providers` (providers nuevos / desactivados, cambios de cron). Debe ser entero positivo; valores no positivos o no parseables caen al default. |
 | `SCHEDULER_LOCK_TTL_S` | `300` | TTL (segundos) del lock por provider `lock:fetch:{providers_id}` que se toma en el cache antes de cada fetch programado, para que una sola réplica haga el fetch por tick. |
 | `ADMIN_API_TOKEN` | *(vacío)* | Bearer token (≥ 32 caracteres) para `/admin/*` (importación masiva). Vacío o más corto → las rutas admin no se montan. Interino hasta usuarios/API keys (Fase 4). |
 | `BANXICO_TOKEN` | *(vacío)* | Token de la API SIE de Banxico ([registro gratuito](https://www.banxico.org.mx/SieAPIRest/service/v1/token)). Vacío → el provider MX/Banxico no se registra. |
+| `BINANCE_P2P_TRANS_AMOUNT` | `10000` | Monto de referencia en VES para la búsqueda de Binance P2P (anuncios que un usuario común puede tomar). Subirlo a medida que se devalúa el bolívar. |
 | `IMPORT_SPOOL_DIR` | *temp del sistema*`/exchange-rates-imports` | Directorio donde se guardan los uploads de importación mientras corre el job en segundo plano. |
 
 Si `DB_URL` está vacío Y las partes discretas no alcanzan a formar conexión, la API arranca sin persistencia (modo MVP actual — scrapea BCV en cada request).
@@ -199,6 +200,9 @@ GET /v1                                → Metadata de la API + catálogo de rut
 GET /v1/{country}                      → Providers disponibles del país (ve, ar, co, mx)
 GET /v1/{country}/{provider}           → Todas las tasas vigentes del provider (/v1/ve/bcv, /v1/ar/bcra, /v1/co/banrep, /v1/mx/banxico)
 GET /v1/{country}/{provider}/{currency}→ Una tasa (case-insensitive)
+GET /v1/ve/binance/usdt?trade_side=buy|sell
+                                       → Binance P2P USDT/VES (media del top-20 + median_rate, sample_size)
+GET /v1/ve/promedio/usd                → Dólar Promedio = (BCV USD + Binance compra) / 2, con contributing_sources
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Histórico almacenado (raw|daily|weekly|monthly)
 

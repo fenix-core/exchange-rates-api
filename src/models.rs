@@ -39,6 +39,18 @@ pub struct RateResponse {
 	#[serde(with = "rust_decimal::serde::str_option")]
 	pub amount_difference: Option<Decimal>,
 	pub status: Option<String>, // `<` down, `=` same, `>` up, `?` unknown. Compared to previous one.
+	// Order-book providers (Binance P2P): which side, plus the robust
+	// median and the number of ads averaged. Omitted for single-value
+	// providers so their payload is unchanged.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub trade_side: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none", with = "rust_decimal::serde::str_option")]
+	pub median_rate: Option<Decimal>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sample_size: Option<u32>,
+	// Aggregators (Dólar Promedio): the input rates, for auditability.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub contributing_sources: Option<serde_json::Value>,
 }
 
 // Default implementation to RateResponse struct
@@ -56,6 +68,10 @@ impl Default for RateResponse {
 			percent_difference: None,
 			amount_difference: None,
 			status: None,
+			trade_side: None,
+			median_rate: None,
+			sample_size: None,
+			contributing_sources: None,
 		}
 	}
 }
