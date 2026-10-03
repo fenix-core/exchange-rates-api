@@ -68,7 +68,7 @@ Cargadas desde `.env`. Mínimas para correr local:
 | `BINANCE_P2P_TRANS_AMOUNT` | `10000` | Monto de referencia en VES para la búsqueda de Binance P2P (anuncios que un usuario común puede tomar). Subirlo a medida que se devalúa el bolívar. |
 | `IMPORT_SPOOL_DIR` | *temp del sistema*`/exchange-rates-imports` | Directorio donde se guardan los uploads de importación mientras corre el job en segundo plano. |
 
-Si `DB_URL` está vacío Y las partes discretas no alcanzan a formar conexión, la API arranca sin persistencia (modo MVP actual — scrapea BCV en cada request).
+Si `DB_URL` está vacío, o la base de datos no responde al arrancar, la API funciona **sin persistencia**: cada proveedor se consulta en vivo (Binance P2P incluido) y el resultado se cachea (BCV/BCRA/TRM 5 min, Binance 30 min), y el Dólar Promedio se calcula al vuelo con los demás proveedores de VE. Sin histórico, sin comparación con la tasa previa, sin scheduler ni notificaciones; el BCV muestra la última tasa publicada en su página (que puede ser la próxima). La conexión solo se intenta al arrancar: reiniciar cuando la base de datos esté disponible.
 
 **Dos roles de DB** (defense-in-depth — ver [spec 02-database "Roles y schemas"](.ai/specs/02-database.md)):
 - `exchange_rates_app` — runtime CRUD (`DB_URL` / `DB_USER`). Sin DDL.

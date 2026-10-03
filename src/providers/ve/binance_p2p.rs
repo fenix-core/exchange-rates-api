@@ -15,8 +15,10 @@
 // `raw` and is exposed by the API as `median_rate`. All arithmetic in
 // `Decimal` — prices arrive as strings and never touch `f64` (ADR 0002).
 //
-// Requests never hit Binance (`allow_live_fetch = false`): only the
-// scheduler does, every 30 minutes, which keeps us far from its rate limit.
+// With persistence, requests never hit Binance (`allow_live_fetch = false`):
+// only the scheduler does, every 30 minutes, which keeps us far from its
+// rate limit. Without persistence (stateless deployment) the API falls back
+// to a live fetch cached for the same 30 minutes.
 
 use std::time::Duration;
 
@@ -287,6 +289,14 @@ impl ExchangeProvider for BinanceP2pProvider {
 
 	fn cache_ttl_hint(&self) -> Option<Duration> {
 		Some(POLL_INTERVAL)
+	}
+
+	fn average_currency(&self, currency: &str) -> String {
+		if currency.eq_ignore_ascii_case(ASSET) {
+			"USD".to_string()
+		} else {
+			currency.to_string()
+		}
 	}
 }
 
