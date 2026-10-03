@@ -30,10 +30,13 @@
 //   2. DB: `rate_service::current_rate` per published currency (fills the
 //      previous-rate comparison). Partial coverage counts as a miss. Cached
 //      with a TTL derived from the rates' `valid_until`.
-//   3. Live `provider.fetch()` — only when the provider allows it
-//      (`allow_live_fetch`). Persisted through the service, then re-read
-//      from the DB so the response shape is identical to step 2. Without a
-//      DB the fetched rates are served as-is (`status = "?"`).
+//   3. Live `provider.fetch()` — when the provider allows it
+//      (`allow_live_fetch`) or when there is no persistence at all (a
+//      stateless deployment must still answer; the cache TTL bounds upstream
+//      calls). Persisted through the service, then re-read from the DB so
+//      the response shape is identical to step 2. Without a DB the fetched
+//      rates are served as-is (`status = "?"`). Aggregators without a DB are
+//      computed live from the other providers of the country.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -320,7 +323,24 @@ pub async fn load_rates(
 		)));
 	}
 
-	let Some(provider) = resolved.implementation.as_ref().filter(|provider| provider.allow_live_fetch()) else {
+	let stateless = state.pool.is_none();
+	if stateless
+		&& resolved
+			.implementation
+			.as_ref()
+			.is_some_and(|provider| provider.metadata().kind == ProviderKind::Aggregator)
+	{
+		let response = live_average(state, resolved).await?;
+		cache_write(&state.cache, &cache_key, &response, rate_service::DEFAULT_CACHE_TTL).await;
+		return Ok(response);
+	}
+
+	let Some(provider) = resolved
+		.implementation
+		.as_ref()
+		.filter(|provider| provider.allow_live_fetch() || stateless)
+	else {
+		warn!(provider = resolved.code, "No stored rates and live fetching is disabled for this provider.");
 		return Err(AppError::Upstream(format!(
 			"no stored rates for {} yet and live fetching is not available",
 			resolved.display_name
@@ -469,6 +489,97 @@ async fn persist(state: &AppState, pool: &PgPool, code: &str, rates: &[RawRate])
 	Ok(())
 }
 
+/// Minimum sources for an average — never published from one side.
+const MIN_AVERAGE_INPUTS: usize = 2;
+
+/// Aggregator without persistence: the mean, per currency it publishes, of
+/// the current rate of every other provider of its country (its reference
+/// side), each loaded through the normal chain (cache → live fetch). A
+/// pair counts as `ExchangeProvider::average_currency` (Binance USDT → USD).
+/// Fewer than two sources → 502, as with persistence.
+async fn live_average(state: &AppState, resolved: &ResolvedProvider) -> Result<RatesListResponse, AppError> {
+	let Some(aggregator) = resolved.implementation.as_ref() else {
+		return Err(AppError::Upstream(format!("{} has no implementation", resolved.display_name)));
+	};
+	let country = aggregator.metadata().country_code;
+
+	// (provider code, provider's own currency, rate) per contributing pair.
+	let mut contributions: Vec<(String, String, String, RateResponse)> = Vec::new();
+	for metadata in state.provider_registry.list_metadata() {
+		if !metadata.country_code.eq_ignore_ascii_case(&country) || metadata.kind == ProviderKind::Aggregator {
+			continue;
+		}
+		let Some(provider) = state.provider_registry.get(&metadata.code) else {
+			continue;
+		};
+		let input = match resolve_provider(state, &country, &metadata.slug).await {
+			Ok(input) => input,
+			Err(_) => continue,
+		};
+		let side = input.default_side;
+		match Box::pin(load_rates(state, &input, side, RateSelection::Current)).await {
+			Ok(response) => {
+				for (currency, rate) in response.rates {
+					contributions.push((metadata.code.clone(), provider.average_currency(&currency), currency, rate));
+				}
+			}
+			Err(error) => warn!(provider = metadata.code, %error, "Average input unavailable; skipped."),
+		}
+	}
+
+	let mut rates = BTreeMap::new();
+	for target in &resolved.currencies {
+		let inputs: Vec<&(String, String, String, RateResponse)> = contributions
+			.iter()
+			.filter(|(_, averaged, _, rate)| averaged.eq_ignore_ascii_case(target) && rate.rate.is_some())
+			.collect();
+		if inputs.len() < MIN_AVERAGE_INPUTS {
+			continue;
+		}
+		let sum: Decimal = inputs.iter().filter_map(|(_, _, _, rate)| rate.rate).sum();
+		let mean = sum / Decimal::from(inputs.len() as u32);
+		let sources: Vec<serde_json::Value> = inputs
+			.iter()
+			.map(|(code, _, currency, rate)| {
+				serde_json::json!({
+					"provider_code": code,
+					"currency": currency,
+					"rate": rate.rate.map(|value| value.to_string()),
+					"trade_side": rate.trade_side.clone().unwrap_or_else(|| "mid".to_string()),
+					"published_at": rate.timestamp,
+				})
+			})
+			.collect();
+		let mut response = RateResponse::default()
+			.set_source(resolved.display_name.as_str())
+			.set_base_currency(resolved.base_currency.as_str())
+			.set_currency(target.as_str())
+			.set_timestamp(Utc::now().to_rfc3339())
+			.set_rate(mean)
+			.set_status("?");
+		if let Some(inverted) = (!mean.is_zero()).then(|| Decimal::ONE.checked_div(mean)).flatten() {
+			response = response.set_inverted_rate(inverted);
+		}
+		response.contributing_sources = Some(serde_json::json!({ "formula": "arithmetic_mean", "sources": sources }));
+		rates.insert(target.clone(), response);
+	}
+
+	if rates.is_empty() {
+		warn!(provider = resolved.code, "Not enough sources to compute the average live.");
+		return Err(AppError::Upstream(format!(
+			"{} needs at least {MIN_AVERAGE_INPUTS} sources and fewer are available right now",
+			resolved.display_name
+		)));
+	}
+	Ok(RatesListResponse {
+		source:        resolved.display_name.clone(),
+		base_url:      resolved.base_url.clone(),
+		timestamp:     Utc::now().to_rfc3339(),
+		base_currency: resolved.base_currency.clone(),
+		rates,
+	})
+}
+
 /// Stateless response straight from a fetch: newest rate per currency, no
 /// history comparison available.
 fn response_from_raw(resolved: &ResolvedProvider, fetched: &[RawRate], side: TradeSide) -> RatesListResponse {
@@ -505,6 +616,11 @@ fn response_from_raw(resolved: &ResolvedProvider, fetched: &[RawRate], side: Tra
 			if let Some(inverted) = inverted {
 				response = response.set_inverted_rate(inverted);
 			}
+			if rate.trade_side != TradeSide::Mid {
+				response.trade_side = Some(rate.trade_side.as_str().to_string());
+			}
+			response.median_rate = rate.raw.get("median").and_then(|value| value.as_str()).and_then(|value| value.parse().ok());
+			response.sample_size = rate.raw.get("sample_size").and_then(|value| value.as_u64()).and_then(|value| u32::try_from(value).ok());
 			(currency, response)
 		})
 		.collect();

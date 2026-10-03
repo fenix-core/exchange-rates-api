@@ -73,7 +73,7 @@ Loaded from `.env`. Minimum required to run locally:
 | `WEBHOOK_ALLOW_HTTP` | `N` | Accept `http://` webhook URLs (development only). |
 | `IMPORT_SPOOL_DIR` | *system temp*`/exchange-rates-imports` | Directory where bulk-import uploads are spooled while the background job runs. |
 
-If `DB_URL` is empty AND the discrete parts can't form a connection, the API runs without persistence (legacy MVP mode — scrapes BCV on every request).
+If `DB_URL` is empty, or the database cannot be reached at startup, the API runs **without persistence**: every provider is fetched live (Binance P2P included) and the result is cached (BCV/BCRA/TRM 5 min, Binance 30 min), and the Dólar Promedio is computed on the fly from the other VE providers. No history, no previous-rate comparison, no scheduler, no notifications; BCV shows the latest rate its page publishes (which may be the next one). The connection is only attempted at startup — restart once the database is available.
 
 **Two DB roles** (defense-in-depth — see [spec 02-database "Roles y schemas"](.ai/specs/02-database.md)):
 - `exchange_rates_app` — runtime CRUD (`DB_URL` / `DB_USER`). No DDL.

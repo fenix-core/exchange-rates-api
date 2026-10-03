@@ -325,6 +325,13 @@ pub trait ExchangeProvider: Send + Sync {
 	fn route_aliases(&self) -> Vec<String> {
 		Vec::new()
 	}
+
+	/// Currency a pair of this provider counts as in the country average
+	/// (Binance's `USDT` is the parallel-dollar reference → `USD`). Used to
+	/// compute the average live when there is no persistence.
+	fn average_currency(&self, currency: &str) -> String {
+		currency.to_string()
+	}
 }
 
 
