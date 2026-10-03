@@ -199,7 +199,10 @@ GET /                                  → "Currency Rates API RESTful"
 GET /v1                                → Metadata de la API + catálogo de rutas
 GET /v1/{country}                      → Providers disponibles del país (ve, ar, co, mx)
 GET /v1/{country}/{provider}           → Todas las tasas vigentes del provider (/v1/ve/bcv, /v1/ar/bcra, /v1/co/banrep, /v1/mx/banxico)
-GET /v1/{country}/{provider}/{currency}→ Una tasa (case-insensitive)
+GET /v1/{country}/{provider}/{currency}→ Una tasa (case-insensitive). Por defecto la vigente ahora;
+                                         ?next=true → la próxima ya publicada (el BCV publica el viernes 16:00
+                                         la que rige el lunes 08:00). Incluye valid_from / valid_until /
+                                         next_valid_from.
 GET /v1/ve/binance/usdt?trade_side=buy|sell
                                        → Binance P2P USDT/VES (media del top-20 + median_rate, sample_size)
 GET /v1/ve/promedio/usd                → Dólar Promedio = (BCV USD + Binance compra) / 2, con contributing_sources

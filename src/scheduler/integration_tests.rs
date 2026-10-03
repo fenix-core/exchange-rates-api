@@ -197,3 +197,58 @@ async fn sync_applies_catalog_changes_without_restart(pool: PgPool) {
 
 	scheduler.shutdown().await.unwrap();
 }
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn retry_on_no_change_is_configurable(pool: PgPool) {
+	let state = state_with(pool.clone(), vec![Arc::new(StableProvider)]);
+	let set_policy = |retry_on_no_change: bool| {
+		let pool = pool.clone();
+		async move {
+			sqlx::query(
+				"UPDATE providers SET retry_policy = jsonb_build_object(
+				     'max_attempts', 3, 'base_delay_s', 0, 'max_delay_s', 0,
+				     'backoff', 'fixed', 'jitter', false, 'retry_on_no_change', $2::BOOLEAN)
+				 WHERE code = $1",
+			)
+			.bind(BCV)
+			.bind(retry_on_no_change)
+			.execute(&pool)
+			.await
+			.unwrap();
+		}
+	};
+	let attempts = |pool: PgPool| async move {
+		let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rate_fetch_attempts WHERE fetch_result = 'no_change'")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+		count
+	};
+
+	set_policy(true).await;
+	assert!(matches!(run_fetch_with_retry(&state, BCV).await, FetchRunOutcome::Success { .. }));
+	assert!(matches!(run_fetch_with_retry(&state, BCV).await, FetchRunOutcome::NoChange));
+	assert_eq!(attempts(pool.clone()).await, 3, "kept polling for a late publication");
+
+	set_policy(false).await;
+	assert!(matches!(run_fetch_with_retry(&state, BCV).await, FetchRunOutcome::NoChange));
+	assert_eq!(attempts(pool.clone()).await, 4, "stopped after the first NoChange");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn bcv_seed_uses_value_date_rule_and_fixed_retries(pool: PgPool) {
+	let (rule, policy): (serde_json::Value, serde_json::Value) =
+		sqlx::query_as("SELECT validity_rule, retry_policy FROM providers WHERE code = 've_bcv'")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(rule["type"], "value_date");
+	assert_eq!(rule["valid_from_at"], "08:00");
+	let policy = super::job::RetryPolicy::from_jsonb(&policy);
+	assert_eq!(policy.backoff, super::job::Backoff::Fixed);
+	assert!(policy.retry_on_no_change);
+	assert_eq!(policy.max_attempts, 7);
+	assert_eq!(policy.delay_for_attempt(3), Duration::from_secs(600));
+}

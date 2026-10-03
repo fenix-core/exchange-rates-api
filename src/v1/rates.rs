@@ -8,6 +8,11 @@
 // Order-book providers accept `?trade_side=buy|sell` (default per provider,
 // `buy` for Binance P2P); single-value providers only serve `mid`.
 //
+// By default the rate **in force now** is served. `?next=true` serves the
+// next rate already published but not yet in force (BCV publishes on Friday
+// 16:00 the rate valid from Monday 08:00); `404` when there is none. The
+// current rate carries `next_valid_from` when such a rate exists.
+//
 // `{country}` is ISO 3166-1 alpha-2 and `{provider}` the provider slug
 // (`/v1/ve/bcv`, `/v1/ar/bcra`), both case-insensitive. Resolution prefers
 // the in-process `ProviderRegistry` (route slug) and falls back to the
@@ -44,7 +49,7 @@ use crate::models::{RateResponse, RatesListResponse};
 use crate::providers::{ExchangeProvider, RawRate, TradeSide};
 use crate::repository::{currencies_repo, providers_repo};
 use crate::scheduler::job::build_fetch_context;
-use crate::services::rate_service;
+use crate::services::rate_service::{self, RateSelection};
 
 /// A provider resolved from the public route.
 pub struct ResolvedProvider {
@@ -62,6 +67,15 @@ pub struct ResolvedProvider {
 }
 
 impl ResolvedProvider {
+	/// `?next=` → which rate to serve. Absent / `false` → the one in force.
+	pub fn selection_from_params(params: &HashMap<String, String>) -> Result<RateSelection, AppError> {
+		match params.get("next").map(|value| value.trim().to_ascii_lowercase()).as_deref() {
+			None | Some("") | Some("false") | Some("0") | Some("no") => Ok(RateSelection::Current),
+			Some("true") | Some("1") | Some("yes") => Ok(RateSelection::Next),
+			Some(other) => Err(AppError::bad_request("invalid-query", format!("invalid `next` `{other}` (true/false)"))),
+		}
+	}
+
 	/// `?trade_side=` → a side this provider publishes. 400 otherwise.
 	pub fn side_from_params(&self, params: &HashMap<String, String>) -> Result<TradeSide, AppError> {
 		let Some(raw) = params.get("trade_side").map(|value| value.trim()).filter(|value| !value.is_empty()) else {
@@ -146,7 +160,8 @@ pub async fn get_provider_rates_handler(
 ) -> Result<Json<RatesListResponse>, AppError> {
 	let resolved = resolve_provider(&state, &country, &provider).await?;
 	let side = resolved.side_from_params(&params)?;
-	load_rates(&state, &resolved, side).await.map(Json)
+	let selection = ResolvedProvider::selection_from_params(&params)?;
+	load_rates(&state, &resolved, side, selection).await.map(Json)
 }
 
 pub async fn get_currency_rate_handler(
@@ -156,6 +171,7 @@ pub async fn get_currency_rate_handler(
 ) -> Result<Json<RateResponse>, AppError> {
 	let resolved = resolve_provider(&state, &country, &provider).await?;
 	let side = resolved.side_from_params(&params)?;
+	let selection = ResolvedProvider::selection_from_params(&params)?;
 	let currency = currency.to_uppercase();
 	if !resolved.currencies.contains(&currency) {
 		return Err(AppError::NotFound(format!(
@@ -164,7 +180,7 @@ pub async fn get_currency_rate_handler(
 		)));
 	}
 
-	let mut response = load_rates(&state, &resolved, side).await?;
+	let mut response = load_rates(&state, &resolved, side, selection).await?;
 	response
 		.rates
 		.remove(&currency)
@@ -179,11 +195,12 @@ pub async fn get_currency_rate_handler(
 // =====================================================================
 
 pub async fn load_rates(
-	state:    &AppState,
-	resolved: &ResolvedProvider,
-	side:     TradeSide,
+	state:     &AppState,
+	resolved:  &ResolvedProvider,
+	side:      TradeSide,
+	selection: RateSelection,
 ) -> Result<RatesListResponse, AppError> {
-	let cache_key = rate_service::cache_key_for_side(&resolved.code, side);
+	let cache_key = rate_service::cache_key_for(&resolved.code, side, selection);
 
 	if let Some(cached) = cache_read(&state.cache, &cache_key).await {
 		debug!(provider = resolved.code, "Rates served from cache.");
@@ -191,11 +208,19 @@ pub async fn load_rates(
 	}
 
 	if let Some(pool) = state.pool.as_ref() {
-		if let Some((response, ttl)) = db_read(pool, resolved, side).await {
+		if let Some((response, ttl)) = db_read(pool, resolved, side, selection).await {
 			debug!(provider = resolved.code, "Rates served from DB.");
 			cache_write(&state.cache, &cache_key, &response, ttl).await;
 			return Ok(response);
 		}
+	}
+
+	// A "next" rate only exists once published; fetching cannot conjure it.
+	if selection == RateSelection::Next {
+		return Err(AppError::NotFound(format!(
+			"{} has not published a rate that takes effect later yet",
+			resolved.display_name
+		)));
 	}
 
 	let Some(provider) = resolved.implementation.as_ref().filter(|provider| provider.allow_live_fetch()) else {
@@ -213,7 +238,7 @@ pub async fn load_rates(
 	if let Some(pool) = state.pool.as_ref() {
 		match persist(state, pool, &resolved.code, &fetched).await {
 			Ok(()) => {
-				if let Some((response, ttl)) = db_read(pool, resolved, side).await {
+				if let Some((response, ttl)) = db_read(pool, resolved, side, selection).await {
 					cache_write(&state.cache, &cache_key, &response, ttl).await;
 					return Ok(response);
 				}
@@ -262,7 +287,12 @@ async fn cache_write(cache: &Cache, cache_key: &str, response: &RatesListRespons
 /// Every published currency must have a stored rate; partial coverage is a
 /// miss so consumers never get an incomplete payload. The TTL is the
 /// shortest across currencies.
-async fn db_read(pool: &PgPool, resolved: &ResolvedProvider, side: TradeSide) -> Option<(RatesListResponse, Duration)> {
+async fn db_read(
+	pool:      &PgPool,
+	resolved:  &ResolvedProvider,
+	side:      TradeSide,
+	selection: RateSelection,
+) -> Option<(RatesListResponse, Duration)> {
 	let providers_id = match providers_repo::find_id_by_code(pool, &resolved.code).await {
 		Ok(Some(id)) => id,
 		Ok(None) => return None,
@@ -289,7 +319,7 @@ async fn db_read(pool: &PgPool, resolved: &ResolvedProvider, side: TradeSide) ->
 				return None;
 			}
 		};
-		let current = match rate_service::current_rate(pool, providers_id, currencies_id, side).await {
+		let current = match rate_service::rate_at(pool, providers_id, currencies_id, side, selection, now).await {
 			Ok(Some(current)) => current,
 			Ok(None) => {
 				debug!(provider = resolved.code, currency, "No stored rate; DB read is a miss.");
@@ -306,6 +336,11 @@ async fn db_read(pool: &PgPool, resolved: &ResolvedProvider, side: TradeSide) ->
 			None => resolved.open_ended_ttl,
 		};
 		ttl = ttl.min(rate_ttl);
+		// Never cache past the moment the answer changes (next rate takes
+		// effect) — the 30 s floor of `cache_ttl` does not apply here.
+		if let Some(switch) = current.time_to_switch(now, selection) {
+			ttl = ttl.min(switch);
+		}
 		rates.insert(
 			currency.clone(),
 			current.to_response(&resolved.display_name, &resolved.base_currency, currency),

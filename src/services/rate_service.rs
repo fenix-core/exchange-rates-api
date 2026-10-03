@@ -61,18 +61,30 @@ pub fn cache_key_all(provider_code: &str) -> String {
 }
 
 pub fn cache_key_for_side(provider_code: &str, trade_side: TradeSide) -> String {
-	match trade_side {
+	cache_key_for(provider_code, trade_side, RateSelection::Current)
+}
+
+/// Cache key for one side and selection. `Next` appends `:next`.
+pub fn cache_key_for(provider_code: &str, trade_side: TradeSide, selection: RateSelection) -> String {
+	let base = match trade_side {
 		TradeSide::Mid => format!("rate:{provider_code}:all:current"),
 		side => format!("rate:{provider_code}:{}:all:current", side.as_str()),
+	};
+	match selection {
+		RateSelection::Current => base,
+		RateSelection::Next => format!("{base}:next"),
 	}
 }
 
-/// Drop every cached payload of a provider (all sides). Best-effort.
+/// Drop every cached payload of a provider (all sides, current and next).
+/// Best-effort.
 pub async fn invalidate_cache(cache: &Cache, provider_code: &str) {
 	for side in [TradeSide::Mid, TradeSide::Buy, TradeSide::Sell] {
-		let key = cache_key_for_side(provider_code, side);
-		if let Err(error) = cache.del(&key).await {
-			warn!(key, %error, "Failed to invalidate cached rates.");
+		for selection in [RateSelection::Current, RateSelection::Next] {
+			let key = cache_key_for(provider_code, side, selection);
+			if let Err(error) = cache.del(&key).await {
+				warn!(key, %error, "Failed to invalidate cached rates.");
+			}
 		}
 	}
 }
@@ -167,12 +179,29 @@ pub fn cache_ttl(valid_until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Dura
 // Read path
 // =====================================================================
 
-/// Latest stored rate for a `(provider, quote currency)` pair, together with
-/// its change against the previous publication.
+/// Which rate of a pair to serve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RateSelection {
+	/// The rate in force now (default).
+	#[default]
+	Current,
+	/// The next published rate that is not in force yet (BCV publishes on
+	/// Friday 16:00 the rate valid from Monday 08:00).
+	Next,
+}
+
+/// A selected rate for a `(provider, quote currency)` pair, its change
+/// against the rate in force before it, and its validity boundaries.
 #[derive(Debug, Clone)]
 pub struct CurrentRate {
-	pub latest: RateRow,
-	pub change: RateChange,
+	pub latest:          RateRow,
+	pub change:          RateChange,
+	/// End of validity: the stored `valid_until`, else the `valid_from` of
+	/// the next published rate (if any).
+	pub valid_until:     Option<DateTime<Utc>>,
+	/// For [`RateSelection::Current`]: when an already-published next rate
+	/// takes effect. Lets clients offer a "next rate" toggle.
+	pub next_valid_from: Option<DateTime<Utc>>,
 }
 
 impl CurrentRate {
@@ -201,6 +230,9 @@ impl CurrentRate {
 				.and_then(|value| u32::try_from(value).ok());
 		}
 		response.contributing_sources = self.latest.contributing_sources.clone();
+		response.valid_from = Some(self.latest.valid_from.to_rfc3339());
+		response.valid_until = self.valid_until.map(|instant| instant.to_rfc3339());
+		response.next_valid_from = self.next_valid_from.map(|instant| instant.to_rfc3339());
 
 		if let Some(inverted_rate) = self.latest.inverted_rate {
 			response = response.set_inverted_rate(inverted_rate);
@@ -221,23 +253,82 @@ impl CurrentRate {
 	pub fn cache_ttl(&self, now: DateTime<Utc>) -> Duration {
 		cache_ttl(self.latest.valid_until, now)
 	}
+
+	/// Time until the served rate stops being the right answer: the next
+	/// rate takes effect (`Current`) or this one does (`Next`). Caches must
+	/// not outlive it, so no 30 s floor here — only 1 s.
+	pub fn time_to_switch(&self, now: DateTime<Utc>, selection: RateSelection) -> Option<Duration> {
+		let boundary = match selection {
+			RateSelection::Current => self.next_valid_from,
+			RateSelection::Next => Some(self.latest.valid_from),
+		}?;
+		Some((boundary - now).to_std().unwrap_or(Duration::ZERO).max(Duration::from_secs(1)))
+	}
 }
 
-/// Load the latest active rate plus the previous one and compute the change.
-/// Returns `None` when the pair has no stored rate yet.
+/// Rate in force now plus the previous one, with the change between them.
+/// Returns `None` when the pair has no stored rate yet. See [`rate_at`].
 pub async fn current_rate(
 	pool:          &PgPool,
 	providers_id:  i64,
 	currencies_id: i64,
 	trade_side:    TradeSide,
 ) -> Result<Option<CurrentRate>, sqlx::Error> {
-	let Some(latest) = rates_repo::latest_rate(pool, providers_id, currencies_id, trade_side).await? else {
-		return Ok(None);
-	};
-	let previous = rates_repo::previous_rate(pool, providers_id, currencies_id, trade_side).await?;
-	let change = compute_change(latest.rate, previous.map(|row| row.rate));
+	rate_at(pool, providers_id, currencies_id, trade_side, RateSelection::Current, Utc::now()).await
+}
 
-	Ok(Some(CurrentRate { latest, change }))
+/// Select a rate by validity at `now`:
+///
+/// * `Current` — the rate in force (`valid_from <= now`). When nothing is
+///   in force yet (fresh install on a Friday night: only Monday's rate is
+///   stored) the earliest published rate is returned instead of nothing;
+///   its `valid_from` tells the client it is ahead.
+/// * `Next` — the earliest rate published but not yet in force; `None`
+///   when there is none.
+///
+/// The change is computed against the rate in force right before the
+/// selected one.
+pub async fn rate_at(
+	pool:          &PgPool,
+	providers_id:  i64,
+	currencies_id: i64,
+	trade_side:    TradeSide,
+	selection:     RateSelection,
+	now:           DateTime<Utc>,
+) -> Result<Option<CurrentRate>, sqlx::Error> {
+	let pending = rates_repo::next_after(pool, providers_id, currencies_id, trade_side, now).await?;
+	let (latest, next_valid_from) = match selection {
+		RateSelection::Current => {
+			match rates_repo::valid_at(pool, providers_id, currencies_id, trade_side, now).await? {
+				Some(row) => (row, pending.as_ref().map(|next| next.valid_from)),
+				None => match pending {
+					Some(row) => {
+						let after = rates_repo::next_after(pool, providers_id, currencies_id, trade_side, row.valid_from).await?;
+						(row, after.map(|next| next.valid_from))
+					}
+					None => return Ok(None),
+				},
+			}
+		}
+		RateSelection::Next => match pending {
+			Some(row) => {
+				let after = rates_repo::next_after(pool, providers_id, currencies_id, trade_side, row.valid_from).await?;
+				(row, after.map(|next| next.valid_from))
+			}
+			None => return Ok(None),
+		},
+	};
+
+	let previous = rates_repo::valid_before(pool, providers_id, currencies_id, trade_side, latest.valid_from).await?;
+	let change = compute_change(latest.rate, previous.map(|row| row.rate));
+	let valid_until = latest.valid_until.or(next_valid_from);
+	// `next_valid_from` is only meaningful to clients for the current rate.
+	let next_valid_from = match selection {
+		RateSelection::Current => next_valid_from.filter(|instant| *instant > now),
+		RateSelection::Next => None,
+	};
+
+	Ok(Some(CurrentRate { latest, change, valid_until, next_valid_from }))
 }
 
 
@@ -388,9 +479,10 @@ pub async fn refresh_aggregates(state: &AppState, provider_code: &str) {
 	}
 }
 
-/// `(BCV USD + Binance USDT buy) / 2`. Returns the new `rates_id`, or `None`
-/// when an input is missing (never published with one side only) or the
-/// latest stored average already uses the same input rows.
+/// `(BCV USD + Binance USDT buy) / 2`, using the rates in force at `now`.
+/// Returns the new `rates_id`, or `None` when an input is missing (never
+/// published with one side only) or the latest stored average already uses
+/// the same input rows.
 ///
 /// `published_at` = the newest input, capped at `now`: BCV's "fecha valor"
 /// can be days ahead, and pinning the average there would freeze it until
@@ -414,7 +506,11 @@ pub async fn compute_dolar_promedio(pool: &PgPool, now: DateTime<Utc>) -> Result
 		) else {
 			return Ok(None);
 		};
-		let Some(row) = rates_repo::latest_rate(pool, providers_id, currencies_id, side).await? else {
+		// The rate in force, not one published ahead (BCV's Monday rate is
+		// out on Friday): the average must reflect what applies now. Binance
+		// ticks every 30 min, so the average picks up a new BCV rate within
+		// half an hour of it taking effect.
+		let Some(row) = rates_repo::valid_at(pool, providers_id, currencies_id, side, now).await? else {
 			return Ok(None);
 		};
 		inputs.push((code, side, row));

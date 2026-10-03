@@ -269,6 +269,16 @@ Whitelist de campos sortables igual que con RSQL.
 
 **Importante:** todos los valores numéricos como **string** para evitar pérdida de precisión en JSON parsers JS. Ver [decisions/0002-decimal-precision.md](../decisions/0002-decimal-precision.md).
 
+### Tasa vigente vs próxima (`?next=true`) — implementado 2026-10-03
+
+Algunas fuentes publican antes de que la tasa rija (BCV: el viernes 16:00 publica la del lunes 08:00). En `GET /v1/{country}/{provider}[/{currency}]`:
+
+- **Default**: la tasa **en vigor ahora** (`valid_from <= now`). Si además hay una publicada que todavía no rige, la respuesta trae `next_valid_from` (y `valid_until` = ese mismo instante) para que el cliente ofrezca el toggle "próxima tasa".
+- **`?next=true`**: la próxima tasa ya publicada (la de menor `valid_from > now`), comparada (`previous_rate`, `percent_difference`, `status`) contra la vigente. `404` si todavía no se publicó ninguna.
+- Si no hay ninguna en vigor (instalación nueva un viernes a la noche) se sirve la más próxima; su `valid_from` lo deja explícito.
+
+Campos agregados al DTO actual (omitidos cuando no aplican): `valid_from`, `valid_until`, `next_valid_from`. La cache separa vigente y próxima y nunca vive más allá del momento en que cambia la respuesta (`next_valid_from`).
+
 ## Caching HTTP
 
 - Endpoints públicos de tasas: `Cache-Control: public, max-age=60` + `ETag` basado en `(provider_id, currency, published_at)`.

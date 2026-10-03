@@ -2,11 +2,11 @@
 
 > Snapshot del estado actual del código. Útil para que la IA distinga lo planeado (en `ROADMAP.md`) de lo construido. **Mantener actualizado al final de cada fase.**
 
-Última actualización: **2026-10-03** (cierre de la Fase 1, PRs #53–#56).
+Última actualización: **2026-10-03** (cierre de la Fase 1, PRs #53–#57).
 
 ## Resumen ejecutivo
 
-API REST en Rust + **Axum 0.8** con persistencia en **PostgreSQL 16** (sqlx), cache in-memory o Redis-compatible, **scheduler** cron por provider con retries, lock distribuido y auditoría, **importador masivo** (CSV genérico + formatos nativos declarativos de cada banco central) y **6 providers en 4 países**. La Fase 1 (API libre funcional) está al 96 %: quedan 3 tareas que dependen de decisiones o recursos externos (ver al final).
+API REST en Rust + **Axum 0.8** con persistencia en **PostgreSQL 16** (sqlx), cache in-memory o Redis-compatible, **scheduler** cron por provider con retries, lock distribuido y auditoría, **importador masivo** (CSV genérico + formatos nativos declarativos de cada banco central) y **6 providers en 4 países**. La Fase 1 (API libre funcional) está al 98 %: quedan 2 tareas que dependen de recursos externos (ver al final).
 
 Todavía **no** hay auth de usuarios, planes, billing, webhooks, OpenAPI ni frontends (Fases 2–8).
 
@@ -50,7 +50,7 @@ src/
 
 | Código | Ruta | Fuente | Monedas | Notas |
 |---|---|---|---|---|
-| `ve_bcv` | `/v1/ve/bcv` | HTML bcv.org.ve | USD EUR CNY RUB TRY | `published_at` = fecha valor |
+| `ve_bcv` | `/v1/ve/bcv` | HTML bcv.org.ve | USD EUR CNY RUB TRY | `published_at` = fecha valor; regla `value_date` → vigente desde 08:00 |
 | `ve_binance_p2p` | `/v1/ve/binance` | API P2P de Binance | USDT (`buy`/`sell`) | media top-20 + mediana; nunca fetch desde requests |
 | `ve_dolar_promedio` | `/v1/ve/promedio` | derivado (BCV + Binance compra) | USD | `contributing_sources` auditable |
 | `ar_bcra` | `/v1/ar/bcra` | API BCRA v4, variable 5 (A3500) | USD | ventana de 10 días |
@@ -63,7 +63,7 @@ src/
 |---|---|
 | `GET /`, `GET /v1` | info + catálogo de rutas (derivado del registry) |
 | `GET /v1/{country}` | providers del país |
-| `GET /v1/{country}/{provider}[/{currency}]` | cache → DB → fetch en vivo (si el provider lo permite); `?trade_side=` en Binance |
+| `GET /v1/{country}/{provider}[/{currency}]` | tasa **en vigor** (default) o `?next=true` la próxima ya publicada; cache → DB → fetch en vivo (si el provider lo permite); `?trade_side=` en Binance |
 | `GET /v1/{country}/{provider}/{currency}/history` | `from`/`to`, `granularity` raw/daily/weekly/monthly, `skip`/`limit` + `total` |
 | `POST /admin/providers/{code}/import` | multipart; CSV/TSV/PSV/TXT o `native` (versionado); 202 + job en background |
 | `GET /admin/imports/{id}` | estado del job |
@@ -76,7 +76,7 @@ Schema `app`, 4 roles (`_migration`, `_app`, `_readonly`, `_public`). Tablas: `c
 
 ## Scheduler
 
-Un job cron por provider activo con `schedule_cron` (hora local del país) y con implementación en el binario; un reload loop re-sincroniza cada `SCHEDULER_RELOAD_INTERVAL_S`. Cada tick: lock `lock:fetch:{providers_id}` (SET NX EX), `previous_hashes` para `NoChange`, retry con backoff + jitter, una fila en `rate_fetch_attempts` por intento, persistencia con ventana de validez, invalidación de cache y recálculo de agregados.
+Un job cron por provider activo con `schedule_cron` (hora local del país) y con implementación en el binario; un reload loop re-sincroniza cada `SCHEDULER_RELOAD_INTERVAL_S`. Cada tick: lock `lock:fetch:{providers_id}` (SET NX EX), `previous_hashes` para `NoChange`, reintentos según `retry_policy` (backoff fijo o exponencial, jitter, reintentar o no ante `NoChange`), una fila en `rate_fetch_attempts` por intento, persistencia con ventana de validez, invalidación de cache y recálculo de agregados.
 
 ## Tests y CI
 
@@ -95,10 +95,9 @@ Contabo Cloud VPS 20 + Cloudflare; `https://rates-api.jeaninformatico.com/` detr
 
 ## Pendiente de la Fase 1
 
-1. **BCV — fecha valor vs hora de publicación**: la regla `publish_for_window` nunca matchea (warning por moneda en cada fetch/import). Requiere decidir el modelo.
-2. **Formato nativo MX/Banxico**: los exports oficiales requieren token; usar el importador genérico mientras tanto.
-3. **Verificación manual Binance**: contrastar con la app.
+1. **Formato nativo MX/Banxico**: los exports oficiales requieren token; usar el importador genérico mientras tanto.
+2. **Verificación manual Binance**: contrastar con la app.
 
 ## Próximo paso esperado
 
-Fase 2 (web frontend + ads) según [`ROADMAP.md`](../ROADMAP.md), o cerrar los 3 pendientes de arriba.
+Fase 2 (web frontend + ads) según [`ROADMAP.md`](../ROADMAP.md), o cerrar los 2 pendientes de arriba.

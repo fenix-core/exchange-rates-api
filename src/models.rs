@@ -48,6 +48,15 @@ pub struct RateResponse {
 	pub median_rate: Option<Decimal>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub sample_size: Option<u32>,
+	// Validity window of this rate. `valid_until` is open (`null`) until a
+	// newer rate is published. `next_valid_from` appears on the rate in force
+	// when the source already published the next one (`?next=true` serves it).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub valid_from: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub valid_until: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub next_valid_from: Option<String>,
 	// Aggregators (Dólar Promedio): the input rates, for auditability.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub contributing_sources: Option<serde_json::Value>,
@@ -71,6 +80,9 @@ impl Default for RateResponse {
 			trade_side: None,
 			median_rate: None,
 			sample_size: None,
+			valid_from: None,
+			valid_until: None,
+			next_valid_from: None,
 			contributing_sources: None,
 		}
 	}
