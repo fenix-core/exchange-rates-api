@@ -66,6 +66,11 @@ Loaded from `.env`. Minimum required to run locally:
 | `ADMIN_API_TOKEN` | *(empty)* | Bearer token (≥ 32 chars) for `/admin/*` (bulk imports). Empty or shorter → admin routes are not mounted. Interim until users/API keys (Fase 4). |
 | `BANXICO_TOKEN` | *(empty)* | Banxico SIE API token ([free registration](https://www.banxico.org.mx/SieAPIRest/service/v1/token)). Empty → the MX/Banxico provider is not registered. |
 | `BINANCE_P2P_TRANS_AMOUNT` | `10000` | Reference trade size in VES for the Binance P2P search (ads a regular user can take). Raise it as the bolívar devalues. |
+| `NOTIFICATIONS_ENABLED` | `Y` | Runs the notification dispatcher (outbox → channels, ADR 0013). |
+| `NOTIFICATIONS_POLL_INTERVAL_S` | `10` | How often the dispatcher looks for due events and deliveries. |
+| `WEBHOOK_SIGNING_KEY` | *(empty)* | Master key (≥ 32 chars) from which each webhook subscription's signing secret is derived. Empty → webhook channel disabled. |
+| `WEBHOOK_TIMEOUT_S` | `10` | Timeout of each webhook POST. |
+| `WEBHOOK_ALLOW_HTTP` | `N` | Accept `http://` webhook URLs (development only). |
 | `IMPORT_SPOOL_DIR` | *system temp*`/exchange-rates-imports` | Directory where bulk-import uploads are spooled while the background job runs. |
 
 If `DB_URL` is empty AND the discrete parts can't form a connection, the API runs without persistence (legacy MVP mode — scrapes BCV on every request).
@@ -217,6 +222,10 @@ GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&lim
 
 POST /admin/providers/{code}/import    → Bulk import (multipart; requires ADMIN_API_TOKEN)
 GET  /admin/imports/{id}               → Import job status
+GET|PUT /admin/notification-policy     → Global channel policy (channels + events)
+GET|PUT|DELETE /admin/providers/{code}/notification-policy → Per-provider override (DELETE = inherit) + effective policy
+GET|POST /admin/webhooks               → Webhook subscriptions (POST returns the signing secret once)
+GET|DELETE /admin/webhooks/{id}, GET /admin/webhooks/{id}/deliveries, POST /admin/webhooks/{id}/test
 ```
 
 Full OpenAPI / Swagger UI will be served at `/docs` once `utoipa` is wired (Phase 4+).

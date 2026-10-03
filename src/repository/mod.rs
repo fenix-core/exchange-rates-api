@@ -11,7 +11,10 @@
 pub mod bulk_format_versions_repo;
 pub mod bulk_imports_repo;
 pub mod currencies_repo;
+pub mod events_repo;
 pub mod holidays_repo;
+pub mod notification_policy_repo;
 pub mod providers_repo;
 pub mod rate_fetch_attempts_repo;
 pub mod rates_repo;
+pub mod webhooks_repo;

@@ -68,6 +68,14 @@ fn build_cors_layer() -> CorsLayer {
 	}
 }
 
+/// `NOTIFICATIONS_ENABLED` (default on): Y/YES/TRUE/T/1 → true.
+fn notifications_enabled() -> bool {
+	match env::var("NOTIFICATIONS_ENABLED") {
+		Ok(value) if !value.is_empty() => matches!(value.to_ascii_uppercase().as_str(), "Y" | "YES" | "TRUE" | "T" | "1"),
+		_ => true,
+	}
+}
+
 fn init_tracing() {
 	let env_filter = EnvFilter::try_from_default_env()
 		.unwrap_or_else(|_| EnvFilter::new("info,exchange_rate_api=info,tower_http=info"));
@@ -189,7 +197,20 @@ async fn run_serve() -> anyhow::Result<()> {
 	if admin_token.is_some() {
 		info!("Admin API enabled (`ADMIN_API_TOKEN` set).");
 	}
-	let app_state = AppState::new(db_pool, cache_backend, provider_registry).with_admin_token(admin_token);
+	let notifications = exchange_rate_api::notifications::NotificationsConfig::from_env();
+	let app_state = AppState::new(db_pool, cache_backend, provider_registry)
+		.with_admin_token(admin_token)
+		.with_notifications(notifications.clone());
+
+	// Outbox dispatcher (ADR 0013 stage 2). Runs on every replica; row
+	// locks and leases keep deliveries exactly-once-per-attempt.
+	if let Some(pool) = app_state.pool.clone() {
+		if notifications_enabled() {
+			exchange_rate_api::notifications::dispatcher::spawn(pool, notifications);
+		} else {
+			info!("Notifications disabled (`NOTIFICATIONS_ENABLED` not truthy).");
+		}
+	}
 
 	if let Some(scheduler) = _scheduler.as_ref() {
 		let registered = scheduler::register_provider_jobs(scheduler, &app_state).await;

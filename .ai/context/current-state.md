@@ -2,13 +2,13 @@
 
 > Snapshot del estado actual del código. Útil para que la IA distinga lo planeado (en `ROADMAP.md`) de lo construido. **Mantener actualizado al final de cada fase.**
 
-Última actualización: **2026-10-03** (cierre de la Fase 1, PRs #53–#57 + ADR 0013 etapa 1).
+Última actualización: **2026-10-03** (cierre de la Fase 1, PRs #53–#59 + ADR 0013 etapas 1 y 2).
 
 ## Resumen ejecutivo
 
 API REST en Rust + **Axum 0.8** con persistencia en **PostgreSQL 16** (sqlx), cache in-memory o Redis-compatible, **scheduler** cron por provider con retries, lock distribuido y auditoría, **importador masivo** (CSV genérico + formatos nativos declarativos de cada banco central) y **6 providers en 4 países**. La Fase 1 (API libre funcional) está al 98 %: quedan 2 tareas que dependen de recursos externos (ver al final).
 
-Todavía **no** hay auth de usuarios, planes, billing, webhooks, OpenAPI ni frontends (Fases 2–8).
+Todavía **no** hay auth de usuarios, planes, billing, OpenAPI ni frontends (Fases 2–8); los webhooks existen solo administrados por admin.
 
 ## Stack (`Cargo.toml`)
 
@@ -79,6 +79,10 @@ Schema `app`, 4 roles (`_migration`, `_app`, `_readonly`, `_public`). Tablas: `c
 
 Un job cron por provider activo con `schedule_cron` (hora local del país) y con implementación en el binario; un reload loop re-sincroniza cada `SCHEDULER_RELOAD_INTERVAL_S`. Cada tick: respeta `calendar_policy` (días hábiles, feriados del país, fechas excluidas — en días no hábiles se salta sin llamar a la fuente), lock `lock:fetch:{providers_id}` (SET NX EX), `previous_hashes` para `NoChange`, reintentos según `retry_policy` (backoff fijo o exponencial, jitter, reintentar o no ante `NoChange`), una fila en `rate_fetch_attempts` por intento, persistencia con ventana de validez y fecha de publicación real, invalidación de cache y recálculo de agregados.
 
+## Notificaciones (ADR 0013)
+
+Outbox `domain_events` (`rate.published`, `rate.effective` diferido a `valid_from`, `provider.fetch_failed`) escrito en la misma transacción que la tasa. Un despachador (cada `NOTIFICATIONS_POLL_INTERVAL_S`, seguro con varias réplicas) aplica la política de canales — global (`notification_settings`) con override por proveedor (`providers.notification_policy`) e intersección con los canales disponibles — y entrega **webhooks** firmados (HMAC spec 11, secreto derivado de `WEBHOOK_SIGNING_KEY`, reintentos hasta `dead_letter`). Administración en `/admin/notification-policy`, `/admin/providers/{code}/notification-policy` y `/admin/webhooks`. SSE, push y canales de difusión (Telegram, Discord, Slack, email): etapas siguientes.
+
 ## Tests y CI
 
 - `cargo test` → unitarias (sin servicios externos).
@@ -88,7 +92,7 @@ Un job cron por provider activo con `schedule_cron` (hora local del país) y con
 
 ## Configuración nueva (además de `DB_*` / `CACHE_*`)
 
-`SCHEDULER_ENABLED`, `SCHEDULER_RELOAD_INTERVAL_S`, `SCHEDULER_LOCK_TTL_S`, `ADMIN_API_TOKEN`, `IMPORT_SPOOL_DIR`, `BANXICO_TOKEN`, `BINANCE_P2P_TRANS_AMOUNT`. Documentadas en `README.md`, `docker/env_template.env`, compose y Dockerfiles.
+`SCHEDULER_ENABLED`, `SCHEDULER_RELOAD_INTERVAL_S`, `SCHEDULER_LOCK_TTL_S`, `ADMIN_API_TOKEN`, `IMPORT_SPOOL_DIR`, `BANXICO_TOKEN`, `BINANCE_P2P_TRANS_AMOUNT`, `NOTIFICATIONS_ENABLED`, `NOTIFICATIONS_POLL_INTERVAL_S`, `WEBHOOK_SIGNING_KEY`, `WEBHOOK_TIMEOUT_S`, `WEBHOOK_ALLOW_HTTP`. Documentadas en `README.md`, `docker/env_template.env`, compose y Dockerfiles.
 
 ## Infraestructura en producción (snapshot 2026-05-20, sin cambios)
 

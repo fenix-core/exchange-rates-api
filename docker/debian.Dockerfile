@@ -88,6 +88,13 @@ ENV \
 	BANXICO_TOKEN="" \
 	# Binance P2P reference trade size in VES (spec 15). Raise as VES devalues.
 	BINANCE_P2P_TRANS_AMOUNT="10000" \
+	# Notifications (ADR 0013): dispatcher on/off + webhook channel.
+	NOTIFICATIONS_ENABLED="Y" \
+	NOTIFICATIONS_POLL_INTERVAL_S="10" \
+	# Master key (>= 32 chars) from which webhook secrets derive. Empty = webhooks off.
+	WEBHOOK_SIGNING_KEY="" \
+	WEBHOOK_TIMEOUT_S="10" \
+	WEBHOOK_ALLOW_HTTP="N" \
 	VERSION=${BUILD_VERSION} \
 	VERSION_DATE=${BUILD_DATE} \
 	TZ="Europe/Berlin"

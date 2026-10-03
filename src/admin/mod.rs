@@ -11,6 +11,7 @@
 // so a default deployment exposes no admin surface.
 
 pub mod imports;
+pub mod notifications;
 
 use std::env;
 use std::sync::Arc;
@@ -55,6 +56,20 @@ pub fn router(token: Arc<str>) -> Router<AppState> {
 	Router::new()
 		.route("/admin/providers/{code}/import", post(imports::start_import_handler))
 		.route("/admin/imports/{id}", get(imports::get_import_handler))
+		.route(
+			"/admin/notification-policy",
+			get(notifications::get_global_policy).put(notifications::put_global_policy),
+		)
+		.route(
+			"/admin/providers/{code}/notification-policy",
+			get(notifications::get_provider_policy)
+				.put(notifications::put_provider_policy)
+				.delete(notifications::delete_provider_policy),
+		)
+		.route("/admin/webhooks", get(notifications::list_webhooks).post(notifications::create_webhook))
+		.route("/admin/webhooks/{id}", get(notifications::get_webhook).delete(notifications::delete_webhook))
+		.route("/admin/webhooks/{id}/deliveries", get(notifications::list_deliveries))
+		.route("/admin/webhooks/{id}/test", post(notifications::test_webhook))
 		.layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
 		.route_layer(middleware::from_fn_with_state(token, require_admin_token))
 }

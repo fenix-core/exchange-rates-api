@@ -1,0 +1,392 @@
+// src/notifications/integration_tests.rs
+//
+// `#[sqlx::test]` coverage for ADR 0013 stage 2: outbox events, channel
+// policy (global + per-provider override), and signed webhook deliveries
+// with retries — end to end against a local receiver. Ignored by default;
+// see `src/services/integration_tests.rs` for how to run them.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use axum::body::{Body, Bytes};
+use axum::extract::State;
+use axum::http::{HeaderMap, Request, StatusCode};
+use axum::response::IntoResponse;
+use axum::Router;
+use serde_json::{json, Value as JsonValue};
+use sqlx::PgPool;
+
+use super::dispatcher::{self, TickReport};
+use super::webhook;
+use super::NotificationsConfig;
+use crate::app_state::AppState;
+use crate::repository::providers_repo;
+use crate::services::rate_service::{self, WriteMode};
+use crate::test_support::*;
+
+const ADMIN_TOKEN: &str = "test-admin-token-0123456789abcdef";
+const SIGNING_KEY: &str = "test-signing-key-0123456789abcdef0123";
+
+/// What the receiver saw.
+#[derive(Debug, Clone)]
+struct Received {
+	headers: HeaderMap,
+	body:    Bytes,
+}
+
+#[derive(Clone)]
+struct Receiver {
+	received: Arc<Mutex<Vec<Received>>>,
+	statuses: Arc<Mutex<VecDeque<StatusCode>>>,
+}
+
+async fn receive(State(receiver): State<Receiver>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+	receiver.received.lock().unwrap().push(Received { headers, body });
+	receiver.statuses.lock().unwrap().pop_front().unwrap_or(StatusCode::OK)
+}
+
+/// Local webhook receiver answering the given statuses in order, then 200.
+async fn receiver(statuses: Vec<StatusCode>) -> (String, Arc<Mutex<Vec<Received>>>) {
+	let state = Receiver { received: Arc::default(), statuses: Arc::new(Mutex::new(statuses.into())) };
+	let received = Arc::clone(&state.received);
+	let app = Router::new().fallback(receive).with_state(state);
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+	(format!("http://{address}/hooks"), received)
+}
+
+fn config() -> NotificationsConfig {
+	NotificationsConfig { signing_key: Some(Arc::from(SIGNING_KEY)), allow_http: true, ..NotificationsConfig::default() }
+}
+
+fn notifying_state(pool: PgPool) -> AppState {
+	state_with(pool, vec![]).with_admin_token(Some(Arc::from(ADMIN_TOKEN))).with_notifications(config())
+}
+
+async fn admin(state: &AppState, method: &str, uri: &str, body: Option<JsonValue>) -> (StatusCode, JsonValue) {
+	let mut builder = Request::builder().method(method).uri(uri).header("authorization", format!("Bearer {ADMIN_TOKEN}"));
+	let body = match body {
+		Some(value) => {
+			builder = builder.header("content-type", "application/json");
+			Body::from(value.to_string())
+		}
+		None => Body::empty(),
+	};
+	let (status, _, json) = send(state.clone(), builder.body(body).unwrap()).await;
+	(status, json)
+}
+
+async fn subscribe(state: &AppState, url: &str, extra: JsonValue) -> (i64, String) {
+	let mut body = json!({"name": "erp", "url": url});
+	for (key, value) in extra.as_object().unwrap() {
+		body[key] = value.clone();
+	}
+	let (status, created) = admin(state, "POST", "/admin/webhooks", Some(body)).await;
+	assert_eq!(status, StatusCode::CREATED, "{created}");
+	(created["data"]["id"].as_i64().unwrap(), created["secret"].as_str().unwrap().to_string())
+}
+
+async fn tick(pool: &PgPool) -> TickReport {
+	dispatcher::tick(pool, &config(), &webhook::build_client(config().http_timeout)).await.unwrap()
+}
+
+async fn count(pool: &PgPool, sql: &str) -> i64 {
+	sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+}
+
+/// Publish one USD rate on a plain (immediate, every-day) BCV.
+async fn publish_usd(pool: &PgPool, rate: &str, published_at: &str) {
+	plain_calendar(pool, BCV).await;
+	let providers_id = providers_repo::find_id_by_code(pool, BCV).await.unwrap().unwrap();
+	rate_service::persist_raw_rates(pool, providers_id, &[raw_rate("USD", rate, at(published_at))]).await.unwrap();
+}
+
+
+
+// =====================================================================
+// Outbox
+// =====================================================================
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn only_the_newest_publication_emits_events_and_imports_never_do(pool: PgPool) {
+	plain_calendar(&pool, BCV).await;
+	let providers_id = providers_repo::find_id_by_code(&pool, BCV).await.unwrap().unwrap();
+	// A back-filled window: three days at once.
+	let window = vec![
+		raw_rate("USD", "36.10", at("2026-09-30T20:00:00Z")),
+		raw_rate("USD", "36.30", at("2026-10-02T20:00:00Z")),
+		raw_rate("USD", "36.20", at("2026-10-01T20:00:00Z")),
+	];
+	rate_service::persist_raw_rates(&pool, providers_id, &window).await.unwrap();
+	let events: Vec<(String, JsonValue)> =
+		sqlx::query_as("SELECT event_type, payload FROM domain_events ORDER BY domain_events_id").fetch_all(&pool).await.unwrap();
+	assert_eq!(events.len(), 2, "rate.published + rate.effective for the newest only");
+	assert_eq!(events[0].0, "rate.published");
+	assert_eq!(events[0].1["rate"], "36.300000000000");
+	assert_eq!(events[0].1["provider"], "ve_bcv");
+	assert_eq!(events[0].1["currency"], "USD");
+
+	// An older backfill later never notifies.
+	rate_service::persist_raw_rates(&pool, providers_id, &[raw_rate("USD", "35.90", at("2026-09-29T20:00:00Z"))])
+		.await
+		.unwrap();
+	// Bulk imports (upsert) never notify.
+	rate_service::persist_rates(&pool, providers_id, &[raw_rate("EUR", "39.00", at("2026-10-02T20:00:00Z"))], WriteMode::Upsert)
+		.await
+		.unwrap();
+	assert_eq!(count(&pool, "SELECT COUNT(*) FROM domain_events").await, 2);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn rate_effective_waits_until_the_rate_takes_effect(pool: PgPool) {
+	// Real BCV calendar: value date 3 days ahead → effective at 08:00 then.
+	let providers_id = providers_repo::find_id_by_code(&pool, BCV).await.unwrap().unwrap();
+	let value_date = (chrono::Utc::now() + chrono::Duration::days(3)).date_naive();
+	let reported = chrono::TimeZone::from_local_datetime(&chrono_tz::America::Caracas, &value_date.and_time(chrono::NaiveTime::MIN))
+		.unwrap()
+		.with_timezone(&chrono::Utc);
+	rate_service::persist_raw_rates(&pool, providers_id, &[raw_rate("USD", "871.3689", reported)]).await.unwrap();
+
+	let report = tick(&pool).await;
+	assert_eq!(report.events_dispatched, 1, "only rate.published is due");
+	let pending: Vec<(String, chrono::DateTime<chrono::Utc>)> =
+		sqlx::query_as("SELECT event_type, occurs_at FROM domain_events WHERE status = 'pending'").fetch_all(&pool).await.unwrap();
+	assert_eq!(pending.len(), 1);
+	assert_eq!(pending[0].0, "rate.effective");
+	assert!(pending[0].1 > chrono::Utc::now() + chrono::Duration::days(2));
+}
+
+
+
+// =====================================================================
+// Webhooks end to end
+// =====================================================================
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn signed_webhooks_are_delivered(pool: PgPool) {
+	let state = notifying_state(pool.clone());
+	let (url, received) = receiver(vec![]).await;
+	let (webhook_id, secret) = subscribe(&state, &url, json!({})).await;
+
+	publish_usd(&pool, "36.42", "2026-10-02T20:00:00Z").await;
+	let report = tick(&pool).await;
+	assert_eq!(report.events_dispatched, 2);
+	assert_eq!(report.deliveries_created, 2);
+	assert_eq!(report.delivered, 2);
+
+	let received = received.lock().unwrap().clone();
+	assert_eq!(received.len(), 2);
+	for request in &received {
+		let timestamp: i64 = request.headers["x-timestamp"].to_str().unwrap().parse().unwrap();
+		assert_eq!(
+			request.headers["x-signature"].to_str().unwrap(),
+			webhook::signature(&secret, timestamp, &request.body),
+			"receiver can verify with the secret returned on creation"
+		);
+		assert_eq!(request.headers["user-agent"], webhook::USER_AGENT);
+		assert_eq!(request.headers["x-delivery-attempt"], "1");
+		let body: JsonValue = serde_json::from_slice(&request.body).unwrap();
+		assert_eq!(body["type"], request.headers["x-event-type"].to_str().unwrap());
+		assert_eq!(body["id"], request.headers["x-event-id"].to_str().unwrap());
+		assert_eq!(body["data"]["provider"], "ve_bcv");
+	}
+
+	let (status, deliveries) = admin(&state, "GET", &format!("/admin/webhooks/{webhook_id}/deliveries"), None).await;
+	assert_eq!(status, StatusCode::OK);
+	assert!(deliveries["data"].as_array().unwrap().iter().all(|delivery| delivery["result"] == "success"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn failed_deliveries_retry_then_succeed_or_dead_letter(pool: PgPool) {
+	let state = notifying_state(pool.clone());
+	let (url, received) = receiver(vec![StatusCode::INTERNAL_SERVER_ERROR]).await;
+	subscribe(&state, &url, json!({"events": ["rate.published"]})).await;
+	publish_usd(&pool, "36.42", "2026-10-02T20:00:00Z").await;
+
+	let first = tick(&pool).await;
+	assert_eq!((first.delivered, first.retrying), (0, 1));
+	let (result, attempts): (String, i32) =
+		sqlx::query_as("SELECT result::TEXT, attempts FROM webhook_deliveries").fetch_one(&pool).await.unwrap();
+	assert_eq!((result.as_str(), attempts), ("retrying", 1));
+
+	// Not due yet (30 s backoff): nothing happens.
+	assert_eq!(tick(&pool).await.delivered, 0);
+
+	sqlx::query("UPDATE webhook_deliveries SET next_attempt_at = now()").execute(&pool).await.unwrap();
+	assert_eq!(tick(&pool).await.delivered, 1);
+	assert_eq!(received.lock().unwrap().last().unwrap().headers["x-delivery-attempt"], "2");
+
+	// A receiver that never recovers ends in dead_letter after 7 attempts.
+	let (dead_url, _) = receiver(vec![StatusCode::SERVICE_UNAVAILABLE; 7]).await;
+	sqlx::query("UPDATE webhook_subscriptions SET url = $1").bind(&dead_url).execute(&pool).await.unwrap();
+	publish_usd(&pool, "36.50", "2026-10-03T20:00:00Z").await;
+	for _ in 0..7 {
+		sqlx::query("UPDATE webhook_deliveries SET next_attempt_at = now() WHERE result = 'retrying'").execute(&pool).await.unwrap();
+		tick(&pool).await;
+	}
+	let (result, attempts): (String, i32) = sqlx::query_as(
+		"SELECT result::TEXT, attempts FROM webhook_deliveries ORDER BY webhook_deliveries_id DESC LIMIT 1",
+	)
+	.fetch_one(&pool)
+	.await
+	.unwrap();
+	assert_eq!((result.as_str(), attempts), ("dead_letter", 7));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn subscription_filters_select_providers_and_currencies(pool: PgPool) {
+	let state = notifying_state(pool.clone());
+	let (bcra_url, bcra_received) = receiver(vec![]).await;
+	let (eur_url, eur_received) = receiver(vec![]).await;
+	subscribe(&state, &bcra_url, json!({"providers": ["ar_bcra"]})).await;
+	subscribe(&state, &eur_url, json!({"currencies": ["eur"]})).await;
+
+	publish_usd(&pool, "36.42", "2026-10-02T20:00:00Z").await;
+	tick(&pool).await;
+	assert!(bcra_received.lock().unwrap().is_empty(), "BCV event, BCRA-only subscription");
+	assert!(eur_received.lock().unwrap().is_empty(), "USD event, EUR-only subscription");
+}
+
+
+
+// =====================================================================
+// Channel policy
+// =====================================================================
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn provider_override_replaces_the_global_policy(pool: PgPool) {
+	let state = notifying_state(pool.clone());
+	let (url, received) = receiver(vec![]).await;
+	subscribe(&state, &url, json!({})).await;
+
+	let (status, view) = admin(&state, "GET", "/admin/providers/ve_bcv/notification-policy", None).await;
+	assert_eq!(status, StatusCode::OK);
+	assert!(view["data"]["override"].is_null());
+	assert_eq!(view["data"]["effective"]["channels"], json!(["webhook"]));
+	assert_eq!(view["data"]["effective"]["unavailable_channels"], json!(["sse"]));
+	assert_eq!(view["data"]["effective"]["channels_source"], "global");
+
+	// BCV: only rate.effective.
+	let (status, view) =
+		admin(&state, "PUT", "/admin/providers/ve_bcv/notification-policy", Some(json!({"events": ["rate.effective"]}))).await;
+	assert_eq!(status, StatusCode::OK, "{view}");
+	assert_eq!(view["data"]["effective"]["events"], json!(["rate.effective"]));
+	assert_eq!(view["data"]["effective"]["events_source"], "provider");
+	assert_eq!(view["data"]["effective"]["channels_source"], "global");
+
+	publish_usd(&pool, "36.42", "2026-10-02T20:00:00Z").await;
+	tick(&pool).await;
+	let types: Vec<String> = received
+		.lock()
+		.unwrap()
+		.iter()
+		.map(|request| request.headers["x-event-type"].to_str().unwrap().to_string())
+		.collect();
+	assert_eq!(types, vec!["rate.effective"]);
+
+	// No channels at all for BCV.
+	admin(&state, "PUT", "/admin/providers/ve_bcv/notification-policy", Some(json!({"channels": []}))).await;
+	publish_usd(&pool, "36.50", "2026-10-03T20:00:00Z").await;
+	tick(&pool).await;
+	assert_eq!(received.lock().unwrap().len(), 1, "nothing new delivered");
+
+	// DELETE → inherit the global again.
+	let (_, view) = admin(&state, "DELETE", "/admin/providers/ve_bcv/notification-policy", None).await;
+	assert!(view["data"]["override"].is_null());
+	assert_eq!(view["data"]["effective"]["channels_source"], "global");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn global_policy_drives_every_provider_without_override(pool: PgPool) {
+	let state = notifying_state(pool.clone());
+	let (url, received) = receiver(vec![]).await;
+	subscribe(&state, &url, json!({})).await;
+
+	let (status, body) = admin(
+		&state,
+		"PUT",
+		"/admin/notification-policy",
+		Some(json!({"channels": ["webhook", "telegram"], "events": ["rate.published"]})),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let (_, global) = admin(&state, "GET", "/admin/notification-policy", None).await;
+	assert_eq!(global["data"]["available_channels"], json!(["webhook"]));
+
+	publish_usd(&pool, "36.42", "2026-10-02T20:00:00Z").await;
+	tick(&pool).await;
+	assert_eq!(received.lock().unwrap().len(), 1, "global now sends rate.published only");
+
+	for invalid in [json!({"channels": ["pigeon"], "events": []}), json!({"channels": ["webhook"]})] {
+		let (status, _) = admin(&state, "PUT", "/admin/notification-policy", Some(invalid)).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST);
+	}
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn fetch_failures_become_events(pool: PgPool) {
+	fast_retry_policy(&pool, BCV, 1).await;
+	let state = state_with(pool.clone(), vec![ScriptedProvider::new(BCV, vec![Err(crate::providers::ProviderError::NotFound)])]);
+	crate::scheduler::job::run_fetch_with_retry(&state, BCV).await;
+	let payload: JsonValue =
+		sqlx::query_scalar("SELECT payload FROM domain_events WHERE event_type = 'provider.fetch_failed'").fetch_one(&pool).await.unwrap();
+	assert_eq!(payload["provider"], "ve_bcv");
+	assert_eq!(payload["attempts"], 1);
+}
+
+
+
+// =====================================================================
+// Admin validation
+// =====================================================================
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn webhook_admin_validation_and_test_endpoint(pool: PgPool) {
+	let state = notifying_state(pool.clone());
+
+	for body in [
+		json!({"name": "x", "url": "ftp://example.com"}),
+		json!({"name": "x", "url": "not a url"}),
+		json!({"name": "", "url": "https://example.com"}),
+		json!({"name": "x", "url": "https://example.com", "events": ["rate.updated"]}),
+	] {
+		let (status, response) = admin(&state, "POST", "/admin/webhooks", Some(body)).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+	}
+
+	let strict = state_with(pool.clone(), vec![])
+		.with_admin_token(Some(Arc::from(ADMIN_TOKEN)))
+		.with_notifications(NotificationsConfig { allow_http: false, ..config() });
+	let (status, _) = admin(&strict, "POST", "/admin/webhooks", Some(json!({"name": "x", "url": "http://example.com"}))).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "http rejected outside dev");
+
+	let keyless = state_with(pool.clone(), vec![]).with_admin_token(Some(Arc::from(ADMIN_TOKEN)));
+	let (status, response) = admin(&keyless, "POST", "/admin/webhooks", Some(json!({"name": "x", "url": "https://e.com"}))).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	assert!(response["type"].as_str().unwrap().ends_with("webhooks-unavailable"));
+
+	let (url, received) = receiver(vec![]).await;
+	let (id, secret) = subscribe(&state, &url, json!({})).await;
+	let (status, test) = admin(&state, "POST", &format!("/admin/webhooks/{id}/test"), None).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(test["data"]["success"], true);
+	let request = received.lock().unwrap()[0].clone();
+	assert_eq!(request.headers["x-event-type"], "webhook.test");
+	let timestamp: i64 = request.headers["x-timestamp"].to_str().unwrap().parse().unwrap();
+	assert_eq!(request.headers["x-signature"].to_str().unwrap(), webhook::signature(&secret, timestamp, &request.body));
+
+	let (status, _) = admin(&state, "DELETE", &format!("/admin/webhooks/{id}"), None).await;
+	assert_eq!(status, StatusCode::NO_CONTENT);
+	let (_, listed) = admin(&state, "GET", "/admin/webhooks", None).await;
+	assert_eq!(listed["data"][0]["is_active"], false);
+}

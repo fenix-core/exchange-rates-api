@@ -58,7 +58,7 @@ use crate::cache::Cache;
 use crate::providers::{CurrencyCode, ExchangeProvider, FetchContext, ProviderError};
 use crate::providers::calendar::CalendarPolicy;
 use crate::providers::validity::StaticHolidays;
-use crate::repository::{holidays_repo, providers_repo, rate_fetch_attempts_repo, rates_repo};
+use crate::repository::{events_repo, holidays_repo, providers_repo, rate_fetch_attempts_repo, rates_repo};
 use crate::services::rate_service;
 
 /// Default user agent used by the scheduler's fetch context. Identifies the
@@ -555,6 +555,15 @@ async fn run_attempts(
 
 	let final_error =
 		last_error.unwrap_or_else(|| "fetch failed after max_attempts".to_string());
+	let payload = serde_json::json!({
+		"provider": provider_code,
+		"attempts": policy.max_attempts,
+		"error": final_error,
+		"failed_at": Utc::now(),
+	});
+	if let Err(error) = events_repo::record_fetch_failed(pool, providers_id, payload).await {
+		warn!(provider = provider_code, %error, "Failed to record provider.fetch_failed event.");
+	}
 	error!(
 		provider = provider_code,
 		max_attempts = policy.max_attempts,
