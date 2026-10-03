@@ -127,6 +127,33 @@ Reglas:
 - **Dos filtros en serie**: la política del servidor decide si un evento sale por un canal para ese proveedor; después cada suscriptor (una URL de webhook, un stream SSE, un topic push) filtra por proveedor y evento lo que quiere recibir.
 - **Administración**: `GET/PUT /admin/notification-policy` (global), `GET/PUT/DELETE /admin/providers/{code}/notification-policy` (`DELETE` = volver a heredar), y `GET /admin/providers/{code}/notification-policy/effective` para ver el resultado resuelto.
 
+### B2. Canales de difusión (revisión 2026-10-03)
+
+Además de los canales de **integración** (máquina a máquina: webhook, SSE, push), se suman canales de **difusión** hacia personas: comunidades, equipos y administradores. Comparten el mismo bus de eventos y la misma política global/por proveedor; lo que cambia es el destino y el formato (mensaje legible y localizado, p. ej. *"BCV publicó USD 871,37 Bs., vigente desde el lun 05/10 08:00 (+0,55 %)"*).
+
+| Canal | Familia | Costo / ADR 0007 | Encaje | Veredicto |
+|---|---|---|---|---|
+| **Web Push** (VAPID, navegador) | integración | Gratis, estándar abierto | Calculadora web: avisar sin tener la pestaña abierta | ✅ con la web (Fase 2) |
+| **Push móvil FCM** | integración | Gratis (Android e iOS vía APNs) | App (Fase 3) | ✅ Fase 3; iOS requiere la cuenta Apple Developer (USD 99/año), que hace falta igual para publicar la app → decisión de Fase 3 |
+| **Telegram** (Bot API) | difusión | Gratis, sin cuota mensual | Canales/grupos de tasas muy usados en VE; alertas a admins | ✅ prioridad alta |
+| **Discord** (webhooks) | difusión | Gratis | Comunidades, alertas internas | ✅ prioridad alta (trivial) |
+| **Slack** (incoming webhooks) | difusión | Gratis en workspaces free | Equipos B2B / clientes ERP | ✅ junto con Discord |
+| **Email** (SMTP genérico) | difusión | El código habla SMTP (OSS); el proveedor es una elección operativa (servidor propio o free tier permanente) | Alertas a admins (`provider.fetch_failed`), resumen diario para clientes | ✅ con resumen/digest, no un correo por tasa |
+| **Mastodon / Bluesky** | difusión | APIs gratis | Difusión pública en redes | 🟡 opcional, bajo costo |
+| **X (Twitter)** | difusión | API de pago | — | ❌ ADR 0007 |
+| **WhatsApp** (Business Cloud API) | difusión | Cobro por conversación/plantilla; los *Channels* no tienen API de publicación; las librerías no oficiales violan los ToS | Muy usado en VE, pero el broadcast es de pago | ❌ hoy (ADR 0007); reevaluar con una enmienda si hay ingresos que lo paguen |
+| **SMS** | difusión | Cobro por mensaje | — | ❌ ADR 0007 |
+| **Microsoft Teams** | difusión | Webhooks vía Workflows (gratis con M365) | B2B corporativo | 🟡 si un cliente lo pide |
+| **RSS / Atom** | *pull* | Gratis | Lectores, WordPress (importadores de feeds), bots de terceros | ✅ como el REST condicional: siempre disponible, no es un canal configurable |
+
+**Modelo de destinos para difusión:** cada canal de difusión tiene **destinos** dados de alta por un admin (`notification_destinations`: canal, nombre, credencial/URL cifrada — token de bot, `chat_id`, URL de webhook de Discord/Slack, lista de correos —, filtros de proveedor/evento, idioma, `is_active`). Por destino:
+
+- **Plantilla** por canal y evento (Markdown de Telegram, embeds de Discord, HTML/texto de email), con números formateados según el país (`871,37 Bs.`).
+- **Anti-ruido** (`throttle`): como mucho N mensajes por ventana y umbral opcional de variación mínima. Binance publica cada 30 min; difundir cada tick sería spam. Esto se suma a la política por proveedor (p. ej. Binance solo por SSE).
+- **Resumen** (`digest`): en email, un resumen diario o semanal en lugar de un mensaje por evento.
+
+La política global/por proveedor (sección anterior) lista estos canales con los mismos nombres (`telegram`, `discord`, `slack`, `email`, `web_push`, `push`…); un canal sin destinos activos o sin credenciales en el despliegue queda fuera del conjunto efectivo.
+
 ### C. Qué implementar y cuándo
 
 | Etapa | Entregable | Para quién |
@@ -136,7 +163,8 @@ Reglas:
 | **3 (Fase 2 web)** | **SSE** `GET /v1/stream?providers=ve_bcv,ve_binance_p2p` con fan-out por Redis | Web con calculadoras |
 | **4 (Fase 3 app)** | **Push FCM/APNs** por topic de proveedor | App móvil |
 | **5 (Fase 4+)** | Webhooks self-service por API key (spec 11 completo); plugins e-commerce y ERPs de terceros con REST condicional + webhooks opcionales; OpenAPI + SDKs | Plugins y ERPs de terceros |
-| **No planificado** | WebSocket, gRPC, WebRTC, broker externo (Kafka/RabbitMQ/NATS/MQTT) | Reevaluar solo con un caso concreto (bidireccionalidad, volumen B2B alto, integración enterprise que exija broker) |
+| **2b** | **Telegram, Discord, Slack** (destinos admin, plantillas, anti-ruido) + **email** para alertas a admins (`provider.fetch_failed`) y resumen diario; **feed RSS/Atom** | Comunidad VE, admins, equipos de clientes |
+| **No planificado** | WebSocket, gRPC, WebRTC, broker externo (Kafka/RabbitMQ/NATS/MQTT); **WhatsApp, SMS, X** (cobro por mensaje/API paga — ADR 0007) | Reevaluar con un caso concreto; para los pagos, enmienda del ADR 0007 cuando haya ingresos que los cubran |
 
 ## Consecuencias
 
@@ -166,4 +194,5 @@ Reglas:
 - [ ] Etapa 1: migración `calendar_policy` + seeds por proveedor; skip en el scheduler; derivación de `published_at` para `source_date = value_date`; migración de datos BCV; campos `published_at` / `value_date` en `RateResponse`; `GET /v1/{country}/holidays`; ETag / 304.
 - [ ] Etapa 2: outbox `domain_events`; despachador; política de canales (`notification_settings` global + `providers.notification_policy` con herencia y sobrescritura, endpoints admin y vista efectiva); webhooks admin (spec 11 reducido).
 - [ ] ERP optibienestar-360: consumir `published_at` / `valid_from` y retirar el `BusinessDayCalculator` del flujo de tasas; suscribirse a webhooks cuando estén.
-- [ ] Etapas 3-5 según el roadmap.
+- [ ] Etapa 2b: `notification_destinations` + plantillas + anti-ruido; Telegram, Discord, Slack; email (alertas + resumen); feed RSS/Atom.
+- [ ] Etapas 3-5 según el roadmap (Web Push con la web; FCM con la app).
