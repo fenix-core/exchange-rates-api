@@ -96,12 +96,43 @@ Con esto el ERP puede eliminar el cálculo propio para tasas: lee `published_at`
 3. Un despachador (con el lock distribuido existente, para correr una sola vez entre réplicas) reparte a cada canal: webhooks y fan-out por Redis pub/sub hacia los streams SSE de cada réplica; más adelante FCM.
 4. Garantía *at-least-once* + `event_id` estable ⇒ los consumidores deduplican (el ERP ya es idempotente por `operation_date`).
 
+**Política de canales: global por defecto, sobrescribible por proveedor (revisión 2026-10-03):**
+
+Un evento puede salir **por varios canales a la vez**. Qué canales se usan se decide en tres niveles; el primero que defina un valor gana:
+
+1. **Proveedor** — `providers.notification_policy` (JSONB, `NULL` = hereda).
+2. **Global** — una única política por defecto (`notification_settings`, fila `global`).
+3. **Disponibilidad del despliegue** — un canal solo se usa si está implementado y configurado en esta instancia (p. ej. push solo con credenciales FCM). Siempre se intersecta, no se puede sobrescribir.
+
+```jsonc
+// Global (default para todos los proveedores)
+{ "channels": ["webhook", "sse"], "events": ["rate.published", "rate.effective", "provider.fetch_failed"] }
+
+// ve_bcv — sobrescribe: además push móvil
+{ "channels": ["webhook", "sse", "push"] }
+
+// ve_binance_p2p — sobrescribe: publica cada 30 min, solo SSE (sin ruido de webhooks)
+{ "channels": ["sse"], "events": ["rate.published"] }
+
+// Proveedor sin notificaciones
+{ "channels": [] }
+```
+
+Reglas:
+
+- **Sobrescritura por campo**: si el proveedor define `channels`, reemplaza la lista global entera (no se mezcla); lo mismo con `events`. Un campo ausente se hereda del global. `NULL` o `{}` = hereda todo.
+- **Canal efectivo** = (lista del proveedor, si no la del global) ∩ canales disponibles en el despliegue. Nombres desconocidos se ignoran con warning; `[]` desactiva explícitamente.
+- **Polling con REST condicional no es un canal**: siempre está disponible y no se configura.
+- **Independencia entre canales**: el despachador entrega a cada canal efectivo por separado; un fallo en uno (webhook caído) no bloquea ni reintenta los demás, y cada canal tiene su propio registro de entregas.
+- **Dos filtros en serie**: la política del servidor decide si un evento sale por un canal para ese proveedor; después cada suscriptor (una URL de webhook, un stream SSE, un topic push) filtra por proveedor y evento lo que quiere recibir.
+- **Administración**: `GET/PUT /admin/notification-policy` (global), `GET/PUT/DELETE /admin/providers/{code}/notification-policy` (`DELETE` = volver a heredar), y `GET /admin/providers/{code}/notification-policy/effective` para ver el resultado resuelto.
+
 ### C. Qué implementar y cuándo
 
 | Etapa | Entregable | Para quién |
 |---|---|---|
 | **1 (ahora, Fase 1.5)** | `calendar_policy` + skip de feriados/fechas en el scheduler; `published_at` real del BCV + `value_date` en la respuesta; `GET /v1/{country}/holidays`; ETag / `Cache-Control` / 304 | ERP propio, todos los consumidores |
-| **2** | Outbox `domain_events` + `rate.published` / `rate.effective` / `provider.fetch_failed` + **webhooks** (suscripciones dadas de alta por admin, firma HMAC, reintentos, log) — spec 11 sin la parte self-service | ERP propio (deja de depender del cron de las 17:30) |
+| **2** | Outbox `domain_events` + `rate.published` / `rate.effective` / `provider.fetch_failed` + **política de canales global/por proveedor** + **webhooks** (suscripciones dadas de alta por admin, firma HMAC, reintentos, log) — spec 11 sin la parte self-service | ERP propio (deja de depender del cron de las 17:30) |
 | **3 (Fase 2 web)** | **SSE** `GET /v1/stream?providers=ve_bcv,ve_binance_p2p` con fan-out por Redis | Web con calculadoras |
 | **4 (Fase 3 app)** | **Push FCM/APNs** por topic de proveedor | App móvil |
 | **5 (Fase 4+)** | Webhooks self-service por API key (spec 11 completo); plugins e-commerce y ERPs de terceros con REST condicional + webhooks opcionales; OpenAPI + SDKs | Plugins y ERPs de terceros |
@@ -133,6 +164,6 @@ Con esto el ERP puede eliminar el cálculo propio para tasas: lee `published_at`
 ## Tareas derivadas
 
 - [ ] Etapa 1: migración `calendar_policy` + seeds por proveedor; skip en el scheduler; derivación de `published_at` para `source_date = value_date`; migración de datos BCV; campos `published_at` / `value_date` en `RateResponse`; `GET /v1/{country}/holidays`; ETag / 304.
-- [ ] Etapa 2: outbox `domain_events`; despachador; webhooks admin (spec 11 reducido).
+- [ ] Etapa 2: outbox `domain_events`; despachador; política de canales (`notification_settings` global + `providers.notification_policy` con herencia y sobrescritura, endpoints admin y vista efectiva); webhooks admin (spec 11 reducido).
 - [ ] ERP optibienestar-360: consumir `published_at` / `valid_from` y retirar el `BusinessDayCalculator` del flujo de tasas; suscribirse a webhooks cuando estén.
 - [ ] Etapas 3-5 según el roadmap.
