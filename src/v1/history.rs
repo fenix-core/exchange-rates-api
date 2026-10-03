@@ -97,6 +97,7 @@ pub async fn get_rate_history_handler(
 		.await?
 		.ok_or_else(|| AppError::NotFound(format!("provider `{country}/{provider}` has no stored history")))?;
 
+	let trade_side = resolved.side_from_params(&params)?;
 	let currency = currency.to_uppercase();
 	if !resolved.currencies.contains(&currency) {
 		return Err(AppError::NotFound(format!("currency `{currency}` not published by `{}`", resolved.code)));
@@ -111,6 +112,7 @@ pub async fn get_rate_history_handler(
 	let query = HistoryQuery {
 		providers_id: summary.providers_id,
 		currencies_id,
+		trade_side,
 		from: filters.from,
 		to_exclusive: filters.to_exclusive,
 		granularity: filters.granularity,

@@ -61,10 +61,11 @@ Loaded from `.env`. Minimum required to run locally:
 | `CACHE_PASSWORD_FILE` | *(empty)* | Path to a file containing the cache password. Same priority semantics as `DB_PASSWORD_FILE`. |
 | `CACHE_MEMORY_CLEANUP_INTERVAL_SECS` | `60` | In-memory backend: how often the background task evicts expired entries |
 | `SCHEDULER_ENABLED` | `Y` | When truthy (`Y`/`YES`/`TRUE`/`T`/`1`), the `tokio-cron-scheduler` executor starts at boot. Set to anything else for dev/CI runs that should not scrape upstream providers. |
-| `SCHEDULER_RELOAD_INTERVAL_S` | `300` | Reload-loop interval (seconds) used by the future job refresh task. Must be a positive integer; non-positive or unparseable values fall back to the default. |
+| `SCHEDULER_RELOAD_INTERVAL_S` | `300` | How often (seconds) the scheduler re-syncs its jobs with the `providers` table (new / disabled providers, cron changes). Must be a positive integer; non-positive or unparseable values fall back to the default. |
 | `SCHEDULER_LOCK_TTL_S` | `300` | TTL (seconds) of the per-provider fetch lock `lock:fetch:{providers_id}` taken on the cache before each scheduled fetch, so only one replica fetches per tick. |
 | `ADMIN_API_TOKEN` | *(empty)* | Bearer token (≥ 32 chars) for `/admin/*` (bulk imports). Empty or shorter → admin routes are not mounted. Interim until users/API keys (Fase 4). |
 | `BANXICO_TOKEN` | *(empty)* | Banxico SIE API token ([free registration](https://www.banxico.org.mx/SieAPIRest/service/v1/token)). Empty → the MX/Banxico provider is not registered. |
+| `BINANCE_P2P_TRANS_AMOUNT` | `10000` | Reference trade size in VES for the Binance P2P search (ads a regular user can take). Raise it as the bolívar devalues. |
 | `IMPORT_SPOOL_DIR` | *system temp*`/exchange-rates-imports` | Directory where bulk-import uploads are spooled while the background job runs. |
 
 If `DB_URL` is empty AND the discrete parts can't form a connection, the API runs without persistence (legacy MVP mode — scrapes BCV on every request).
@@ -200,6 +201,9 @@ GET /v1                                → API metadata + route catalog
 GET /v1/{country}                      → Providers available for a country (ve, ar, co, mx)
 GET /v1/{country}/{provider}           → All current rates of a provider (/v1/ve/bcv, /v1/ar/bcra, /v1/co/banrep, /v1/mx/banxico)
 GET /v1/{country}/{provider}/{currency}→ Single rate (case-insensitive)
+GET /v1/ve/binance/usdt?trade_side=buy|sell
+                                       → Binance P2P USDT/VES (mean of top-20 ads + median_rate, sample_size)
+GET /v1/ve/promedio/usd                → Dólar Promedio = (BCV USD + Binance buy) / 2, with contributing_sources
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Stored history (raw|daily|weekly|monthly)
 

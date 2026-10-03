@@ -26,9 +26,11 @@ use serde_json::Value as JsonValue;
 use sqlx::PgPool;
 use tracing::{debug, warn};
 
+use crate::app_state::AppState;
+use crate::cache::Cache;
 use crate::models::RateResponse;
 use crate::providers::validity::{StaticHolidays, ValidityRule};
-use crate::providers::{RawRate, ValidityWindow};
+use crate::providers::{RawRate, TradeSide, ValidityWindow};
 use crate::repository::rates_repo::{self, RateRow};
 use crate::repository::{currencies_repo, holidays_repo, providers_repo};
 
@@ -51,10 +53,28 @@ pub const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
 const PERCENT_DECIMALS: u32 = 4;
 
 /// Cache key holding the full current payload of a provider (every quote
-/// currency). Shared by the HTTP handlers (read + write) and the scheduler
-/// (invalidation after a successful fetch).
+/// currency) for one book side. Shared by the HTTP handlers (read + write)
+/// and the scheduler (invalidation after a successful fetch). `Mid` keeps
+/// the historical `rate:{code}:all:current` shape.
 pub fn cache_key_all(provider_code: &str) -> String {
-	format!("rate:{provider_code}:all:current")
+	cache_key_for_side(provider_code, TradeSide::Mid)
+}
+
+pub fn cache_key_for_side(provider_code: &str, trade_side: TradeSide) -> String {
+	match trade_side {
+		TradeSide::Mid => format!("rate:{provider_code}:all:current"),
+		side => format!("rate:{provider_code}:{}:all:current", side.as_str()),
+	}
+}
+
+/// Drop every cached payload of a provider (all sides). Best-effort.
+pub async fn invalidate_cache(cache: &Cache, provider_code: &str) {
+	for side in [TradeSide::Mid, TradeSide::Buy, TradeSide::Sell] {
+		let key = cache_key_for_side(provider_code, side);
+		if let Err(error) = cache.del(&key).await {
+			warn!(key, %error, "Failed to invalidate cached rates.");
+		}
+	}
 }
 
 
@@ -167,6 +187,21 @@ impl CurrentRate {
 			.set_rate(self.latest.rate)
 			.set_status(self.change.direction.as_symbol());
 
+		if self.latest.trade_side != TradeSide::Mid {
+			response.trade_side = Some(self.latest.trade_side.as_str().to_string());
+		}
+		if let Some(raw) = &self.latest.raw {
+			response.median_rate = raw
+				.get("median")
+				.and_then(JsonValue::as_str)
+				.and_then(|value| value.parse().ok());
+			response.sample_size = raw
+				.get("sample_size")
+				.and_then(JsonValue::as_u64)
+				.and_then(|value| u32::try_from(value).ok());
+		}
+		response.contributing_sources = self.latest.contributing_sources.clone();
+
 		if let Some(inverted_rate) = self.latest.inverted_rate {
 			response = response.set_inverted_rate(inverted_rate);
 		}
@@ -194,11 +229,12 @@ pub async fn current_rate(
 	pool:          &PgPool,
 	providers_id:  i64,
 	currencies_id: i64,
+	trade_side:    TradeSide,
 ) -> Result<Option<CurrentRate>, sqlx::Error> {
-	let Some(latest) = rates_repo::latest_rate(pool, providers_id, currencies_id).await? else {
+	let Some(latest) = rates_repo::latest_rate(pool, providers_id, currencies_id, trade_side).await? else {
 		return Ok(None);
 	};
-	let previous = rates_repo::previous_rate(pool, providers_id, currencies_id).await?;
+	let previous = rates_repo::previous_rate(pool, providers_id, currencies_id, trade_side).await?;
 	let change = compute_change(latest.rate, previous.map(|row| row.rate));
 
 	Ok(Some(CurrentRate { latest, change }))
@@ -285,6 +321,7 @@ pub async fn persist_rates(
 				raw.rate,
 				raw.published_at,
 			)
+			.with_trade_side(raw.trade_side)
 			.with_valid_window(window.valid_from, window.valid_until)
 			.with_source_hash(raw.source_hash.clone());
 
@@ -318,6 +355,116 @@ pub async fn persist_rates(
 	}
 
 	Ok(inserted)
+}
+
+// =====================================================================
+// Aggregators
+// =====================================================================
+
+/// `ve_dolar_promedio` = arithmetic mean of these inputs (spec 15 §5).
+pub const DOLAR_PROMEDIO: &str = "ve_dolar_promedio";
+const DOLAR_PROMEDIO_INPUTS: [(&str, &str, TradeSide); 2] = [
+	("ve_bcv", "USD", TradeSide::Mid),
+	("ve_binance_p2p", "USDT", TradeSide::Buy),
+];
+
+/// Recompute aggregates that depend on `provider_code` after it persisted
+/// new rates, and drop their cached payloads. Best-effort: failures are
+/// logged, never propagated to the caller's fetch.
+pub async fn refresh_aggregates(state: &AppState, provider_code: &str) {
+	if !DOLAR_PROMEDIO_INPUTS.iter().any(|(code, _, _)| *code == provider_code) {
+		return;
+	}
+	let Some(pool) = state.pool.as_ref() else {
+		return;
+	};
+	match compute_dolar_promedio(pool, Utc::now()).await {
+		Ok(Some(rates_id)) => {
+			debug!(rates_id, trigger = provider_code, "Dólar Promedio recomputed.");
+			invalidate_cache(&state.cache, DOLAR_PROMEDIO).await;
+		}
+		Ok(None) => debug!(trigger = provider_code, "Dólar Promedio unchanged or inputs missing."),
+		Err(error) => warn!(trigger = provider_code, %error, "Failed to recompute Dólar Promedio."),
+	}
+}
+
+/// `(BCV USD + Binance USDT buy) / 2`. Returns the new `rates_id`, or `None`
+/// when an input is missing (never published with one side only) or the
+/// latest stored average already uses the same input rows.
+///
+/// `published_at` = the newest input, capped at `now`: BCV's "fecha valor"
+/// can be days ahead, and pinning the average there would freeze it until
+/// that date while Binance keeps moving.
+pub async fn compute_dolar_promedio(pool: &PgPool, now: DateTime<Utc>) -> Result<Option<i64>, sqlx::Error> {
+	let Some(target_id) = providers_repo::find_id_by_code(pool, DOLAR_PROMEDIO).await? else {
+		return Ok(None);
+	};
+	let Some(usd_id) = currencies_repo::find_id_by_code(pool, "USD").await? else {
+		return Ok(None);
+	};
+	let Some(base_id) = providers_repo::find_base_currencies_id_by_id(pool, target_id).await? else {
+		return Ok(None);
+	};
+
+	let mut inputs = Vec::with_capacity(DOLAR_PROMEDIO_INPUTS.len());
+	for (code, currency, side) in DOLAR_PROMEDIO_INPUTS {
+		let (Some(providers_id), Some(currencies_id)) = (
+			providers_repo::find_id_by_code(pool, code).await?,
+			currencies_repo::find_id_by_code(pool, currency).await?,
+		) else {
+			return Ok(None);
+		};
+		let Some(row) = rates_repo::latest_rate(pool, providers_id, currencies_id, side).await? else {
+			return Ok(None);
+		};
+		inputs.push((code, side, row));
+	}
+
+	let source_hash = inputs
+		.iter()
+		.map(|(_, _, row)| row.rates_id.to_string())
+		.collect::<Vec<_>>()
+		.join("|");
+	let previous_hash: Option<String> = sqlx::query_scalar(
+		"SELECT source_hash FROM rates
+		 WHERE providers_id = $1 AND currencies_id = $2 AND is_active AND status = 'active'
+		 ORDER BY published_at DESC LIMIT 1",
+	)
+	.bind(target_id)
+	.bind(usd_id)
+	.fetch_optional(pool)
+	.await?
+	.flatten();
+	if previous_hash.as_deref() == Some(source_hash.as_str()) {
+		return Ok(None);
+	}
+
+	let sum: Decimal = inputs.iter().map(|(_, _, row)| row.rate).sum();
+	let rate = sum / Decimal::from(inputs.len() as u32);
+	let published_at = inputs
+		.iter()
+		.map(|(_, _, row)| row.published_at)
+		.max()
+		.unwrap_or(now)
+		.min(now);
+	let contributing_sources = serde_json::json!({
+		"formula": "arithmetic_mean",
+		"sources": inputs.iter().map(|(code, side, row)| serde_json::json!({
+			"provider_code": code,
+			"rates_id": row.rates_id,
+			"rate": row.rate.to_string(),
+			"trade_side": side.as_str(),
+			"published_at": row.published_at,
+		})).collect::<Vec<_>>(),
+	});
+
+	let mut insert = rates_repo::InsertRate::new(target_id, usd_id, base_id, rate, published_at)
+		.with_source_hash(source_hash)
+		.with_contributing_sources(contributing_sources);
+	if let Some(inverted) = invert(rate) {
+		insert = insert.with_inverted_rate(inverted);
+	}
+	rates_repo::insert_rate(pool, insert).await
 }
 
 fn invert(rate: Decimal) -> Option<Decimal> {

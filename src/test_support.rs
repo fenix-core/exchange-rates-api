@@ -20,7 +20,7 @@ use tower::ServiceExt;
 
 use crate::app_state::AppState;
 use crate::cache::{Cache, InMemoryCache};
-use crate::providers::{
+use crate::providers::{TradeSide, 
 	BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind,
 	ProviderMetadata, ProviderRegistry, RawRate, ScheduleHint,
 };
@@ -91,6 +91,7 @@ pub fn at(rfc3339: &str) -> DateTime<Utc> {
 
 pub fn raw_rate(currency: &str, rate: &str, published_at: DateTime<Utc>) -> RawRate {
 	RawRate {
+		trade_side: TradeSide::Mid,
 		currency:      currency.to_string(),
 		rate:          dec(rate),
 		inverted_rate: None,

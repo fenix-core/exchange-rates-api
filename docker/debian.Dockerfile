@@ -86,6 +86,8 @@ ENV \
 	IMPORT_SPOOL_DIR="/tmp/exchange-rates-imports" \
 	# Banxico SIE API token (free). Empty = MX/Banxico provider disabled.
 	BANXICO_TOKEN="" \
+	# Binance P2P reference trade size in VES (spec 15). Raise as VES devalues.
+	BINANCE_P2P_TRANS_AMOUNT="10000" \
 	VERSION=${BUILD_VERSION} \
 	VERSION_DATE=${BUILD_DATE} \
 	TZ="Europe/Berlin"

@@ -19,6 +19,8 @@ use serde_json::Value as JsonValue;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
+use crate::providers::{source_hash_key, TradeSide};
+
 /// Workflow state mirrored from the SQL `rates_status` ENUM. Independent of
 /// `is_active` (the soft-disable flag) per ADR 0006.
 ///
@@ -37,8 +39,9 @@ pub enum RatesStatus {
 }
 
 /// A row of `rates` as needed by the read path (latest / previous / history).
-/// Audit-only columns (`raw`, `contributing_sources`, `source_hash`) are
-/// intentionally omitted — add them here if a consumer needs them.
+/// `raw` carries provider extras (Binance median / sample size) and
+/// `contributing_sources` the inputs of aggregator rows; `source_hash` is
+/// omitted (see [`latest_source_hashes`]).
 #[derive(Debug, Clone, FromRow)]
 pub struct RateRow {
 	pub rates_id:           i64,
@@ -46,6 +49,7 @@ pub struct RateRow {
 	pub providers_id:       i64,
 	pub currencies_id:      i64,
 	pub base_currencies_id: i64,
+	pub trade_side:         TradeSide,
 	pub rate:               Decimal,
 	pub inverted_rate:      Option<Decimal>,
 	pub published_at:       DateTime<Utc>,
@@ -56,6 +60,8 @@ pub struct RateRow {
 	pub status:             RatesStatus,
 	pub created_at:         DateTime<Utc>,
 	pub updated_at:         DateTime<Utc>,
+	pub raw:                Option<JsonValue>,
+	pub contributing_sources: Option<JsonValue>,
 }
 
 /// Payload for inserting a fresh rate observation.
@@ -69,6 +75,8 @@ pub struct InsertRate {
 	pub providers_id:         i64,
 	pub currencies_id:        i64,
 	pub base_currencies_id:   i64,
+	/// `Mid` unless the provider publishes both sides of a book.
+	pub trade_side:           TradeSide,
 	pub rate:                 Decimal,
 	pub inverted_rate:        Option<Decimal>,
 	pub published_at:         DateTime<Utc>,
@@ -101,6 +109,7 @@ impl InsertRate {
 			providers_id,
 			currencies_id,
 			base_currencies_id,
+			trade_side:           TradeSide::Mid,
 			rate,
 			inverted_rate:        None,
 			published_at,
@@ -110,6 +119,11 @@ impl InsertRate {
 			raw:                  None,
 			contributing_sources: None,
 		}
+	}
+
+	pub fn with_trade_side(mut self, trade_side: TradeSide) -> Self {
+		self.trade_side = trade_side;
+		self
 	}
 
 	pub fn with_inverted_rate(mut self, inverted_rate: Decimal) -> Self {
@@ -146,13 +160,14 @@ impl InsertRate {
 // Subset of `rates` columns returned by SELECT queries. Reused across the
 // three read functions so the column list stays consistent (and any future
 // addition lands in one place).
-const RATE_COLUMNS: &str = "rates_id, uuid, providers_id, currencies_id, base_currencies_id, \
+const RATE_COLUMNS: &str = "rates_id, uuid, providers_id, currencies_id, base_currencies_id, trade_side, \
                             rate, inverted_rate, \
                             published_at, valid_from, valid_until, fetched_at, \
-                            is_active, status, created_at, updated_at";
+                            is_active, status, created_at, updated_at, \
+                            raw, contributing_sources";
 
-/// Persist a freshly-observed rate. The `(providers_id, currencies_id,
-/// published_at)` triple is unique — calling this twice with the same triple
+/// Persist a freshly-observed rate. `(providers_id, currencies_id,
+/// published_at, trade_side)` is unique — calling this twice with the same triple
 /// is a no-op. Returns `Some(rates_id)` on insert, `None` when the row already
 /// existed (idempotent — safe for scheduler retries mid-failure).
 pub async fn insert_rate(
@@ -164,10 +179,10 @@ pub async fn insert_rate(
 		     providers_id, currencies_id, base_currencies_id,
 		     rate, inverted_rate,
 		     published_at, valid_from, valid_until,
-		     source_hash, raw, contributing_sources
+		     source_hash, raw, contributing_sources, trade_side
 		 )
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		 ON CONFLICT (providers_id, currencies_id, published_at) DO NOTHING
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		 ON CONFLICT (providers_id, currencies_id, published_at, trade_side) DO NOTHING
 		 RETURNING rates_id",
 	)
 	.bind(input.providers_id)
@@ -181,6 +196,7 @@ pub async fn insert_rate(
 	.bind(input.source_hash)
 	.bind(input.raw)
 	.bind(input.contributing_sources)
+	.bind(input.trade_side)
 	.fetch_optional(pool)
 	.await?;
 
@@ -189,7 +205,7 @@ pub async fn insert_rate(
 
 /// Insert-or-correct used by the bulk importer (spec 08 "ON CONFLICT
 /// strategy"): an existing row for the same `(provider, currency,
-/// published_at)` is overwritten only when its `source_hash` differs, so
+/// published_at, trade_side)` is overwritten only when its `source_hash` differs, so
 /// re-importing the same file is a no-op and a corrected file fixes
 /// history. Returns `Some(rates_id)` when a row was inserted or updated,
 /// `None` when the stored row was already identical.
@@ -202,10 +218,10 @@ pub async fn upsert_rate(
 		     providers_id, currencies_id, base_currencies_id,
 		     rate, inverted_rate,
 		     published_at, valid_from, valid_until,
-		     source_hash, raw, contributing_sources
+		     source_hash, raw, contributing_sources, trade_side
 		 )
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		 ON CONFLICT (providers_id, currencies_id, published_at) DO UPDATE
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		 ON CONFLICT (providers_id, currencies_id, published_at, trade_side) DO UPDATE
 		 SET rate          = EXCLUDED.rate,
 		     inverted_rate = EXCLUDED.inverted_rate,
 		     valid_from    = EXCLUDED.valid_from,
@@ -227,6 +243,7 @@ pub async fn upsert_rate(
 	.bind(input.source_hash)
 	.bind(input.raw)
 	.bind(input.contributing_sources)
+	.bind(input.trade_side)
 	.fetch_optional(pool)
 	.await?;
 
@@ -240,12 +257,14 @@ pub async fn latest_rate(
 	pool:          &PgPool,
 	providers_id:  i64,
 	currencies_id: i64,
+	trade_side:    TradeSide,
 ) -> Result<Option<RateRow>, sqlx::Error> {
 	let query = format!(
 		"SELECT {columns}
 		 FROM rates
 		 WHERE providers_id = $1
 		   AND currencies_id = $2
+		   AND trade_side = $3
 		   AND is_active
 		   AND status = 'active'
 		 ORDER BY published_at DESC
@@ -256,6 +275,7 @@ pub async fn latest_rate(
 	sqlx::query_as::<_, RateRow>(&query)
 		.bind(providers_id)
 		.bind(currencies_id)
+		.bind(trade_side)
 		.fetch_optional(pool)
 		.await
 }
@@ -268,12 +288,14 @@ pub async fn previous_rate(
 	pool:          &PgPool,
 	providers_id:  i64,
 	currencies_id: i64,
+	trade_side:    TradeSide,
 ) -> Result<Option<RateRow>, sqlx::Error> {
 	let query = format!(
 		"SELECT {columns}
 		 FROM rates
 		 WHERE providers_id = $1
 		   AND currencies_id = $2
+		   AND trade_side = $3
 		   AND is_active
 		   AND status = 'active'
 		 ORDER BY published_at DESC
@@ -284,6 +306,7 @@ pub async fn previous_rate(
 	sqlx::query_as::<_, RateRow>(&query)
 		.bind(providers_id)
 		.bind(currencies_id)
+		.bind(trade_side)
 		.fetch_optional(pool)
 		.await
 }
@@ -295,6 +318,7 @@ pub async fn history_range(
 	pool:          &PgPool,
 	providers_id:  i64,
 	currencies_id: i64,
+	trade_side:    TradeSide,
 	from:          Option<DateTime<Utc>>,
 	to:            Option<DateTime<Utc>>,
 ) -> Result<Vec<RateRow>, sqlx::Error> {
@@ -308,6 +332,7 @@ pub async fn history_range(
 		   AND currencies_id = $2
 		   AND is_active
 		   AND status = 'active'
+		   AND trade_side = $5
 		   AND ($3::TIMESTAMPTZ IS NULL OR published_at >= $3)
 		   AND ($4::TIMESTAMPTZ IS NULL OR published_at <= $4)
 		 ORDER BY published_at ASC",
@@ -319,6 +344,7 @@ pub async fn history_range(
 		.bind(currencies_id)
 		.bind(from)
 		.bind(to)
+		.bind(trade_side)
 		.fetch_all(pool)
 		.await
 }
@@ -372,6 +398,7 @@ impl Granularity {
 pub struct HistoryQuery<'a> {
 	pub providers_id:  i64,
 	pub currencies_id: i64,
+	pub trade_side:    TradeSide,
 	pub from:          Option<DateTime<Utc>>,
 	pub to_exclusive:  Option<DateTime<Utc>>,
 	pub granularity:   Granularity,
@@ -393,6 +420,7 @@ pub async fn history_page(pool: &PgPool, query: &HistoryQuery<'_>) -> Result<(Ve
 		     FROM rates
 		     WHERE providers_id = $1
 		       AND currencies_id = $2
+		       AND trade_side = $7
 		       AND is_active
 		       AND status = 'active'
 		       AND ($3::TIMESTAMPTZ IS NULL OR published_at >= $3)
@@ -410,7 +438,7 @@ pub async fn history_page(pool: &PgPool, query: &HistoryQuery<'_>) -> Result<(Ve
 		"{picked}
 		 SELECT {columns} FROM picked
 		 ORDER BY published_at ASC
-		 LIMIT $7 OFFSET $8",
+		 LIMIT $8 OFFSET $9",
 		columns = RATE_COLUMNS,
 	))
 	.bind(query.providers_id)
@@ -419,6 +447,7 @@ pub async fn history_page(pool: &PgPool, query: &HistoryQuery<'_>) -> Result<(Ve
 	.bind(query.to_exclusive)
 	.bind(query.granularity.date_trunc_field())
 	.bind(query.timezone)
+	.bind(query.trade_side)
 	.bind(query.limit)
 	.bind(query.offset)
 	.fetch_all(pool)
@@ -431,6 +460,7 @@ pub async fn history_page(pool: &PgPool, query: &HistoryQuery<'_>) -> Result<(Ve
 		.bind(query.to_exclusive)
 		.bind(query.granularity.date_trunc_field())
 		.bind(query.timezone)
+		.bind(query.trade_side)
 		.fetch_one(pool)
 		.await?;
 
@@ -438,28 +468,32 @@ pub async fn history_page(pool: &PgPool, query: &HistoryQuery<'_>) -> Result<(Ve
 }
 
 /// `source_hash` of the latest active rate per quote currency for a provider,
-/// keyed by currency code. Feeds `FetchContext::previous_hashes` so providers
+/// keyed by [`source_hash_key`] (currency, plus `:buy`/`:sell` for book
+/// sides). Feeds `FetchContext::previous_hashes` so providers
 /// can short-circuit with `ProviderError::NoChange`. Rows without a hash are
 /// omitted.
 pub async fn latest_source_hashes(
 	pool:         &PgPool,
 	providers_id: i64,
 ) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
-	let rows: Vec<(String, String)> = sqlx::query_as(
-		"SELECT DISTINCT ON (r.currencies_id) c.code::TEXT, r.source_hash
+	let rows: Vec<(String, TradeSide, String)> = sqlx::query_as(
+		"SELECT DISTINCT ON (r.currencies_id, r.trade_side) c.code::TEXT, r.trade_side, r.source_hash
 		 FROM rates r
 		 JOIN currencies c ON c.currencies_id = r.currencies_id
 		 WHERE r.providers_id = $1
 		   AND r.is_active
 		   AND r.status = 'active'
 		   AND r.source_hash IS NOT NULL
-		 ORDER BY r.currencies_id, r.published_at DESC",
+		 ORDER BY r.currencies_id, r.trade_side, r.published_at DESC",
 	)
 	.bind(providers_id)
 	.fetch_all(pool)
 	.await?;
 
-	Ok(rows.into_iter().collect())
+	Ok(rows
+		.into_iter()
+		.map(|(currency, side, hash)| (source_hash_key(&currency, side), hash))
+		.collect())
 }
 
 #[cfg(test)]

@@ -153,6 +153,8 @@ async fn run_serve() -> anyhow::Result<()> {
 
 	let mut provider_list: Vec<Arc<dyn providers::ExchangeProvider>> = vec![
 		Arc::new(providers::ve::bcv::BcvProvider::new()),
+		Arc::new(providers::ve::binance_p2p::BinanceP2pProvider::new()),
+		Arc::new(providers::ve::dolar_promedio::DolarPromedioProvider),
 		Arc::new(providers::ar::bcra::BcraProvider::new()),
 		Arc::new(providers::co::banrep::BanrepProvider::new()),
 	];
@@ -192,6 +194,7 @@ async fn run_serve() -> anyhow::Result<()> {
 	if let Some(scheduler) = _scheduler.as_ref() {
 		let registered = scheduler::register_provider_jobs(scheduler, &app_state).await;
 		info!("Scheduler: {} provider fetch job(s) registered.", registered);
+		scheduler::spawn_reload_loop(scheduler.clone(), app_state.clone());
 	}
 
 	info!("Available paths:");

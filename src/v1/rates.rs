@@ -5,6 +5,9 @@
 //   GET /v1/{country}/{provider}             → every quote currency
 //   GET /v1/{country}/{provider}/{currency}  → one quote currency
 //
+// Order-book providers accept `?trade_side=buy|sell` (default per provider,
+// `buy` for Binance P2P); single-value providers only serve `mid`.
+//
 // `{country}` is ISO 3166-1 alpha-2 and `{provider}` the provider slug
 // (`/v1/ve/bcv`, `/v1/ar/bcra`), both case-insensitive. Resolution prefers
 // the in-process `ProviderRegistry` (route slug) and falls back to the
@@ -25,7 +28,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Path, State};
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
@@ -36,7 +41,7 @@ use crate::app_state::AppState;
 use crate::cache::Cache;
 use crate::error::AppError;
 use crate::models::{RateResponse, RatesListResponse};
-use crate::providers::{ExchangeProvider, RawRate};
+use crate::providers::{ExchangeProvider, RawRate, TradeSide};
 use crate::repository::{currencies_repo, providers_repo};
 use crate::scheduler::job::build_fetch_context;
 use crate::services::rate_service;
@@ -49,7 +54,29 @@ pub struct ResolvedProvider {
 	pub base_url:       String,
 	/// Quote currencies, uppercase and sorted.
 	pub currencies:     Vec<String>,
+	pub trade_sides:    Vec<TradeSide>,
+	pub default_side:   TradeSide,
+	/// TTL for open-ended rates (`valid_until IS NULL`).
+	pub open_ended_ttl: Duration,
 	pub implementation: Option<Arc<dyn ExchangeProvider>>,
+}
+
+impl ResolvedProvider {
+	/// `?trade_side=` → a side this provider publishes. 400 otherwise.
+	pub fn side_from_params(&self, params: &HashMap<String, String>) -> Result<TradeSide, AppError> {
+		let Some(raw) = params.get("trade_side").map(|value| value.trim()).filter(|value| !value.is_empty()) else {
+			return Ok(self.default_side);
+		};
+		TradeSide::parse(raw)
+			.filter(|side| self.trade_sides.contains(side))
+			.ok_or_else(|| {
+				let allowed: Vec<&str> = self.trade_sides.iter().map(TradeSide::as_str).collect();
+				AppError::bad_request(
+					"invalid-query",
+					format!("invalid `trade_side` `{raw}` for {}; allowed: {allowed:?}", self.display_name),
+				)
+			})
+	}
 }
 
 /// Map `/v1/{country}/{slug}` onto a provider. `NotFound` when neither the
@@ -92,22 +119,43 @@ pub async fn resolve_provider(state: &AppState, country: &str, slug: &str) -> Re
 	currencies.sort();
 	currencies.dedup();
 
-	Ok(ResolvedProvider { code, display_name, base_currency, base_url, currencies, implementation })
+	let trade_sides = implementation.as_ref().map_or_else(|| vec![TradeSide::Mid], |provider| provider.trade_sides());
+	let default_side = implementation.as_ref().map_or(TradeSide::Mid, |provider| provider.default_trade_side());
+	let open_ended_ttl = implementation
+		.as_ref()
+		.and_then(|provider| provider.cache_ttl_hint())
+		.unwrap_or(rate_service::DEFAULT_CACHE_TTL);
+
+	Ok(ResolvedProvider {
+		code,
+		display_name,
+		base_currency,
+		base_url,
+		currencies,
+		trade_sides,
+		default_side,
+		open_ended_ttl,
+		implementation,
+	})
 }
 
 pub async fn get_provider_rates_handler(
 	State(state): State<AppState>,
 	Path((country, provider)): Path<(String, String)>,
+	Query(params): Query<HashMap<String, String>>,
 ) -> Result<Json<RatesListResponse>, AppError> {
 	let resolved = resolve_provider(&state, &country, &provider).await?;
-	load_rates(&state, &resolved).await.map(Json)
+	let side = resolved.side_from_params(&params)?;
+	load_rates(&state, &resolved, side).await.map(Json)
 }
 
 pub async fn get_currency_rate_handler(
 	State(state): State<AppState>,
 	Path((country, provider, currency)): Path<(String, String, String)>,
+	Query(params): Query<HashMap<String, String>>,
 ) -> Result<Json<RateResponse>, AppError> {
 	let resolved = resolve_provider(&state, &country, &provider).await?;
+	let side = resolved.side_from_params(&params)?;
 	let currency = currency.to_uppercase();
 	if !resolved.currencies.contains(&currency) {
 		return Err(AppError::NotFound(format!(
@@ -116,7 +164,7 @@ pub async fn get_currency_rate_handler(
 		)));
 	}
 
-	let mut response = load_rates(&state, &resolved).await?;
+	let mut response = load_rates(&state, &resolved, side).await?;
 	response
 		.rates
 		.remove(&currency)
@@ -130,8 +178,12 @@ pub async fn get_currency_rate_handler(
 // Fallback chain
 // =====================================================================
 
-pub async fn load_rates(state: &AppState, resolved: &ResolvedProvider) -> Result<RatesListResponse, AppError> {
-	let cache_key = rate_service::cache_key_all(&resolved.code);
+pub async fn load_rates(
+	state:    &AppState,
+	resolved: &ResolvedProvider,
+	side:     TradeSide,
+) -> Result<RatesListResponse, AppError> {
+	let cache_key = rate_service::cache_key_for_side(&resolved.code, side);
 
 	if let Some(cached) = cache_read(&state.cache, &cache_key).await {
 		debug!(provider = resolved.code, "Rates served from cache.");
@@ -139,7 +191,7 @@ pub async fn load_rates(state: &AppState, resolved: &ResolvedProvider) -> Result
 	}
 
 	if let Some(pool) = state.pool.as_ref() {
-		if let Some((response, ttl)) = db_read(pool, resolved).await {
+		if let Some((response, ttl)) = db_read(pool, resolved, side).await {
 			debug!(provider = resolved.code, "Rates served from DB.");
 			cache_write(&state.cache, &cache_key, &response, ttl).await;
 			return Ok(response);
@@ -159,9 +211,9 @@ pub async fn load_rates(state: &AppState, resolved: &ResolvedProvider) -> Result
 	})?;
 
 	if let Some(pool) = state.pool.as_ref() {
-		match persist(pool, &resolved.code, &fetched).await {
+		match persist(state, pool, &resolved.code, &fetched).await {
 			Ok(()) => {
-				if let Some((response, ttl)) = db_read(pool, resolved).await {
+				if let Some((response, ttl)) = db_read(pool, resolved, side).await {
 					cache_write(&state.cache, &cache_key, &response, ttl).await;
 					return Ok(response);
 				}
@@ -170,11 +222,11 @@ pub async fn load_rates(state: &AppState, resolved: &ResolvedProvider) -> Result
 		}
 	}
 
-	let response = response_from_raw(resolved, &fetched);
+	let response = response_from_raw(resolved, &fetched, side);
 	if response.rates.is_empty() {
 		return Err(AppError::Upstream(format!("{} returned no usable rates", resolved.display_name)));
 	}
-	cache_write(&state.cache, &cache_key, &response, rate_service::DEFAULT_CACHE_TTL).await;
+	cache_write(&state.cache, &cache_key, &response, resolved.open_ended_ttl).await;
 	Ok(response)
 }
 
@@ -210,7 +262,7 @@ async fn cache_write(cache: &Cache, cache_key: &str, response: &RatesListRespons
 /// Every published currency must have a stored rate; partial coverage is a
 /// miss so consumers never get an incomplete payload. The TTL is the
 /// shortest across currencies.
-async fn db_read(pool: &PgPool, resolved: &ResolvedProvider) -> Option<(RatesListResponse, Duration)> {
+async fn db_read(pool: &PgPool, resolved: &ResolvedProvider, side: TradeSide) -> Option<(RatesListResponse, Duration)> {
 	let providers_id = match providers_repo::find_id_by_code(pool, &resolved.code).await {
 		Ok(Some(id)) => id,
 		Ok(None) => return None,
@@ -237,7 +289,7 @@ async fn db_read(pool: &PgPool, resolved: &ResolvedProvider) -> Option<(RatesLis
 				return None;
 			}
 		};
-		let current = match rate_service::current_rate(pool, providers_id, currencies_id).await {
+		let current = match rate_service::current_rate(pool, providers_id, currencies_id, side).await {
 			Ok(Some(current)) => current,
 			Ok(None) => {
 				debug!(provider = resolved.code, currency, "No stored rate; DB read is a miss.");
@@ -249,7 +301,11 @@ async fn db_read(pool: &PgPool, resolved: &ResolvedProvider) -> Option<(RatesLis
 			}
 		};
 		latest = Some(latest.map_or(current.latest.published_at, |prev| prev.max(current.latest.published_at)));
-		ttl = ttl.min(current.cache_ttl(now));
+		let rate_ttl = match current.latest.valid_until {
+			Some(_) => current.cache_ttl(now),
+			None => resolved.open_ended_ttl,
+		};
+		ttl = ttl.min(rate_ttl);
 		rates.insert(
 			currency.clone(),
 			current.to_response(&resolved.display_name, &resolved.base_currency, currency),
@@ -266,22 +322,25 @@ async fn db_read(pool: &PgPool, resolved: &ResolvedProvider) -> Option<(RatesLis
 	Some((response, ttl))
 }
 
-async fn persist(pool: &PgPool, code: &str, rates: &[RawRate]) -> Result<(), String> {
+async fn persist(state: &AppState, pool: &PgPool, code: &str, rates: &[RawRate]) -> Result<(), String> {
 	let providers_id = providers_repo::find_id_by_code(pool, code)
 		.await
 		.map_err(|error| format!("provider lookup failed: {error}"))?
 		.ok_or_else(|| format!("provider `{code}` not in the catalog"))?;
-	rate_service::persist_raw_rates(pool, providers_id, rates)
+	let inserted = rate_service::persist_raw_rates(pool, providers_id, rates)
 		.await
-		.map(|_| ())
-		.map_err(|error| format!("persist failed: {error}"))
+		.map_err(|error| format!("persist failed: {error}"))?;
+	if inserted > 0 {
+		rate_service::refresh_aggregates(state, code).await;
+	}
+	Ok(())
 }
 
 /// Stateless response straight from a fetch: newest rate per currency, no
 /// history comparison available.
-fn response_from_raw(resolved: &ResolvedProvider, fetched: &[RawRate]) -> RatesListResponse {
+fn response_from_raw(resolved: &ResolvedProvider, fetched: &[RawRate], side: TradeSide) -> RatesListResponse {
 	let mut newest: BTreeMap<String, &RawRate> = BTreeMap::new();
-	for rate in fetched {
+	for rate in fetched.iter().filter(|rate| rate.trade_side == side) {
 		let currency = rate.currency.to_uppercase();
 		if !resolved.currencies.is_empty() && !resolved.currencies.contains(&currency) {
 			continue;

@@ -23,7 +23,7 @@ use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::providers::{
+use crate::providers::{TradeSide, 
 	http, latest_rates_unchanged, rate_source_hash, BulkSource, CurrencyCode, ExchangeProvider, FetchContext,
 	ProviderError, ProviderKind, ProviderMetadata, RawRate, ScheduleHint,
 };
@@ -116,6 +116,7 @@ fn parse_response(body: &str) -> Result<Vec<RawRate>, ProviderError> {
 			.ok_or_else(|| ProviderError::Parse(format!("{date} midnight does not exist in {TIMEZONE}")))?
 			.with_timezone(&Utc);
 		rates.push(RawRate {
+			trade_side: TradeSide::Mid,
 			currency: "USD".to_string(),
 			inverted_rate: None,
 			source_hash: rate_source_hash("USD", rate, published_at),

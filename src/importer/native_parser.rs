@@ -32,7 +32,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
 
-use crate::providers::{rate_source_hash, RawRate};
+use crate::providers::{TradeSide, rate_source_hash, RawRate};
 
 use super::{validate_rate, RowError};
 
@@ -701,6 +701,7 @@ fn parse_row(
 			return RowOutcome::Failed(vec![row_error("row has no currency/rate value")]);
 		};
 		rates.push(RawRate {
+			trade_side: TradeSide::Mid,
 			raw: raw(&currency),
 			source_hash: rate_source_hash(&currency, rate, published_at),
 			currency,
@@ -714,6 +715,7 @@ fn parse_row(
 				continue;
 			}
 			rates.push(RawRate {
+				trade_side: TradeSide::Mid,
 				raw: raw(&code),
 				source_hash: rate_source_hash(&code, rate, published_at),
 				currency: code,

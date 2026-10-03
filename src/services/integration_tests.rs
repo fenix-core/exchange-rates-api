@@ -20,7 +20,7 @@ use serde_json::Value as JsonValue;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-use crate::providers::ProviderError;
+use crate::providers::{ProviderError, TradeSide};
 use crate::repository::rates_repo;
 use crate::routes::build_router;
 use crate::scheduler::job::{run_fetch_with_retry, FetchRunOutcome};
@@ -46,12 +46,12 @@ async fn insert_rate_is_idempotent_and_history_is_chronological(pool: PgPool) {
 	assert!(rates_repo::insert_rate(&pool, first).await.unwrap().is_none(), "duplicate must be a no-op");
 	assert!(rates_repo::insert_rate(&pool, second).await.unwrap().is_some());
 
-	let history = rates_repo::history_range(&pool, providers_id, usd, None, None).await.unwrap();
+	let history = rates_repo::history_range(&pool, providers_id, usd, TradeSide::Mid, None, None).await.unwrap();
 	let values: Vec<Decimal> = history.iter().map(|row| row.rate).collect();
 	assert_eq!(values, vec![dec("36.10"), dec("36.20")]);
 
 	let bounded = rates_repo::history_range(
-			&pool, providers_id, usd, Some(at("2026-05-05T00:00:00Z")), None,
+			&pool, providers_id, usd, TradeSide::Mid, Some(at("2026-05-05T00:00:00Z")), None,
 		)
 		.await
 		.unwrap();
@@ -64,7 +64,7 @@ async fn insert_rate_is_idempotent_and_history_is_chronological(pool: PgPool) {
 async fn current_rate_compares_against_previous_publication(pool: PgPool) {
 	let (providers_id, usd) = ids(&pool, BCV, "USD").await;
 
-	assert!(rate_service::current_rate(&pool, providers_id, usd).await.unwrap().is_none());
+	assert!(rate_service::current_rate(&pool, providers_id, usd, TradeSide::Mid).await.unwrap().is_none());
 
 	let rates = vec![
 		raw_rate("USD", "36.1830", at("2026-05-04T20:00:00Z")),
@@ -72,7 +72,7 @@ async fn current_rate_compares_against_previous_publication(pool: PgPool) {
 	];
 	assert_eq!(rate_service::persist_raw_rates(&pool, providers_id, &rates).await.unwrap(), 2);
 
-	let current = rate_service::current_rate(&pool, providers_id, usd).await.unwrap().unwrap();
+	let current = rate_service::current_rate(&pool, providers_id, usd, TradeSide::Mid).await.unwrap().unwrap();
 	assert_eq!(current.latest.rate, dec("36.4250"));
 
 	let response = current.to_response("BCV", "VES", "USD");
@@ -93,7 +93,7 @@ async fn persist_raw_rates_applies_provider_validity_rule(pool: PgPool) {
 	let rates = vec![raw_rate("USD", "36.42", at("2026-05-04T20:00:00Z"))];
 	rate_service::persist_raw_rates(&pool, providers_id, &rates).await.unwrap();
 
-	let row = rates_repo::latest_rate(&pool, providers_id, usd).await.unwrap().unwrap();
+	let row = rates_repo::latest_rate(&pool, providers_id, usd, TradeSide::Mid).await.unwrap().unwrap();
 	assert_eq!(row.published_at, at("2026-05-04T20:00:00Z"));
 	assert_eq!(row.valid_from, at("2026-05-05T12:00:00Z"));
 }
@@ -431,4 +431,135 @@ async fn country_listing_and_route_catalog_follow_the_registry(pool: PgPool) {
 	let routes: Vec<&str> = info["available_routes"].as_array().unwrap().iter().map(|route| route.as_str().unwrap()).collect();
 	assert!(routes.contains(&"/v1/ar"));
 	assert!(routes.contains(&"/v1/ar/bcra/usd"));
+}
+
+
+
+// =====================================================================
+// Binance P2P + Dólar Promedio (Task 1.4)
+// =====================================================================
+
+const BINANCE: &str = "ve_binance_p2p";
+const BINANCE_BUY: &str = include_str!("../../tests/fixtures/ve/binance_p2p/search_buy.json");
+
+async fn binance_against_mock() -> std::sync::Arc<dyn crate::providers::ExchangeProvider> {
+	let (url, _) = crate::providers::mock_http::serve(StatusCode::OK, BINANCE_BUY, vec![]).await;
+	std::sync::Arc::new(crate::providers::ve::binance_p2p::BinanceP2pProvider::with_endpoint(url, "10000"))
+}
+
+fn binance_registry_extras() -> Vec<std::sync::Arc<dyn crate::providers::ExchangeProvider>> {
+	vec![std::sync::Arc::new(crate::providers::ve::dolar_promedio::DolarPromedioProvider)]
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn trade_side_keeps_dedup_and_allows_both_sides(pool: PgPool) {
+	let (bcv_id, usd) = ids(&pool, BCV, "USD").await;
+	let (_, ves) = ids(&pool, BCV, "VES").await;
+	let at_ = at("2026-05-04T20:00:00Z");
+
+	// Existing providers (implicit `mid`) still deduplicate.
+	let mid = rates_repo::InsertRate::new(bcv_id, usd, ves, dec("36.10"), at_);
+	assert!(rates_repo::insert_rate(&pool, mid.clone()).await.unwrap().is_some());
+	assert!(rates_repo::insert_rate(&pool, mid).await.unwrap().is_none());
+
+	// Same instant, both sides of a book: two rows, each deduplicated.
+	let (binance_id, usdt) = ids(&pool, BINANCE, "USDT").await;
+	for side in [TradeSide::Buy, TradeSide::Sell, TradeSide::Buy] {
+		rates_repo::insert_rate(
+			&pool,
+			rates_repo::InsertRate::new(binance_id, usdt, ves, dec("977"), at_).with_trade_side(side),
+		)
+		.await
+		.unwrap();
+	}
+	let sides: Vec<String> = sqlx::query_scalar(
+		"SELECT trade_side::TEXT FROM rates WHERE providers_id = $1 ORDER BY trade_side",
+	)
+	.bind(binance_id)
+	.fetch_all(&pool)
+	.await
+	.unwrap();
+	assert_eq!(sides, vec!["buy".to_string(), "sell".to_string()]);
+
+	// USDT (4 chars) fits after the `currencies.code` widening.
+	let code: String = sqlx::query_scalar("SELECT code::TEXT FROM currencies WHERE code = 'USDT'")
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+	assert_eq!(code, "USDT");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn binance_scheduled_fetch_serves_both_sides_without_live_calls(pool: PgPool) {
+	let mut providers = vec![binance_against_mock().await];
+	providers.extend(binance_registry_extras());
+	let state = state_with(pool.clone(), providers);
+
+	// Before any scheduled fetch the API never calls Binance itself.
+	let (status, _) = get_json(state.clone(), "/v1/ve/binance/usdt").await;
+	assert_eq!(status, StatusCode::BAD_GATEWAY);
+
+	assert!(matches!(run_fetch_with_retry(&state, BINANCE).await, FetchRunOutcome::Success { rates_inserted: 2 }));
+
+	let (status, buy) = get_json(state.clone(), "/v1/ve/binance/usdt").await;
+	assert_eq!(status, StatusCode::OK, "{buy}");
+	assert_eq!(buy["source"], "Binance P2P");
+	assert_eq!(buy["trade_side"], "buy");
+	assert_eq!(dec_field(&buy["rate"]), dec("977.76805"));
+	assert_eq!(dec_field(&buy["median_rate"]), dec("977.945"));
+	assert_eq!(buy["sample_size"], 20);
+
+	let (status, sell) = get_json(state.clone(), "/v1/ve/binance/usdt?trade_side=sell").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(sell["trade_side"], "sell");
+
+	let (status, _) = get_json(state.clone(), "/v1/ve/binance/usdt?trade_side=mid").await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "Binance has no mid side");
+
+	let (status, history) = get_json(state.clone(), "/v1/ve/binance/usdt/history?trade_side=sell").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(history["meta"]["total"], 1);
+
+	// BCV keeps its payload shape: no book-side fields.
+	let (_, bcv_error) = get_json(state, "/v1/ve/bcv/usd?trade_side=buy").await;
+	assert!(bcv_error["type"].as_str().unwrap().ends_with("invalid-query"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn dolar_promedio_needs_both_inputs_and_is_auditable(pool: PgPool) {
+	let mut providers = vec![
+		binance_against_mock().await,
+		ScriptedProvider::new(BCV, vec![Ok(bcv_publication("870", at("2026-10-02T04:00:00Z")))]) as std::sync::Arc<dyn crate::providers::ExchangeProvider>,
+	];
+	providers.extend(binance_registry_extras());
+	let state = state_with(pool.clone(), providers);
+
+	// Only BCV → no average is published.
+	run_fetch_with_retry(&state, BCV).await;
+	let count: i64 = sqlx::query_scalar(
+		"SELECT COUNT(*) FROM rates r JOIN providers p USING (providers_id) WHERE p.code = 've_dolar_promedio'",
+	)
+	.fetch_one(&pool)
+	.await
+	.unwrap();
+	assert_eq!(count, 0);
+
+	// Binance publishes → (870 + 977.76805) / 2.
+	run_fetch_with_retry(&state, BINANCE).await;
+	let (status, body) = get_json(state.clone(), "/v1/ve/promedio/usd").await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(dec_field(&body["rate"]), dec("923.884025"));
+	let sources = body["contributing_sources"]["sources"].as_array().unwrap();
+	assert_eq!(body["contributing_sources"]["formula"], "arithmetic_mean");
+	assert_eq!(sources.len(), 2);
+	assert_eq!(sources[0]["provider_code"], "ve_bcv");
+	assert_eq!(sources[1]["provider_code"], "ve_binance_p2p");
+	assert_eq!(sources[1]["trade_side"], "buy");
+	assert!(sources.iter().all(|source| source["rates_id"].is_i64()));
+
+	// Recomputing with the same inputs is a no-op.
+	assert_eq!(rate_service::compute_dolar_promedio(&pool, chrono::Utc::now()).await.unwrap(), None);
 }
