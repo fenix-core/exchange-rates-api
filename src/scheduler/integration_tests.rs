@@ -30,7 +30,10 @@ impl ExchangeProvider for StableProvider {
 	fn metadata(&self) -> ProviderMetadata {
 		ProviderMetadata {
 			code:          BCV.to_string(),
+			slug:          "bcv".to_string(),
+			display_name:  "BCV".to_string(),
 			name:          "Stable test provider".to_string(),
+			description:   "test".to_string(),
 			country_code:  "VE".to_string(),
 			kind:          ProviderKind::CentralBank,
 			base_currency: "VES".to_string(),

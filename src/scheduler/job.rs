@@ -489,8 +489,9 @@ async fn run_attempts(
 // Helpers
 // =====================================================================
 
-/// Build the [`FetchContext`] for the next attempt.
-fn build_fetch_context(previous_hashes: HashMap<CurrencyCode, String>) -> FetchContext {
+/// Build the [`FetchContext`] for a fetch attempt (scheduler retries and
+/// live HTTP fallbacks share timeout + user agent).
+pub fn build_fetch_context(previous_hashes: HashMap<CurrencyCode, String>) -> FetchContext {
 	FetchContext {
 		now:              Utc::now(),
 		previous_hashes,

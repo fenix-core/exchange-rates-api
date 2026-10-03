@@ -29,7 +29,7 @@ pub async fn api_info_handler(State(state): State<AppState>) -> Json<ApiInfoResp
 		}
 	};
 
-	let available_routes: Vec<String> = state.get_api_routes_from_sources();
+	let available_routes: Vec<String> = state.get_api_routes();
 
 	let now: DateTime<Utc> = Utc::now();
 	let timestamp: String = now.to_rfc3339();

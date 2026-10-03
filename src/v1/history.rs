@@ -31,6 +31,7 @@ use crate::app_state::AppState;
 use crate::error::AppError;
 use crate::repository::rates_repo::{self, Granularity, HistoryQuery, RateRow};
 use crate::repository::{currencies_repo, providers_repo};
+use crate::v1::rates::resolve_provider;
 
 const DEFAULT_LIMIT: i64 = 100;
 const MAX_LIMIT: i64 = 1000;
@@ -79,12 +80,6 @@ pub struct HistoryResponse {
 	pub meta: HistoryMeta,
 }
 
-/// Map the public path segments to the internal provider `code`
-/// (`/v1/ve/bcv` → `ve_bcv`).
-pub fn provider_code(country: &str, provider: &str) -> String {
-	format!("{}_{}", country.to_lowercase(), provider.to_lowercase())
-}
-
 pub async fn get_rate_history_handler(
 	State(state): State<AppState>,
 	Path((country, provider, currency)): Path<(String, String, String)>,
@@ -97,15 +92,14 @@ pub async fn get_rate_history_handler(
 		.as_ref()
 		.ok_or_else(|| AppError::Upstream("history requires persistence, which is not configured".to_string()))?;
 
-	let code = provider_code(&country, &provider);
-	let summary = providers_repo::find_summary_by_code(pool, &code)
+	let resolved = resolve_provider(&state, &country, &provider).await?;
+	let summary = providers_repo::find_summary_by_code(pool, &resolved.code)
 		.await?
-		.ok_or_else(|| AppError::NotFound(format!("provider `{country}/{provider}` not found")))?;
+		.ok_or_else(|| AppError::NotFound(format!("provider `{country}/{provider}` has no stored history")))?;
 
 	let currency = currency.to_uppercase();
-	let published = currencies_repo::list_codes_for_provider(pool, summary.providers_id).await?;
-	if !published.contains(&currency) {
-		return Err(AppError::NotFound(format!("currency `{currency}` not published by `{code}`")));
+	if !resolved.currencies.contains(&currency) {
+		return Err(AppError::NotFound(format!("currency `{currency}` not published by `{}`", resolved.code)));
 	}
 	let currencies_id = currencies_repo::find_id_by_code(pool, &currency)
 		.await?
@@ -283,10 +277,5 @@ mod tests {
 		] {
 			assert!(HistoryFilters::from_params(&params(&pairs), caracas()).is_err(), "{pairs:?}");
 		}
-	}
-
-	#[test]
-	fn provider_code_from_path() {
-		assert_eq!(provider_code("VE", "BCV"), "ve_bcv");
 	}
 }

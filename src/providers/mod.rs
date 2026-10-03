@@ -10,6 +10,12 @@ use rust_decimal::Decimal;
 use thiserror::Error;
 use tokio::io::AsyncRead;
 
+pub mod ar;
+pub mod co;
+pub mod http;
+#[cfg(test)]
+pub(crate) mod mock_http;
+pub mod mx;
 pub mod validity;
 pub mod ve;
 
@@ -44,6 +50,10 @@ pub enum ProviderError {
 
 	#[error("invalid bulk file format: {0}")]
 	InvalidBulkFormat(String),
+
+	/// Required configuration (e.g. an API token) is missing.
+	#[error("provider not configured: {0}")]
+	NotConfigured(String),
 }
 
 
@@ -80,7 +90,14 @@ impl ProviderKind {
 pub struct ProviderMetadata {
 	/// Canonical code, e.g. `"ve_bcv"`. Format: `{country_code_lower}_{short_name}`.
 	pub code: String,
+	/// Public path segment: `/v1/{country}/{slug}/…` (`bcv`, `bcra`).
+	/// Usually the code without the country prefix.
+	pub slug: String,
+	/// Short display name used as `source` in responses (`BCV`, `BCRA`).
+	pub display_name: String,
 	pub name: String,
+	/// One-line description for the `/v1/{country}` listing.
+	pub description: String,
 	/// ISO 3166-1 alpha-2 country code (e.g. `"VE"`, `"AR"`). Matches `countries.code`.
 	pub country_code: String,
 	pub kind: ProviderKind,
@@ -136,6 +153,31 @@ pub struct RawRate {
 /// that matches a scraped one hashes identically (and the upsert is a no-op).
 pub fn rate_source_hash(currency: &str, rate: Decimal, published_at: DateTime<Utc>) -> String {
 	format!("{currency}|{rate}|{}", published_at.to_rfc3339())
+}
+
+/// `true` when, for every currency, the newest fetched rate hashes the same
+/// as the newest stored one — the provider should answer `NoChange`.
+/// Providers that return a window of recent publications (BCRA, Banrep,
+/// Banxico) compare only the latest per currency. First run (no stored
+/// hashes) is always a change.
+pub fn latest_rates_unchanged(rates: &[RawRate], previous_hashes: &HashMap<CurrencyCode, String>) -> bool {
+	if rates.is_empty() || previous_hashes.is_empty() {
+		return false;
+	}
+	let mut latest: HashMap<&str, &RawRate> = HashMap::new();
+	for rate in rates {
+		latest
+			.entry(rate.currency.as_str())
+			.and_modify(|current| {
+				if rate.published_at > current.published_at {
+					*current = rate;
+				}
+			})
+			.or_insert(rate);
+	}
+	latest
+		.values()
+		.all(|rate| previous_hashes.get(&rate.currency) == Some(&rate.source_hash))
 }
 
 /// Input variants for bulk historical imports. See spec 08-importer.
@@ -208,6 +250,13 @@ pub trait ExchangeProvider: Send + Sync {
 	fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow {
 		ValidityWindow::immediate(published_at)
 	}
+
+	/// Whether an HTTP request that misses cache and DB may call the
+	/// upstream directly. Sources with tight rate limits (Binance P2P)
+	/// return `false` so only the scheduler ever touches them.
+	fn allow_live_fetch(&self) -> bool {
+		true
+	}
 }
 
 
@@ -250,6 +299,24 @@ impl ProviderRegistry {
 
 	pub fn get(&self, code: &str) -> Option<Arc<dyn ExchangeProvider>> {
 		self.inner.get(code).cloned()
+	}
+
+	/// Resolve the public route pair `/v1/{country}/{slug}` (case-insensitive).
+	pub fn find_by_route(&self, country: &str, slug: &str) -> Option<Arc<dyn ExchangeProvider>> {
+		self.inner
+			.values()
+			.find(|provider| {
+				let metadata = provider.metadata();
+				metadata.country_code.eq_ignore_ascii_case(country) && metadata.slug.eq_ignore_ascii_case(slug)
+			})
+			.cloned()
+	}
+
+	/// Metadata of every registered provider, sorted by code.
+	pub fn list_metadata(&self) -> Vec<ProviderMetadata> {
+		let mut metadata: Vec<ProviderMetadata> = self.inner.values().map(|provider| provider.metadata()).collect();
+		metadata.sort_by(|left, right| left.code.cmp(&right.code));
+		metadata
 	}
 
 	pub fn contains(&self, code: &str) -> bool {

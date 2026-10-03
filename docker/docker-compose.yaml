@@ -53,6 +53,8 @@ services:
       SCHEDULER_LOCK_TTL_S: ${REST_API_SCHEDULER_LOCK_TTL_S:-300}
       # Admin API (bulk imports). Empty token = `/admin/*` not mounted.
       ADMIN_API_TOKEN: ${REST_API_ADMIN_API_TOKEN:-}
+      # Banxico SIE token (free registration). Empty = MX provider disabled.
+      BANXICO_TOKEN: ${REST_API_BANXICO_TOKEN:-}
       RUST_LOG: ${REST_API_RUST_LOG}
       TZ: ${TIME_ZONE}
     ports:

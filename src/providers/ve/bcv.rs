@@ -3,14 +3,14 @@ use std::str::FromStr;
 
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, NaiveDate, TimeZone, Utc};
-use reqwest::{Client, StatusCode};
+use reqwest::Client;
 use rust_decimal::Decimal;
 use scraper::{Html, Selector};
 use serde_json::json;
 use tracing::{error, info, warn};
 
 use crate::providers::{
-	BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind,
+	http, BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind,
 	ProviderMetadata, RawRate, ScheduleHint,
 };
 
@@ -78,7 +78,10 @@ impl ExchangeProvider for BcvProvider {
 	fn metadata(&self) -> ProviderMetadata {
 		ProviderMetadata {
 			code: CODE.to_string(),
+			slug: "bcv".to_string(),
+			display_name: "BCV".to_string(),
 			name: NAME.to_string(),
+			description: "Official exchange rates from the Central Bank of Venezuela.".to_string(),
 			country_code: COUNTRY_CODE.to_string(),
 			kind: ProviderKind::CentralBank,
 			base_currency: BASE_CURRENCY.to_string(),
@@ -111,24 +114,8 @@ impl ExchangeProvider for BcvProvider {
 			.send()
 			.await?;
 
-		let status = response.status();
-		if !status.is_success() {
-			return Err(ProviderError::SchemaChanged(format!(
-				"BCV returned HTTP {}",
-				status.as_u16()
-			)));
-		}
-
-		// Retry-After surfaces explicitly so the scheduler can honour it.
-		if status == StatusCode::TOO_MANY_REQUESTS {
-			let retry_after_s = response
-				.headers()
-				.get(reqwest::header::RETRY_AFTER)
-				.and_then(|value| value.to_str().ok())
-				.and_then(|value| value.parse::<u64>().ok())
-				.unwrap_or(60);
-			return Err(ProviderError::RateLimited { retry_after_s });
-		}
+		// 429 → RateLimited (Retry-After honoured), other non-2xx → SchemaChanged.
+		http::check_status(response.status(), response.headers())?;
 
 		let body = response.text().await?;
 		let document = Html::parse_document(&body);

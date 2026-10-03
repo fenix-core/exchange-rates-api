@@ -33,7 +33,12 @@ async fn bcv_id(pool: &PgPool) -> i64 {
 
 /// Create the `bulk_imports` row and build the job like the handler does.
 async fn job(pool: &PgPool, path: &str, format: ImportFormat, dry_run: bool) -> ImportJob {
-	let providers_id = bcv_id(pool).await;
+	job_for(pool, BCV, path, format, dry_run).await
+}
+
+async fn job_for(pool: &PgPool, provider: &str, path: &str, format: ImportFormat, dry_run: bool) -> ImportJob {
+	let summary = providers_repo::find_summary_by_code(pool, provider).await.unwrap().unwrap();
+	let providers_id = summary.providers_id;
 	let native = if format == ImportFormat::Native {
 		Some(prepare_native(pool, providers_id, None, path.as_ref()).await.unwrap().0)
 	} else {
@@ -55,7 +60,7 @@ async fn job(pool: &PgPool, path: &str, format: ImportFormat, dry_run: bool) -> 
 	ImportJob {
 		bulk_imports_id,
 		providers_id,
-		timezone: "America/Caracas".parse::<Tz>().unwrap(),
+		timezone: summary.timezone.parse::<Tz>().unwrap(),
 		format,
 		delimiter: format.delimiter(None),
 		native,
@@ -65,10 +70,17 @@ async fn job(pool: &PgPool, path: &str, format: ImportFormat, dry_run: bool) -> 
 }
 
 async fn stored_rate(pool: &PgPool, currency: &str, published_at: &str) -> Option<Decimal> {
+	stored_rate_for(pool, BCV, currency, published_at).await
+}
+
+async fn stored_rate_for(pool: &PgPool, provider: &str, currency: &str, published_at: &str) -> Option<Decimal> {
 	sqlx::query_scalar(
-		"SELECT r.rate FROM rates r JOIN currencies c USING (currencies_id)
-		 WHERE c.code = $1 AND r.published_at = $2::TIMESTAMPTZ",
+		"SELECT r.rate FROM rates r
+		 JOIN currencies c USING (currencies_id)
+		 JOIN providers p USING (providers_id)
+		 WHERE p.code = $1 AND c.code = $2 AND r.published_at = $3::TIMESTAMPTZ",
 	)
+	.bind(provider)
 	.bind(currency)
 	.bind(published_at)
 	.fetch_optional(pool)
@@ -403,4 +415,42 @@ async fn admin_dispatcher_rejects_bad_uploads(pool: PgPool) {
 
 	let (status, _, response) = send(state, get_request("/admin/imports/abc", Some(ADMIN_TOKEN))).await;
 	expect(status, &response, "not-found", StatusCode::NOT_FOUND);
+}
+
+
+
+// =====================================================================
+// Other providers' native formats (Task 1.3)
+// =====================================================================
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn bcra_com3500_imports_and_lines_up_with_the_live_provider(pool: PgPool) {
+	let path = "tests/fixtures/ar/bcra/historical/v1/com3500.xls";
+	let summary = run_import(&pool, job_for(&pool, "ar_bcra", path, ImportFormat::Native, false).await).await;
+	assert_eq!(summary.progress, "completed", "{:?}", summary.errors);
+	assert_eq!(summary.rates_written, 15);
+	assert_eq!(stored_rate_for(&pool, "ar_bcra", "USD", "2026-10-02T03:00:00Z").await, Some(dec("1523.0868")));
+
+	// A live fetch of the same days is a no-op: same series, same
+	// `published_at`, same hash.
+	let live = r#"{"results":[{"idVariable":5,"detalle":[{"fecha":"2026-10-02","valor":1523.08680000000}]}]}"#;
+	let (url, _) = crate::providers::mock_http::serve(StatusCode::OK, live, vec![]).await;
+	let provider = crate::providers::ar::bcra::BcraProvider::with_endpoint(url);
+	let fetched = crate::providers::ExchangeProvider::fetch(&provider, &crate::scheduler::job::build_fetch_context(Default::default()))
+		.await
+		.unwrap();
+	let providers_id = providers_repo::find_id_by_code(&pool, "ar_bcra").await.unwrap().unwrap();
+	assert_eq!(crate::services::rate_service::persist_raw_rates(&pool, providers_id, &fetched).await.unwrap(), 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn banrep_trm_csv_export_imports(pool: PgPool) {
+	let path = "tests/fixtures/co/banrep/historical/v1/trm.csv";
+	let summary = run_import(&pool, job_for(&pool, "co_banrep", path, ImportFormat::Native, false).await).await;
+	assert_eq!(summary.progress, "completed", "{:?}", summary.errors);
+	assert_eq!(summary.rates_written, 12);
+	// Weekend TRM, valid from Saturday midnight Bogotá.
+	assert_eq!(stored_rate_for(&pool, "co_banrep", "USD", "2026-10-03T05:00:00Z").await, Some(dec("3273.49")));
 }

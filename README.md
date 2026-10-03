@@ -64,6 +64,7 @@ Loaded from `.env`. Minimum required to run locally:
 | `SCHEDULER_RELOAD_INTERVAL_S` | `300` | Reload-loop interval (seconds) used by the future job refresh task. Must be a positive integer; non-positive or unparseable values fall back to the default. |
 | `SCHEDULER_LOCK_TTL_S` | `300` | TTL (seconds) of the per-provider fetch lock `lock:fetch:{providers_id}` taken on the cache before each scheduled fetch, so only one replica fetches per tick. |
 | `ADMIN_API_TOKEN` | *(empty)* | Bearer token (≥ 32 chars) for `/admin/*` (bulk imports). Empty or shorter → admin routes are not mounted. Interim until users/API keys (Fase 4). |
+| `BANXICO_TOKEN` | *(empty)* | Banxico SIE API token ([free registration](https://www.banxico.org.mx/SieAPIRest/service/v1/token)). Empty → the MX/Banxico provider is not registered. |
 | `IMPORT_SPOOL_DIR` | *system temp*`/exchange-rates-imports` | Directory where bulk-import uploads are spooled while the background job runs. |
 
 If `DB_URL` is empty AND the discrete parts can't form a connection, the API runs without persistence (legacy MVP mode — scrapes BCV on every request).
@@ -191,14 +192,14 @@ docker compose --profile cache up -d           # rest-api + redis + redis-comman
 docker compose --profile database --profile cache up -d   # everything
 ```
 
-## Available endpoints (current MVP)
+## Available endpoints
 
 ```
 GET /                                  → "Currency Rates API RESTful"
 GET /v1                                → API metadata + route catalog
-GET /v1/ve                             → Available exchange rate sources for Venezuela
-GET /v1/ve/bcv                         → All BCV rates (USD, EUR, CNY, RUB, TRY)
-GET /v1/ve/bcv/{currency}              → Single rate (currency case-insensitive)
+GET /v1/{country}                      → Providers available for a country (ve, ar, co, mx)
+GET /v1/{country}/{provider}           → All current rates of a provider (/v1/ve/bcv, /v1/ar/bcra, /v1/co/banrep, /v1/mx/banxico)
+GET /v1/{country}/{provider}/{currency}→ Single rate (case-insensitive)
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Stored history (raw|daily|weekly|monthly)
 
