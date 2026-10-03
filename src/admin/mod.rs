@@ -12,6 +12,7 @@
 
 pub mod imports;
 pub mod notifications;
+pub mod providers;
 
 use std::env;
 use std::sync::Arc;
@@ -65,6 +66,10 @@ pub fn router(token: Arc<str>) -> Router<AppState> {
 			get(notifications::get_provider_policy)
 				.put(notifications::put_provider_policy)
 				.delete(notifications::delete_provider_policy),
+		)
+		.route(
+			"/admin/providers/{code}/affects-average",
+			get(providers::get_affects_average).put(providers::put_affects_average),
 		)
 		.route("/admin/webhooks", get(notifications::list_webhooks).post(notifications::create_webhook))
 		.route("/admin/webhooks/{id}", get(notifications::get_webhook).delete(notifications::delete_webhook))

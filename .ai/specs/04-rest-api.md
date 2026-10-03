@@ -294,6 +294,10 @@ Cada tasa trae ambas fechas:
 
 Las respuestas de tasas, histórico y feriados llevan `ETag` (débil) y `Cache-Control: public, max-age=N`. Con `If-None-Match` igual al `ETag` la API responde `304 Not Modified` sin cuerpo. En tasas, `max-age` = 60 s acotado al próximo cambio de vigencia (`next_valid_from` / `valid_from` futuro). Es el canal base para clientes que solo pueden hacer polling (plugins PHP, ERPs on-premise).
 
+### Promedio (`?promedio=true`, alias `/average`) — implementado 2026-10-03
+
+`?promedio=true` (o `avg=true` / `average=true`) en `GET /v1/{country}/{provider}[/{currency}]` agrega el promedio del país (proveedores con `affects_average`, spec 15): filas `{MONEDA}_AVERAGE` en el listado, objeto `average` en una tasa individual. `/v1/ve/average` es alias de `/v1/ve/promedio`.
+
 ### Feriados
 
 `GET /v1/{country}/holidays?year=YYYY` (default: año actual) → `{"data": [{"date": "2026-01-01", "name": "Año Nuevo"}], "meta": {"country": "VE", "year": 2026, "total": 12}}`. País desconocido → 404; país sin feriados cargados → 200 con lista vacía.

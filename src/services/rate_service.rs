@@ -480,18 +480,21 @@ pub async fn persist_rates(
 // Aggregators
 // =====================================================================
 
-/// `ve_dolar_promedio` = arithmetic mean of these inputs (spec 15 §5).
+/// `ve_dolar_promedio`: arithmetic mean, per currency, of the rates in force
+/// of every provider of its country that counts toward the average
+/// (`providers.affects_average`, default true; aggregators never count).
+/// A pair contributes to `provider_currencies.average_currencies_id`
+/// (Binance's USDT → USD). Spec 15 §5 + average-membership migration.
 pub const DOLAR_PROMEDIO: &str = "ve_dolar_promedio";
-const DOLAR_PROMEDIO_INPUTS: [(&str, &str, TradeSide); 2] = [
-	("ve_bcv", "USD", TradeSide::Mid),
-	("ve_binance_p2p", "USDT", TradeSide::Buy),
-];
 
-/// Recompute aggregates that depend on `provider_code` after it persisted
-/// new rates, and drop their cached payloads. Best-effort: failures are
-/// logged, never propagated to the caller's fetch.
+/// An average needs at least two sources — never published from one side.
+const MIN_AVERAGE_INPUTS: usize = 2;
+
+/// Recompute aggregates after `provider_code` persisted new rates (or its
+/// average membership changed), and drop their cached payloads.
+/// Best-effort: failures are logged, never propagated to the caller.
 pub async fn refresh_aggregates(state: &AppState, provider_code: &str) {
-	if !DOLAR_PROMEDIO_INPUTS.iter().any(|(code, _, _)| *code == provider_code) {
+	if provider_code == DOLAR_PROMEDIO {
 		return;
 	}
 	let Some(pool) = state.pool.as_ref() else {
@@ -507,41 +510,56 @@ pub async fn refresh_aggregates(state: &AppState, provider_code: &str) {
 	}
 }
 
-/// `(BCV USD + Binance USDT buy) / 2`, using the rates in force at `now`.
-/// Returns the new `rates_id`, or `None` when an input is missing (never
-/// published with one side only) or the latest stored average already uses
-/// the same input rows.
+/// Recompute the average of every currency `ve_dolar_promedio` publishes,
+/// from the rates in force at `now`. Returns the last new `rates_id`, or
+/// `None` when nothing changed (same input rows as the stored average) or
+/// fewer than [`MIN_AVERAGE_INPUTS`] sources have a rate.
 ///
-/// `published_at` = the newest input, capped at `now`: BCV's "fecha valor"
-/// can be days ahead, and pinning the average there would freeze it until
-/// that date while Binance keeps moving.
+/// Each source contributes its `mid` rate, or `buy` for order books (the
+/// reference side, spec 15 §3). `published_at` = `now`, the moment the
+/// average is computed: it only runs when its inputs changed (source hash),
+/// and dating it after the newest input would collide with the previous
+/// average whenever the composition changes but the newest input does not.
 pub async fn compute_dolar_promedio(pool: &PgPool, now: DateTime<Utc>) -> Result<Option<i64>, sqlx::Error> {
 	let Some(target_id) = providers_repo::find_id_by_code(pool, DOLAR_PROMEDIO).await? else {
-		return Ok(None);
-	};
-	let Some(usd_id) = currencies_repo::find_id_by_code(pool, "USD").await? else {
 		return Ok(None);
 	};
 	let Some(base_id) = providers_repo::find_base_currencies_id_by_id(pool, target_id).await? else {
 		return Ok(None);
 	};
 
-	let mut inputs = Vec::with_capacity(DOLAR_PROMEDIO_INPUTS.len());
-	for (code, currency, side) in DOLAR_PROMEDIO_INPUTS {
-		let (Some(providers_id), Some(currencies_id)) = (
-			providers_repo::find_id_by_code(pool, code).await?,
-			currencies_repo::find_id_by_code(pool, currency).await?,
-		) else {
-			return Ok(None);
+	let mut last_inserted = None;
+	for currency in currencies_repo::list_codes_for_provider(pool, target_id).await? {
+		let Some(currencies_id) = currencies_repo::find_id_by_code(pool, &currency).await? else {
+			continue;
 		};
+		if let Some(rates_id) = compute_average_for(pool, target_id, base_id, currencies_id, now).await? {
+			last_inserted = Some(rates_id);
+		}
+	}
+	Ok(last_inserted)
+}
+
+async fn compute_average_for(
+	pool:          &PgPool,
+	target_id:     i64,
+	base_id:       i64,
+	currencies_id: i64,
+	now:           DateTime<Utc>,
+) -> Result<Option<i64>, sqlx::Error> {
+	let mut inputs = Vec::new();
+	for input in providers_repo::list_average_inputs(pool, target_id, currencies_id).await? {
 		// The rate in force, not one published ahead (BCV's Monday rate is
-		// out on Friday): the average must reflect what applies now. Binance
-		// ticks every 30 min, so the average picks up a new BCV rate within
-		// half an hour of it taking effect.
-		let Some(row) = rates_repo::valid_at(pool, providers_id, currencies_id, side, now).await? else {
-			return Ok(None);
-		};
-		inputs.push((code, side, row));
+		// out on Friday): the average must reflect what applies now.
+		for side in [TradeSide::Mid, TradeSide::Buy] {
+			if let Some(row) = rates_repo::valid_at(pool, input.providers_id, input.currencies_id, side, now).await? {
+				inputs.push((input.code.clone(), side, row));
+				break;
+			}
+		}
+	}
+	if inputs.len() < MIN_AVERAGE_INPUTS {
+		return Ok(None);
 	}
 
 	let source_hash = inputs
@@ -555,7 +573,7 @@ pub async fn compute_dolar_promedio(pool: &PgPool, now: DateTime<Utc>) -> Result
 		 ORDER BY published_at DESC LIMIT 1",
 	)
 	.bind(target_id)
-	.bind(usd_id)
+	.bind(currencies_id)
 	.fetch_optional(pool)
 	.await?
 	.flatten();
@@ -565,12 +583,7 @@ pub async fn compute_dolar_promedio(pool: &PgPool, now: DateTime<Utc>) -> Result
 
 	let sum: Decimal = inputs.iter().map(|(_, _, row)| row.rate).sum();
 	let rate = sum / Decimal::from(inputs.len() as u32);
-	let published_at = inputs
-		.iter()
-		.map(|(_, _, row)| row.published_at)
-		.max()
-		.unwrap_or(now)
-		.min(now);
+	let published_at = now;
 	let contributing_sources = serde_json::json!({
 		"formula": "arithmetic_mean",
 		"sources": inputs.iter().map(|(code, side, row)| serde_json::json!({
@@ -582,7 +595,7 @@ pub async fn compute_dolar_promedio(pool: &PgPool, now: DateTime<Utc>) -> Result
 		})).collect::<Vec<_>>(),
 	});
 
-	let mut insert = rates_repo::InsertRate::new(target_id, usd_id, base_id, rate, published_at)
+	let mut insert = rates_repo::InsertRate::new(target_id, currencies_id, base_id, rate, published_at)
 		.with_source_hash(source_hash)
 		.with_contributing_sources(contributing_sources);
 	if let Some(inverted) = invert(rate) {

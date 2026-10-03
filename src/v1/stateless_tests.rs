@@ -83,3 +83,14 @@ async fn average_needs_two_sources() {
 	assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
 	assert!(body["detail"].as_str().unwrap().contains("at least 2 sources"));
 }
+
+#[tokio::test]
+async fn average_parameter_and_alias_work_without_persistence() {
+	let state = stateless(vec![bcv_once(), binance(StatusCode::OK).await, Arc::new(DolarPromedioProvider)]);
+	let (status, usd) = get_json(state.clone(), "/v1/ve/bcv/usd?promedio=true").await;
+	assert_eq!(status, StatusCode::OK, "{usd}");
+	assert_eq!(decimal(&usd["average"]["rate"]), dec("922.164625"));
+	let (status, alias) = get_json(state, "/v1/ve/average/usd").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(decimal(&alias["rate"]), dec("922.164625"));
+}

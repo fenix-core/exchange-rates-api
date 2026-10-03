@@ -320,6 +320,12 @@ pub trait ExchangeProvider: Send + Sync {
 		None
 	}
 
+	/// Extra public route segments that resolve to this provider
+	/// (`/v1/ve/average` → Dólar Promedio, same as `/v1/ve/promedio`).
+	fn route_aliases(&self) -> Vec<String> {
+		Vec::new()
+	}
+
 	/// Currency a pair of this provider counts as in the country average
 	/// (Binance's `USDT` is the parallel-dollar reference → `USD`). Used to
 	/// compute the average live when there is no persistence.
@@ -376,7 +382,9 @@ impl ProviderRegistry {
 			.values()
 			.find(|provider| {
 				let metadata = provider.metadata();
-				metadata.country_code.eq_ignore_ascii_case(country) && metadata.slug.eq_ignore_ascii_case(slug)
+				metadata.country_code.eq_ignore_ascii_case(country)
+					&& (metadata.slug.eq_ignore_ascii_case(slug)
+						|| provider.route_aliases().iter().any(|alias| alias.eq_ignore_ascii_case(slug)))
 			})
 			.cloned()
 	}

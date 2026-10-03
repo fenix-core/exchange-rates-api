@@ -65,6 +65,10 @@ pub struct RateResponse {
 	pub valid_until: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub next_valid_from: Option<String>,
+	// `?promedio=true` (or `avg` / `average`) on a single-rate route: the
+	// country average for this currency.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub average: Option<Box<RateResponse>>,
 	// Aggregators (Dólar Promedio): the input rates, for auditability.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub contributing_sources: Option<serde_json::Value>,
@@ -93,6 +97,7 @@ impl Default for RateResponse {
 			valid_from: None,
 			valid_until: None,
 			next_valid_from: None,
+			average: None,
 			contributing_sources: None,
 		}
 	}

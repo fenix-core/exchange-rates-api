@@ -366,3 +366,12 @@ La licencia del proyecto lo impide. Bajo **BUSL-1.1** ([ADR 0012](../decisions/0
 - **Sin fetch en vivo**: el provider declara `allow_live_fetch = false`; sin datos en DB la API responde 502 en vez de llamar a Binance. Cache TTL = 30 min (`cache_ttl_hint`); el scheduler invalida la cache al publicar.
 - **Dólar Promedio**: `rate_service::refresh_aggregates` lo recalcula cuando BCV o Binance persisten filas nuevas (scheduler o fetch en vivo del BCV). Usa la última tasa de cada fuente; `source_hash` = `rates_id` de ambas, así que recalcular con las mismas entradas es no-op. `published_at` = la entrada más reciente **acotada a `now`**: la "fecha valor" del BCV puede estar días adelante y anclar el promedio ahí lo congelaría todo el fin de semana mientras Binance se mueve. Ruta: `/v1/ve/promedio/usd` (entrada de registry `DolarPromedioProvider`, nunca programada ni fetcheada).
 
+## Promedio por país: membresía, alias y parámetro (2026-10-03)
+
+- **Quién entra al promedio**: `providers.affects_average` (default `true`). El promedio de cada moneda que publica `ve_dolar_promedio` es la media de la tasa **en vigor** de todos los proveedores activos de VE marcados, excepto agregadores; un proveedor nuevo entra solo, salvo que se lo desmarque (`PUT /admin/providers/{code}/affects-average {"affects_average": false}` — recalcula en el momento). Hacen falta al menos 2 fuentes.
+- **Moneda que aporta cada par**: `provider_currencies.average_currencies_id` (NULL = la propia). Binance P2P `USDT` → `USD`. Cada fuente aporta su lado `mid`, o `buy` si es un libro de órdenes.
+- **`published_at` del promedio = instante del cálculo** (antes: la entrada más reciente acotada a `now`). Solo se recalcula cuando cambian sus entradas (`source_hash` = `rates_id` de las fuentes); con la regla anterior, un cambio de composición sin entrada más nueva chocaba con la clave única y se descartaba en silencio.
+- **Alias**: `/v1/ve/average[/usd]` = `/v1/ve/promedio[/usd]` (`ExchangeProvider::route_aliases`).
+- **`?promedio=true`** (también `avg` / `average`) en cualquier ruta de tasas del país: el listado agrega filas `{MONEDA}_AVERAGE`; una tasa individual agrega `average` con el promedio de su moneda equivalente (`/v1/ve/binance/usdt?average=true` → promedio USD). Valor inválido → 400.
+- **Sin persistencia**: el promedio se calcula al vuelo con todos los proveedores no agregadores del país (no hay marcas sin DB), vía cache → fetch en vivo; misma regla de ≥ 2 fuentes.
+
