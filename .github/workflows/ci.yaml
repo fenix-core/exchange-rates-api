@@ -58,3 +58,61 @@ jobs:
       # - name: Run Rustfmt (Optional - Formatter)
       #   run: cargo fmt --all --check # Check code formatting
       #   if: always() # Always run Rustfmt, even if the previous steps fail
+
+  integration:
+    name: Integration Tests (Postgres + Redis)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      REDIS_TEST_URL: redis://localhost:6379
+
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo build
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      # Project roles + search_path required by the migrations (see the
+      # header of the SQL file). `psql` ships with the ubuntu runner image.
+      - name: Bootstrap test database roles
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f .github/ci/test-db-roles.sql
+
+      - name: Run integration tests
+        run: cargo test --verbose -- --ignored

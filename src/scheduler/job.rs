@@ -18,10 +18,13 @@
 //   3. Return a [`FetchRunOutcome`] summarising the run for metrics /
 //      callers / tests.
 //
+// Persistence goes through `rate_service::persist_raw_rates`, which stamps
+// each row with the validity window from the provider's `validity_rule`. A
+// successful run that inserted rows drops the provider's cached payload so
+// the next request reads the fresh rates.
+//
 // Out of scope (separate follow-up tasks already in the checklist):
 //   * Redis `SET NX EX` distributed lock (`lock:fetch:{providers_id}`).
-//   * `provider.validity_window(published_at)` integration.
-//   * Cache invalidation on success.
 //   * Webhook emission on success / failure.
 //
 // This module is consumed by the future job-registration code that wraps
@@ -33,19 +36,13 @@ use std::time::Duration;
 
 use chrono::Utc;
 use rand::Rng;
-use rust_decimal::Decimal;
 use serde_json::Value as JsonValue;
-use sqlx::PgPool;
 use tracing::{debug, error, info, warn};
 
 use crate::app_state::AppState;
-use crate::providers::{FetchContext, ProviderError, RawRate};
-use crate::repository::{
-	currencies_repo,
-	providers_repo,
-	rate_fetch_attempts_repo,
-	rates_repo,
-};
+use crate::providers::{FetchContext, ProviderError};
+use crate::repository::{providers_repo, rate_fetch_attempts_repo};
+use crate::services::rate_service;
 
 /// Default user agent used by the scheduler's fetch context. Identifies the
 /// binary to upstream sites and points at the project repo for contact.
@@ -268,7 +265,28 @@ pub async fn run_fetch_with_retry(state: &AppState, provider_code: &str) -> Fetc
 		let ctx = build_fetch_context();
 		match provider.fetch(&ctx).await {
 			Ok(rates) => {
-				let inserted = persist_rates(pool, providers_id, &rates).await;
+				let inserted = match rate_service::persist_raw_rates(pool, providers_id, &rates).await {
+					Ok(inserted) => inserted,
+					Err(error) => {
+						warn!(
+							provider = provider_code,
+							attempt,
+							%error,
+							"DB error persisting fetched rates."
+						);
+						0
+					}
+				};
+				if inserted > 0 {
+					let cache_key = rate_service::cache_key_all(provider_code);
+					if let Err(error) = state.cache.del(&cache_key).await {
+						warn!(
+							provider = provider_code,
+							%error,
+							"Failed to invalidate cached rates after fetch."
+						);
+					}
+				}
 				if attempt_id >= 0 {
 					if let Err(error) = rate_fetch_attempts_repo::complete_success(
 						pool,
@@ -416,107 +434,6 @@ fn build_fetch_context() -> FetchContext {
 		previous_hashes:  Default::default(),
 		timeout:          DEFAULT_FETCH_TIMEOUT,
 		user_agent:       DEFAULT_USER_AGENT.to_string(),
-	}
-}
-
-/// Persist every `RawRate` returned by `provider.fetch()`. Idempotent via
-/// `rates_repo::insert_rate`'s `ON CONFLICT DO NOTHING` on
-/// `(providers_id, currencies_id, published_at)` — re-runs are no-ops.
-///
-/// Returns the count of rows that actually landed (Some-results from
-/// `insert_rate`). Currencies that are not seeded in the catalog are
-/// skipped with a warning so a single bad row never blocks the whole
-/// batch.
-async fn persist_rates(pool: &PgPool, providers_id: i64, rates: &[RawRate]) -> u32 {
-	let base_currencies_id =
-		match providers_repo::find_base_currencies_id_by_id(pool, providers_id).await {
-			Ok(Some(id)) => id,
-			Ok(None) => {
-				warn!(
-					providers_id,
-					"Provider has no `base_currencies_id` row — skipping persist."
-				);
-				return 0;
-			}
-			Err(error) => {
-				warn!(
-					providers_id,
-					%error,
-					"DB error reading `base_currencies_id` — skipping persist."
-				);
-				return 0;
-			}
-		};
-
-	let mut inserted: u32 = 0;
-	for raw in rates {
-		let currencies_id = match currencies_repo::find_id_by_code(pool, &raw.currency).await {
-			Ok(Some(id)) => id,
-			Ok(None) => {
-				warn!(
-					providers_id,
-					currency = raw.currency,
-					"Quote currency not seeded in the catalog — skipping this rate."
-				);
-				continue;
-			}
-			Err(error) => {
-				warn!(
-					providers_id,
-					currency = raw.currency,
-					%error,
-					"DB error resolving quote currency — skipping this rate."
-				);
-				continue;
-			}
-		};
-
-		let mut insert = rates_repo::InsertRate::new(
-			providers_id,
-			currencies_id,
-			base_currencies_id,
-			raw.rate,
-			raw.published_at,
-		);
-		if let Some(inverted) = raw.inverted_rate {
-			insert = insert.with_inverted_rate(inverted);
-		} else if let Some(inverted) = inverted_or_zero(raw.rate) {
-			// Compute when the provider did not. ZERO is preserved as
-			// `None` so the column reflects "unknown" rather than
-			// "infinitely small".
-			insert = insert.with_inverted_rate(inverted);
-		}
-		insert = insert.with_source_hash(raw.source_hash.clone());
-		if raw.raw != JsonValue::Null {
-			insert = insert.with_raw(raw.raw.clone());
-		}
-
-		match rates_repo::insert_rate(pool, insert).await {
-			Ok(Some(_)) => inserted += 1,
-			Ok(None) => debug!(
-				providers_id,
-				currency = raw.currency,
-				"Rate already persisted (idempotent skip)."
-			),
-			Err(error) => warn!(
-				providers_id,
-				currency = raw.currency,
-				%error,
-				"Failed to insert rate — skipping this row."
-			),
-		}
-	}
-
-	inserted
-}
-
-/// Compute `1 / rate` defensively. Returns `None` on division-by-zero so
-/// the caller can decide whether to omit the column.
-fn inverted_or_zero(rate: Decimal) -> Option<Decimal> {
-	if rate.is_zero() {
-		None
-	} else {
-		Decimal::ONE.checked_div(rate)
 	}
 }
 
