@@ -18,6 +18,8 @@ use crate::providers::ProviderRegistry;
 //     role). `Option` because the binary can run without persistence in legacy
 //     stateless mode — handlers must treat `None` as "skip the DB step".
 //   * `cache` — unified cache façade (in-process or Redis-compatible).
+//   * `admin_token` — shared bearer token guarding `/admin/*` until real
+//     auth lands (Fase 4). `None` = admin routes not mounted.
 //   * `provider_registry` — code-keyed lookup of `ExchangeProvider` impls.
 //     The scheduler job runner resolves provider codes via this; HTTP
 //     handlers can also use it once the legacy hand-wired scrapers are
@@ -26,12 +28,13 @@ use crate::providers::ProviderRegistry;
 // `PgPool`, `Cache`, `ProviderRegistry`, and `Arc` are all cheap to clone —
 // under the hood they share state via reference counting, so `AppState: Clone`
 // is essentially free.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AppState {
 	pub available_sources: Arc<Vec<SourceInfo>>,
 	pub pool:              Option<PgPool>,
 	pub cache:             Cache,
 	pub provider_registry: ProviderRegistry,
+	pub admin_token:       Option<Arc<str>>,
 }
 
 impl AppState {
@@ -60,7 +63,14 @@ impl AppState {
 			pool,
 			cache,
 			provider_registry,
+			admin_token: None,
 		}
+	}
+
+	/// Enable the `/admin/*` routes behind `token`.
+	pub fn with_admin_token(mut self, token: Option<Arc<str>>) -> Self {
+		self.admin_token = token;
+		self
 	}
 
 	// Generates a list of available API routes based on the configured sources.
@@ -83,4 +93,18 @@ impl AppState {
 		routes
 	}
 
+}
+
+// Manual `Debug` so the admin token never ends up in logs.
+impl std::fmt::Debug for AppState {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("AppState")
+			.field("available_sources", &self.available_sources)
+			.field("pool", &self.pool)
+			.field("cache", &self.cache)
+			.field("provider_registry", &self.provider_registry)
+			.field("admin_token", &self.admin_token.as_ref().map(|_| "<redacted>"))
+			.finish()
+	}
 }

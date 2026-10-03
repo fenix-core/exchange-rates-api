@@ -17,6 +17,7 @@
 // DB-backed functions are covered by the `#[sqlx::test]` suite in
 // `src/services/integration_tests.rs`.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -209,20 +210,43 @@ pub async fn current_rate(
 // Write path
 // =====================================================================
 
+/// How [`persist_rates`] treats a row that already exists for the same
+/// `(provider, currency, published_at)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteMode {
+	/// Keep the stored row (`ON CONFLICT DO NOTHING`). Live fetches: the
+	/// first observation of a publication wins.
+	InsertOnly,
+	/// Overwrite when the `source_hash` differs. Bulk imports: lets an admin
+	/// correct history by re-importing a fixed file.
+	Upsert,
+}
+
 /// Persist every `RawRate` returned by a provider. Idempotent via
 /// `rates_repo::insert_rate`'s `ON CONFLICT DO NOTHING`, so re-runs and
-/// concurrent replicas are harmless.
+/// concurrent replicas are harmless. See [`persist_rates`].
+pub async fn persist_raw_rates(
+	pool:         &PgPool,
+	providers_id: i64,
+	rates:        &[RawRate],
+) -> Result<u32, sqlx::Error> {
+	persist_rates(pool, providers_id, rates, WriteMode::InsertOnly).await
+}
+
+/// Persist `rates` for a provider.
 ///
 /// Each row gets the validity window computed from the provider's
 /// `validity_rule` (falling back to `immediate` when the rule is missing or
 /// malformed). Currencies not seeded in the catalog are skipped with a
 /// warning so one bad row never blocks the batch.
 ///
-/// Returns the number of rows that actually landed.
-pub async fn persist_raw_rates(
+/// Returns the number of rows that were inserted (or, in
+/// [`WriteMode::Upsert`], updated).
+pub async fn persist_rates(
 	pool:         &PgPool,
 	providers_id: i64,
 	rates:        &[RawRate],
+	mode:         WriteMode,
 ) -> Result<u32, sqlx::Error> {
 	let Some(base_currencies_id) =
 		providers_repo::find_base_currencies_id_by_id(pool, providers_id).await?
@@ -232,10 +256,19 @@ pub async fn persist_raw_rates(
 	};
 
 	let validity = load_validity(pool, providers_id).await;
+	let mut currency_ids: HashMap<String, Option<i64>> = HashMap::new();
 
 	let mut inserted: u32 = 0;
 	for raw in rates {
-		let Some(currencies_id) = currencies_repo::find_id_by_code(pool, &raw.currency).await? else {
+		let currencies_id = match currency_ids.get(&raw.currency) {
+			Some(cached) => *cached,
+			None => {
+				let resolved = currencies_repo::find_id_by_code(pool, &raw.currency).await?;
+				currency_ids.insert(raw.currency.clone(), resolved);
+				resolved
+			}
+		};
+		let Some(currencies_id) = currencies_id else {
 			warn!(
 				providers_id,
 				currency = raw.currency,
@@ -264,7 +297,11 @@ pub async fn persist_raw_rates(
 			insert = insert.with_raw(raw.raw.clone());
 		}
 
-		match rates_repo::insert_rate(pool, insert).await {
+		let written = match mode {
+			WriteMode::InsertOnly => rates_repo::insert_rate(pool, insert).await,
+			WriteMode::Upsert => rates_repo::upsert_rate(pool, insert).await,
+		};
+		match written {
 			Ok(Some(_)) => inserted += 1,
 			Ok(None) => debug!(
 				providers_id,

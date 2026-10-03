@@ -23,8 +23,15 @@
 // successful run that inserted rows drops the provider's cached payload so
 // the next request reads the fresh rates.
 //
-// Out of scope (separate follow-up tasks already in the checklist):
-//   * Redis `SET NX EX` distributed lock (`lock:fetch:{providers_id}`).
+// Concurrency: each run takes `lock:fetch:{providers_id}` via `SET NX EX`
+// on the shared cache (spec 05-cache) so only one replica fetches per tick.
+// With the in-memory backend the lock is process-local, which still
+// prevents overlapping ticks inside one process.
+//
+// `FetchContext::previous_hashes` is filled from the latest stored
+// `source_hash` per currency so providers can answer `NoChange`.
+//
+// Out of scope (separate follow-up task already in the checklist):
 //   * Webhook emission on success / failure.
 //
 // This module is consumed by the future job-registration code that wraps
@@ -39,9 +46,17 @@ use rand::Rng;
 use serde_json::Value as JsonValue;
 use tracing::{debug, error, info, warn};
 
+use std::collections::HashMap;
+use std::env;
+use std::sync::Arc;
+
+use sqlx::PgPool;
+use uuid::Uuid;
+
 use crate::app_state::AppState;
-use crate::providers::{FetchContext, ProviderError};
-use crate::repository::{providers_repo, rate_fetch_attempts_repo};
+use crate::cache::Cache;
+use crate::providers::{CurrencyCode, ExchangeProvider, FetchContext, ProviderError};
+use crate::repository::{providers_repo, rate_fetch_attempts_repo, rates_repo};
 use crate::services::rate_service;
 
 /// Default user agent used by the scheduler's fetch context. Identifies the
@@ -53,6 +68,11 @@ const DEFAULT_USER_AGENT: &str =
 /// `provider.fetch()` invocation. The cron tick wraps the whole retry loop
 /// in this same value per attempt.
 const DEFAULT_FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Default TTL of the per-provider fetch lock. Overridable through
+/// `SCHEDULER_LOCK_TTL_S`. The TTL is a safety net for crashed holders —
+/// a healthy run releases the lock explicitly when it finishes.
+const DEFAULT_LOCK_TTL: Duration = Duration::from_secs(300);
 
 /// Retry policy mirroring the JSONB shape stored in `providers.retry_policy`:
 /// `{"max_attempts": int, "base_delay_s": int, "max_delay_s": int,
@@ -176,6 +196,10 @@ pub enum FetchRunOutcome {
 	/// `providers` row exists in the catalog. Without a `providers_id`
 	/// we cannot audit attempts or persist rates.
 	SkippedProviderNotInCatalog,
+
+	/// Another run (this or another replica) holds
+	/// `lock:fetch:{providers_id}`. The tick is skipped.
+	SkippedLocked,
 }
 
 /// Drive one cron tick for `provider_code`. See the module-level docs for
@@ -243,6 +267,48 @@ pub async fn run_fetch_with_retry(state: &AppState, provider_code: &str) -> Fetc
 		}
 	};
 
+	let lock_key = format!("lock:fetch:{providers_id}");
+	let lock_token = Uuid::new_v4().to_string();
+	match state.cache.set_nx(&lock_key, &lock_token, lock_ttl()).await {
+		Ok(true) => {}
+		Ok(false) => {
+			info!(provider = provider_code, "Fetch lock held by another run — skipping this tick.");
+			return FetchRunOutcome::SkippedLocked;
+		}
+		Err(error) => warn!(
+			provider = provider_code,
+			%error,
+			"Cache error acquiring fetch lock — proceeding without it."
+		),
+	}
+
+	let outcome = run_attempts(state, pool, provider, provider_code, providers_id, policy).await;
+	release_lock(&state.cache, &lock_key, &lock_token).await;
+	outcome
+}
+
+/// The retry loop proper. Split from [`run_fetch_with_retry`] so the lock
+/// is released on every exit path.
+async fn run_attempts(
+	state:         &AppState,
+	pool:          &PgPool,
+	provider:      Arc<dyn ExchangeProvider>,
+	provider_code: &str,
+	providers_id:  i64,
+	policy:        RetryPolicy,
+) -> FetchRunOutcome {
+	let previous_hashes = match rates_repo::latest_source_hashes(pool, providers_id).await {
+		Ok(hashes) => hashes,
+		Err(error) => {
+			warn!(
+				provider = provider_code,
+				%error,
+				"DB error loading previous source hashes — NoChange detection disabled for this run."
+			);
+			HashMap::new()
+		}
+	};
+
 	let mut last_error: Option<String> = None;
 
 	for attempt in 1..=policy.max_attempts {
@@ -262,7 +328,7 @@ pub async fn run_fetch_with_retry(state: &AppState, provider_code: &str) -> Fetc
 				}
 			};
 
-		let ctx = build_fetch_context();
+		let ctx = build_fetch_context(previous_hashes.clone());
 		match provider.fetch(&ctx).await {
 			Ok(rates) => {
 				let inserted = match rate_service::persist_raw_rates(pool, providers_id, &rates).await {
@@ -423,17 +489,40 @@ pub async fn run_fetch_with_retry(state: &AppState, provider_code: &str) -> Fetc
 // Helpers
 // =====================================================================
 
-/// Build a minimal [`FetchContext`] for the next attempt. The
-/// `previous_hashes` map is intentionally empty in this PR — populating it
-/// from the DB requires either widening `rates_repo::RateRow` to expose
-/// `source_hash` or a dedicated `latest_source_hashes_by_provider` query,
-/// both of which belong to the rate_service / cache-invalidation tasks.
-fn build_fetch_context() -> FetchContext {
+/// Build the [`FetchContext`] for the next attempt.
+fn build_fetch_context(previous_hashes: HashMap<CurrencyCode, String>) -> FetchContext {
 	FetchContext {
 		now:              Utc::now(),
-		previous_hashes:  Default::default(),
+		previous_hashes,
 		timeout:          DEFAULT_FETCH_TIMEOUT,
 		user_agent:       DEFAULT_USER_AGENT.to_string(),
+	}
+}
+
+/// Lock TTL from `SCHEDULER_LOCK_TTL_S` (positive integer seconds), falling
+/// back to [`DEFAULT_LOCK_TTL`].
+fn lock_ttl() -> Duration {
+	env::var("SCHEDULER_LOCK_TTL_S")
+		.ok()
+		.and_then(|value| value.parse::<u64>().ok())
+		.filter(|secs| *secs > 0)
+		.map(Duration::from_secs)
+		.unwrap_or(DEFAULT_LOCK_TTL)
+}
+
+/// Release the fetch lock only when we still own it. GET + DEL is not
+/// atomic: if our TTL expired and another run took the lock between both
+/// calls we could drop theirs. The window is tiny (TTL ≫ run time) and the
+/// worst case is one duplicate, idempotent fetch.
+async fn release_lock(cache: &Cache, lock_key: &str, lock_token: &str) {
+	match cache.get(lock_key).await {
+		Ok(Some(current)) if current == lock_token => {
+			if let Err(error) = cache.del(lock_key).await {
+				warn!(lock_key, %error, "Failed to release fetch lock; it will expire on its own.");
+			}
+		}
+		Ok(_) => debug!(lock_key, "Fetch lock no longer ours (expired or taken over)."),
+		Err(error) => warn!(lock_key, %error, "Cache error releasing fetch lock; it will expire on its own."),
 	}
 }
 

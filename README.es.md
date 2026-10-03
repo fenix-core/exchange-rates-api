@@ -62,6 +62,9 @@ Cargadas desde `.env`. Mínimas para correr local:
 | `CACHE_MEMORY_CLEANUP_INTERVAL_SECS` | `60` | Backend in-memory: cada cuánto la tarea de limpieza barre entradas vencidas |
 | `SCHEDULER_ENABLED` | `Y` | Cuando es truthy (`Y`/`YES`/`TRUE`/`T`/`1`), el executor de `tokio-cron-scheduler` arranca al boot. Setear a cualquier otro valor para runs de dev/CI que no deben scrapear providers upstream. |
 | `SCHEDULER_RELOAD_INTERVAL_S` | `300` | Intervalo (segundos) del loop de reload usado por la próxima tarea de refresh de jobs. Debe ser entero positivo; valores no positivos o no parseables caen al default. |
+| `SCHEDULER_LOCK_TTL_S` | `300` | TTL (segundos) del lock por provider `lock:fetch:{providers_id}` que se toma en el cache antes de cada fetch programado, para que una sola réplica haga el fetch por tick. |
+| `ADMIN_API_TOKEN` | *(vacío)* | Bearer token (≥ 32 caracteres) para `/admin/*` (importación masiva). Vacío o más corto → las rutas admin no se montan. Interino hasta usuarios/API keys (Fase 4). |
+| `IMPORT_SPOOL_DIR` | *temp del sistema*`/exchange-rates-imports` | Directorio donde se guardan los uploads de importación mientras corre el job en segundo plano. |
 
 Si `DB_URL` está vacío Y las partes discretas no alcanzan a formar conexión, la API arranca sin persistencia (modo MVP actual — scrapea BCV en cada request).
 
@@ -120,7 +123,7 @@ Salida del terminal
 Auto-contenidos, no requieren servicios externos:
 
 ```bash
-cargo test --bin exchange-rate-api
+cargo test --lib
 ```
 
 ### Tests de integración (opt-in)
@@ -139,9 +142,9 @@ Después elegí una de estas tres configuraciones — mirrorean el resolver de c
 
 | Configuración | Usar cuando | Comando |
 |---|---|---|
-| DSN completo | El password tiene caracteres especiales (`:`, `@`, `/`, `?`, `#`, espacios) y vos manejás el percent-encoding | `REDIS_TEST_URL='redis://default:redis@localhost:6379' cargo test --bin exchange-rate-api -- --ignored integration_tests` |
-| Docker-secrets file | Ya tenés el secret bundled en disco; mirror exacto de `CACHE_PASSWORD_FILE` en prod | `REDIS_TEST_PASSWORD_FILE=$PWD/docker/secrets/redis_password.txt cargo test --bin exchange-rate-api -- --ignored integration_tests` |
-| Env var plana | Camino rápido en CI o dev local cuando ya sabés el password | `REDIS_TEST_PASSWORD=redis cargo test --bin exchange-rate-api -- --ignored integration_tests` |
+| DSN completo | El password tiene caracteres especiales (`:`, `@`, `/`, `?`, `#`, espacios) y vos manejás el percent-encoding | `REDIS_TEST_URL='redis://default:redis@localhost:6379' cargo test --lib -- --ignored integration_tests` |
+| Docker-secrets file | Ya tenés el secret bundled en disco; mirror exacto de `CACHE_PASSWORD_FILE` en prod | `REDIS_TEST_PASSWORD_FILE=$PWD/docker/secrets/redis_password.txt cargo test --lib -- --ignored integration_tests` |
+| Env var plana | Camino rápido en CI o dev local cuando ya sabés el password | `REDIS_TEST_PASSWORD=redis cargo test --lib -- --ignored integration_tests` |
 
 Precedencia (de mayor a menor):
 
@@ -151,6 +154,29 @@ Precedencia (de mayor a menor):
 4. Nada → `redis://localhost:6379` (sin auth) — útil para `docker run -p 6379:6379 redis:7-alpine` o cualquier servidor Redis-protocol no autenticado (Valkey, DragonflyDB, KeyDB).
 
 El usuario inyectado es `default` — el usuario implícito de Redis 6+ contra el cual AUTH funciona en servidores `requirepass`-only. Usá el DSN completo si necesitás otro usuario.
+
+#### Tests de integración con Postgres (`#[sqlx::test]`)
+
+Las suites de repositorio, servicio, scheduler, importador y endpoints corren contra un Postgres 16 real: cada test recibe una base efímera con todas las migraciones (y los seeds) aplicadas. El cluster necesita los cuatro roles del proyecto y `search_path = app, public` — prepararlo una vez con [`.github/ci/test-db-roles.sql`](.github/ci/test-db-roles.sql) (nunca contra un cluster compartido):
+
+```bash
+docker run -d --name era-test-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:16-alpine
+psql postgres://postgres:postgres@localhost:55432/postgres -f .github/ci/test-db-roles.sql
+DATABASE_URL=postgres://postgres:postgres@localhost:55432/postgres cargo test -- --ignored
+```
+
+CI corre lo mismo en el job `integration` con contenedores de servicio Postgres + Redis.
+
+## Importación masiva (CLI offline)
+
+Mismo motor que `POST /admin/providers/{code}/import`, sin el tope de 50 MB del upload:
+
+```bash
+cargo run --bin importer -- --provider ve_bcv --file ./historico.csv                 # genérico date,currency,rate[,inverted_rate]
+cargo run --bin importer -- --provider ve_bcv --file ./2_1_2d26_smc.xls --format native   # libro oficial del BCV
+```
+
+Agregar `--dry-run` para solo validar. Los layouts nativos se describen en `bulk_format_versions` (spec 08).
 
 Con Docker (stack completo en [`docker/`](docker/) con perfiles `api` (default), `database`, `cache`):
 
@@ -172,6 +198,11 @@ GET /v1                                → Metadata de la API + catálogo de rut
 GET /v1/ve                             → Fuentes de tasas disponibles para Venezuela
 GET /v1/ve/bcv                         → Todas las tasas BCV (USD, EUR, CNY, RUB, TRY)
 GET /v1/ve/bcv/{currency}              → Una tasa específica (currency case-insensitive)
+GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
+                                       → Histórico almacenado (raw|daily|weekly|monthly)
+
+POST /admin/providers/{code}/import    → Importación masiva (multipart; requiere ADMIN_API_TOKEN)
+GET  /admin/imports/{id}               → Estado del job de importación
 ```
 
 OpenAPI / Swagger UI completo se servirá en `/docs` cuando se integre `utoipa` (Fase 4+).

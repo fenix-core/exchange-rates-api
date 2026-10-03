@@ -17,44 +17,8 @@ use tower_http::{
 use tracing::{info, warn};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use crate::app_state::AppState;
-
-mod app_state;
-// BCV handler now exercises `Cache::get` / `set_ex`, but the other surface
-// methods (`del`, `incr`, `incr_with_expire`, `set_nx`, `expire`, `set`) are
-// consumed by future tasks (quota counters, distributed lock, webhooks).
-// Remove this attribute when at least one of those lands.
-#[allow(dead_code)]
-mod cache;
-mod db;
-mod error;
-mod models;
-// Provider trait/types not yet consumed — concrete implementations land in the next phase tasks.
-// Remove this attribute once at least one provider impl + the scheduler/service layer wire in.
-#[allow(dead_code)]
-mod providers;
-// `rates_repo::history_range` and a few row fields are not consumed until
-// the history endpoint lands. Remove this attribute once those callers exist.
-#[allow(dead_code)]
-mod repository;
-mod routes;
-// Scheduler bootstrap (spec 07). The executor starts running at boot but no
-// jobs are registered yet — the `src/scheduler/job.rs` task wires the
-// provider fetch loop. `Scheduler::{add_job, shutdown, reload_interval}` are
-// the surface those follow-ups consume. Remove this attribute once they do.
-#[allow(dead_code)]
-mod scheduler;
-mod services;
-
-mod v1 {
-	pub mod root;
-	pub mod ve {
-		pub mod bcv;
-		pub mod sources;
-	}
-}
-
-mod scrapers;
+use exchange_rate_api::app_state::AppState;
+use exchange_rate_api::{admin, cache, db, providers, routes, scheduler};
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
@@ -197,9 +161,8 @@ async fn run_serve() -> anyhow::Result<()> {
 	);
 
 	// Scheduler bootstrap. The executor runs for the lifetime of the binary;
-	// the binding keeps it alive while `axum::serve` blocks below. Future
-	// tasks (`src/scheduler/job.rs`, reload loop, Redis lock) register jobs
-	// via `_scheduler.add_job(...)` once they exist.
+	// the binding keeps it alive while `axum::serve` blocks below. Provider
+	// fetch jobs are registered once `AppState` exists.
 	let _scheduler = scheduler::build_scheduler().await;
 
 	let server_port: u16 = env::var("PORT")
@@ -213,7 +176,16 @@ async fn run_serve() -> anyhow::Result<()> {
 	let server_ip = "0.0.0.0";
 	info!("Axum server listen on http://{}:{}", server_ip, server_port);
 
-	let app_state = AppState::new(db_pool, cache_backend, provider_registry);
+	let admin_token = admin::admin_token_from_env();
+	if admin_token.is_some() {
+		info!("Admin API enabled (`ADMIN_API_TOKEN` set).");
+	}
+	let app_state = AppState::new(db_pool, cache_backend, provider_registry).with_admin_token(admin_token);
+
+	if let Some(scheduler) = _scheduler.as_ref() {
+		let registered = scheduler::register_provider_jobs(scheduler, &app_state).await;
+		info!("Scheduler: {} provider fetch job(s) registered.", registered);
+	}
 
 	info!("Available paths:");
 	info!("  ├── GET /");

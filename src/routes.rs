@@ -7,11 +7,12 @@
 
 use axum::{routing::get, Router};
 
+use crate::admin;
 use crate::app_state::AppState;
 use crate::v1;
 
 pub fn build_router(app_state: AppState) -> Router {
-	Router::new()
+	let mut router = Router::new()
 		.route("/", get(|| async { "Currency Rates API RESTful" }))
 		.route("/v1", get(v1::root::api_info_handler))
 		.route("/v1/", get(v1::root::api_info_handler))
@@ -23,5 +24,14 @@ pub fn build_router(app_state: AppState) -> Router {
 			"/v1/ve/bcv/{currency}",
 			get(v1::ve::bcv::get_currency_rate_handler),
 		)
-		.with_state(app_state)
+		.route(
+			"/v1/{country}/{provider}/{currency}/history",
+			get(v1::history::get_rate_history_handler),
+		);
+
+	if let Some(token) = app_state.admin_token.clone() {
+		router = router.merge(admin::router(token));
+	}
+
+	router.with_state(app_state)
 }

@@ -8,6 +8,8 @@
 // endpoints that need inactive rows should call the underlying queries
 // directly or extend the API surface with an `include_inactive` flag.
 
+pub mod bulk_format_versions_repo;
+pub mod bulk_imports_repo;
 pub mod currencies_repo;
 pub mod holidays_repo;
 pub mod providers_repo;

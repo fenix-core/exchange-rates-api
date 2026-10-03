@@ -1,0 +1,9 @@
+# Generic import format (spec 08): date,currency,rate,inverted_rate
+date,currency,rate,inverted_rate
+2026-09-28,USD,850.1200,
+2026-09-28,EUR,960.4400,0.0010412
+2026-09-29T20:00:00Z,USD,852.3300,
+2026-09-29,JPY,5.10,
+2026-09-30,USD,abc,
+2026-09-30,USD,-1,
+2099-01-01,USD,900,

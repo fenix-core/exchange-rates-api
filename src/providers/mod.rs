@@ -131,6 +131,13 @@ pub struct RawRate {
 	pub raw: serde_json::Value,
 }
 
+/// Canonical `source_hash` for a single-value rate: `{currency}|{rate}|{published_at}`.
+/// Shared by the BCV scrape path and the bulk importer so a re-imported row
+/// that matches a scraped one hashes identically (and the upsert is a no-op).
+pub fn rate_source_hash(currency: &str, rate: Decimal, published_at: DateTime<Utc>) -> String {
+	format!("{currency}|{rate}|{}", published_at.to_rfc3339())
+}
+
 /// Input variants for bulk historical imports. See spec 08-importer.
 pub enum BulkSource {
 	File(PathBuf),

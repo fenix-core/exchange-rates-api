@@ -50,6 +50,9 @@ services:
       # entirely for stacks that should not scrape upstream providers.
       SCHEDULER_ENABLED: ${REST_API_SCHEDULER_ENABLED}
       SCHEDULER_RELOAD_INTERVAL_S: ${REST_API_SCHEDULER_RELOAD_INTERVAL_S}
+      SCHEDULER_LOCK_TTL_S: ${REST_API_SCHEDULER_LOCK_TTL_S:-300}
+      # Admin API (bulk imports). Empty token = `/admin/*` not mounted.
+      ADMIN_API_TOKEN: ${REST_API_ADMIN_API_TOKEN:-}
       RUST_LOG: ${REST_API_RUST_LOG}
       TZ: ${TIME_ZONE}
     ports:

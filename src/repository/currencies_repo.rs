@@ -37,3 +37,26 @@ pub async fn find_id_by_code(
 	.fetch_optional(pool)
 	.await
 }
+
+/// Codes of the currencies a provider publishes (`provider_currencies`),
+/// uppercase. The bulk importer uses it as its row whitelist.
+pub async fn list_codes_for_provider(
+	pool:         &PgPool,
+	providers_id: i64,
+) -> Result<std::collections::HashSet<String>, sqlx::Error> {
+	let codes: Vec<String> = sqlx::query_scalar(
+		"SELECT c.code::TEXT
+		 FROM provider_currencies pc
+		 JOIN currencies c ON c.currencies_id = pc.currencies_id
+		 WHERE pc.providers_id = $1
+		   AND pc.is_active
+		   AND pc.status = 'active'
+		   AND c.is_active
+		   AND c.status = 'active'",
+	)
+	.bind(providers_id)
+	.fetch_all(pool)
+	.await?;
+
+	Ok(codes.into_iter().collect())
+}

@@ -29,7 +29,7 @@ use crate::app_state::AppState;
 use crate::cache::Cache;
 use crate::error::AppError;
 use crate::models::{RateResponse, RatesListResponse};
-use crate::providers::RawRate;
+use crate::providers::{rate_source_hash, RawRate};
 use crate::repository::{currencies_repo, providers_repo};
 use crate::scrapers::ve::bcv_scraper;
 use crate::services::rate_service;
@@ -313,7 +313,7 @@ fn to_raw_rate(currency_code: &str, rate_response: &RateResponse) -> Option<RawR
 		rate,
 		inverted_rate: rate_response.inverted_rate.filter(|value| !value.is_zero()),
 		published_at,
-		source_hash: format!("{currency_code}|{rate}|{}", published_at.to_rfc3339()),
+		source_hash: rate_source_hash(currency_code, rate, published_at),
 		raw,
 	})
 }

@@ -108,3 +108,63 @@ pub async fn find_validity_context_by_id(
 
 	Ok(row.map(|(validity_rule, country_code)| ValidityContext { validity_rule, country_code }))
 }
+
+/// A provider row the scheduler should register a cron job for.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ScheduledProvider {
+	pub providers_id:  i64,
+	pub code:          String,
+	pub schedule_cron: String,
+	/// IANA timezone of the provider's country (`countries.default_timezone`),
+	/// used to interpret `schedule_cron`.
+	pub timezone:      String,
+}
+
+/// Active providers with a non-empty `schedule_cron`, ordered by code.
+pub async fn list_scheduled(pool: &PgPool) -> Result<Vec<ScheduledProvider>, sqlx::Error> {
+	sqlx::query_as::<_, ScheduledProvider>(
+		"SELECT p.providers_id, p.code, p.schedule_cron, c.default_timezone AS timezone
+		 FROM providers p
+		 JOIN countries c ON c.countries_id = p.countries_id
+		 WHERE p.is_active
+		   AND p.status = 'active'
+		   AND p.schedule_cron IS NOT NULL
+		   AND btrim(p.schedule_cron) <> ''
+		 ORDER BY p.code",
+	)
+	.fetch_all(pool)
+	.await
+}
+
+/// Public-facing facts about a provider, resolved from its `code`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ProviderSummary {
+	pub providers_id:  i64,
+	pub code:          String,
+	pub name:          String,
+	/// ISO 3166-1 alpha-2, uppercase.
+	pub country_code:  String,
+	pub base_currency: String,
+	/// IANA timezone of the provider's country.
+	pub timezone:      String,
+}
+
+/// Active provider by `code`, joined with its country and base currency.
+pub async fn find_summary_by_code(pool: &PgPool, code: &str) -> Result<Option<ProviderSummary>, sqlx::Error> {
+	sqlx::query_as::<_, ProviderSummary>(
+		"SELECT p.providers_id, p.code, p.name,
+		        c.code::TEXT AS country_code,
+		        b.code::TEXT AS base_currency,
+		        c.default_timezone AS timezone
+		 FROM providers p
+		 JOIN countries c  ON c.countries_id  = p.countries_id
+		 JOIN currencies b ON b.currencies_id = p.base_currencies_id
+		 WHERE p.code = $1
+		   AND p.is_active
+		   AND p.status = 'active'
+		 LIMIT 1",
+	)
+	.bind(code)
+	.fetch_optional(pool)
+	.await
+}

@@ -1,16 +1,14 @@
 // src/scheduler/mod.rs
 //
 // Bootstraps a process-wide job scheduler backed by `tokio-cron-scheduler`
-// per spec 07-scheduler. This module just stands the scheduler up — the
-// executor is running but no provider jobs are registered yet. Subsequent
-// tasks plug in:
+// per spec 07-scheduler, and registers one cron job per active provider
+// (`register_provider_jobs`). Each tick calls
+// `job::run_fetch_with_retry`, which owns retries, the `rate_fetch_attempts`
+// audit, persistence and the `lock:fetch:{providers_id}` distributed lock.
 //
-//   * `src/scheduler/job.rs` — generic wrapper around `provider.fetch()`
-//     with retry policy + `rate_fetch_attempts` audit rows.
-//   * Reload loop that diffs the `providers` table against the currently
-//     registered jobs every `SCHEDULER_RELOAD_INTERVAL_S`.
-//   * Redis-backed `SET NX EX` lock (`lock:fetch:{provider_id}` per spec
-//     05-cache) so only one replica fires each tick.
+// Still pending (checklist): the reload loop that diffs the `providers`
+// table against the registered jobs every `SCHEDULER_RELOAD_INTERVAL_S` —
+// today a cron change needs a restart.
 //
 // `build_scheduler()` returns `Option<Scheduler>` so the binary degrades
 // gracefully when scheduling is disabled (dev, CI) or the executor fails
@@ -18,12 +16,19 @@
 
 pub mod job;
 
+#[cfg(test)]
+mod integration_tests;
+
 use std::env;
 use std::time::Duration;
 
+use chrono_tz::Tz;
 use tokio_cron_scheduler::{Job, JobScheduler, JobSchedulerError};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
+
+use crate::app_state::AppState;
+use crate::repository::providers_repo::{self, ScheduledProvider};
 
 const DEFAULT_RELOAD_INTERVAL_SECS: u64 = 300;
 
@@ -164,6 +169,75 @@ pub async fn build_scheduler() -> Option<Scheduler> {
 			None
 		}
 	}
+}
+
+/// Register one cron job per active provider that has a `schedule_cron` in
+/// the catalog AND an implementation in `state.provider_registry`. Returns
+/// the number of jobs registered. Providers that fail to register (bad cron
+/// or timezone) are logged and skipped — one misconfigured row must not
+/// leave every other provider unscheduled.
+pub async fn register_provider_jobs(scheduler: &Scheduler, state: &AppState) -> usize {
+	let Some(pool) = state.pool.as_ref() else {
+		info!("No DB pool — provider fetch jobs not registered.");
+		return 0;
+	};
+
+	let scheduled = match providers_repo::list_scheduled(pool).await {
+		Ok(rows) => rows,
+		Err(error) => {
+			warn!(%error, "Failed to list scheduled providers — no fetch jobs registered.");
+			return 0;
+		}
+	};
+
+	let mut registered = 0;
+	for provider in scheduled {
+		if !state.provider_registry.contains(&provider.code) {
+			debug!(provider = provider.code, "Provider has a cron but no implementation in this binary — skipped.");
+			continue;
+		}
+		match build_provider_job(&provider, state.clone()) {
+			Ok(job) => match scheduler.add_job(job).await {
+				Ok(_) => {
+					info!(
+						provider = provider.code,
+						cron = provider.schedule_cron,
+						timezone = provider.timezone,
+						"Registered provider fetch job."
+					);
+					registered += 1;
+				}
+				Err(error) => warn!(provider = provider.code, %error, "Failed to add provider fetch job."),
+			},
+			Err(reason) => warn!(provider = provider.code, reason, "Invalid provider schedule — job skipped."),
+		}
+	}
+	registered
+}
+
+/// Build the cron job for one provider. The schedule is evaluated in the
+/// provider country's timezone.
+///
+/// `tokio-cron-scheduler` 0.10 freezes the timezone's UTC offset when the
+/// job is created, so a DST transition shifts the fire time by one hour
+/// until the next restart. The countries in the roadmap (VE, AR, CO, MX)
+/// do not observe DST.
+fn build_provider_job(provider: &ScheduledProvider, state: AppState) -> Result<Job, String> {
+	let timezone: Tz = provider
+		.timezone
+		.parse()
+		.map_err(|_| format!("unknown timezone `{}`", provider.timezone))?;
+	let code = provider.code.clone();
+
+	Job::new_async_tz(provider.schedule_cron.as_str(), timezone, move |_job_id, _scheduler| {
+		let state = state.clone();
+		let code = code.clone();
+		Box::pin(async move {
+			let outcome = job::run_fetch_with_retry(&state, &code).await;
+			debug!(provider = code, ?outcome, "Scheduled fetch finished.");
+		})
+	})
+	.map_err(|error| format!("invalid cron `{}`: {error}", provider.schedule_cron))
 }
 
 #[cfg(test)]
