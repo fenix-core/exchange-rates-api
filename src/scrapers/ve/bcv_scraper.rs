@@ -207,11 +207,9 @@ pub async fn fetch_bcv_rates() -> Result<BTreeMap<String, RateResponse>, String>
 					.set_timestamp(extracted_timestamp.clone().unwrap()) // It's guaranteed to be Some now
 					.set_rate(rate)
 					.set_inverted_rate(inverted_rate)
-					//
-					.set_previous_rate(Decimal::ZERO)
-					.set_amount_difference(Decimal::ZERO)
-					.set_percent_difference(Decimal::ZERO)
-					.set_status(String::default())
+					// No history in a live scrape — the previous-rate
+					// comparison is filled by `rate_service` once persisted.
+					.set_status("?")
 				;
 				rates.insert(currency_code, rate_response);
 			}

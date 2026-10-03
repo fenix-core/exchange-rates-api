@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio::sync::RwLock;
-use tokio::time;
+use tokio::time::{self, Instant};
 use tracing::debug;
 
 use super::error::CacheError;
@@ -176,5 +176,83 @@ impl InMemoryCache {
 impl Default for InMemoryCache {
 	fn default() -> Self {
 		Self::new()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	// `start_paused = true` freezes Tokio's clock; `time::advance` moves it
+	// deterministically. Works because entries use `tokio::time::Instant`
+	// rather than `std::time::Instant`, so no real sleeping is involved.
+
+	#[tokio::test(start_paused = true)]
+	async fn set_ex_expires_after_ttl() {
+		let cache = InMemoryCache::new();
+		cache.set_ex("key", "value", Duration::from_secs(10)).await.unwrap();
+
+		time::advance(Duration::from_secs(9)).await;
+		assert_eq!(cache.get("key").await.unwrap().as_deref(), Some("value"));
+
+		time::advance(Duration::from_secs(1)).await;
+		assert_eq!(cache.get("key").await.unwrap(), None);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn set_without_ttl_never_expires() {
+		let cache = InMemoryCache::new();
+		cache.set("key", "value").await.unwrap();
+
+		time::advance(Duration::from_secs(86_400)).await;
+		assert_eq!(cache.get("key").await.unwrap().as_deref(), Some("value"));
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn set_nx_is_reacquirable_once_expired() {
+		let cache = InMemoryCache::new();
+		assert!(cache.set_nx("lock", "a", Duration::from_secs(5)).await.unwrap());
+		assert!(!cache.set_nx("lock", "b", Duration::from_secs(5)).await.unwrap());
+
+		time::advance(Duration::from_secs(5)).await;
+		assert!(cache.set_nx("lock", "b", Duration::from_secs(5)).await.unwrap());
+		assert_eq!(cache.get("lock").await.unwrap().as_deref(), Some("b"));
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn incr_with_expire_resets_counter_after_window() {
+		let cache = InMemoryCache::new();
+		let window = Duration::from_secs(60);
+		assert_eq!(cache.incr_with_expire("quota", window).await.unwrap(), 1);
+		assert_eq!(cache.incr_with_expire("quota", window).await.unwrap(), 2);
+
+		time::advance(window).await;
+		assert_eq!(cache.incr_with_expire("quota", window).await.unwrap(), 1);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn expire_extends_live_key_and_ignores_expired_one() {
+		let cache = InMemoryCache::new();
+		cache.set_ex("key", "value", Duration::from_secs(5)).await.unwrap();
+
+		time::advance(Duration::from_secs(4)).await;
+		assert!(cache.expire("key", Duration::from_secs(10)).await.unwrap());
+
+		time::advance(Duration::from_secs(9)).await;
+		assert_eq!(cache.get("key").await.unwrap().as_deref(), Some("value"));
+
+		time::advance(Duration::from_secs(1)).await;
+		assert!(!cache.expire("key", Duration::from_secs(10)).await.unwrap());
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn cleanup_sweep_evicts_expired_entries() {
+		let cache = InMemoryCache::new();
+		cache.set_ex("key", "value", Duration::from_secs(1)).await.unwrap();
+
+		// Past the TTL and past one sweep interval (default 60 s).
+		time::advance(Duration::from_secs(DEFAULT_CLEANUP_INTERVAL_SECS + 1)).await;
+		tokio::task::yield_now().await;
+		assert!(cache.store.read().await.is_empty());
 	}
 }

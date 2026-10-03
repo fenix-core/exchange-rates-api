@@ -4,11 +4,7 @@ use std::env;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::{
-	http::{HeaderName, HeaderValue, Method},
-	routing::get,
-	Router,
-};
+use axum::http::{HeaderName, HeaderValue, Method};
 use dotenv::dotenv;
 use tower::ServiceBuilder;
 use tower_http::{
@@ -37,19 +33,18 @@ mod models;
 // Remove this attribute once at least one provider impl + the scheduler/service layer wire in.
 #[allow(dead_code)]
 mod providers;
-// BCV handler consumes `rates_repo::{insert_rate, latest_rate}` plus
-// `providers_repo` and `currencies_repo`. `rates_repo::{previous_rate,
-// history_range}` and the `InsertRate` builder setters that are not used yet
-// land with the `src/services/rate_service.rs` and history endpoint tasks.
-// Remove this attribute once those callers exist.
+// `rates_repo::history_range` and a few row fields are not consumed until
+// the history endpoint lands. Remove this attribute once those callers exist.
 #[allow(dead_code)]
 mod repository;
+mod routes;
 // Scheduler bootstrap (spec 07). The executor starts running at boot but no
 // jobs are registered yet — the `src/scheduler/job.rs` task wires the
 // provider fetch loop. `Scheduler::{add_job, shutdown, reload_interval}` are
 // the surface those follow-ups consume. Remove this attribute once they do.
 #[allow(dead_code)]
 mod scheduler;
+mod services;
 
 mod v1 {
 	pub mod root;
@@ -236,20 +231,7 @@ async fn run_serve() -> anyhow::Result<()> {
 		.layer(TimeoutLayer::new(Duration::from_secs(30)))
 		.layer(build_cors_layer());
 
-	let app = Router::new()
-		.route("/", get(|| async { "Currency Rates API RESTful" }))
-		.route("/v1", get(v1::root::api_info_handler))
-		.route("/v1/", get(v1::root::api_info_handler))
-		.route("/v1/ve", get(v1::ve::sources::list_sources_handler))
-		.route("/v1/ve/", get(v1::ve::sources::list_sources_handler))
-		.route("/v1/ve/bcv", get(v1::ve::bcv::get_bcv_rates_handler))
-		.route("/v1/ve/bcv/", get(v1::ve::bcv::get_bcv_rates_handler))
-		.route(
-			"/v1/ve/bcv/{currency}",
-			get(v1::ve::bcv::get_currency_rate_handler),
-		)
-		.with_state(app_state)
-		.layer(middleware);
+	let app = routes::build_router(app_state).layer(middleware);
 
 	let listener = tokio::net::TcpListener::bind((server_ip, server_port)).await?;
 	axum::serve(listener, app).await?;

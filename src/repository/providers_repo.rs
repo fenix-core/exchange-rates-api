@@ -79,3 +79,32 @@ pub async fn find_base_currencies_id_by_id(
 	.fetch_optional(pool)
 	.await
 }
+
+/// Inputs the validity engine needs to evaluate a provider's rates: the raw
+/// `validity_rule` JSONB (SQL NULL → `None`) and the ISO 3166-1 alpha-2 code
+/// of the provider's country, used to load its holiday calendar.
+#[derive(Debug, Clone)]
+pub struct ValidityContext {
+	pub validity_rule: Option<serde_json::Value>,
+	pub country_code:  String,
+}
+
+/// Fetch the [`ValidityContext`] for a provider. Returns `None` when the
+/// provider row does not exist.
+pub async fn find_validity_context_by_id(
+	pool:         &PgPool,
+	providers_id: i64,
+) -> Result<Option<ValidityContext>, sqlx::Error> {
+	let row: Option<(Option<serde_json::Value>, String)> = sqlx::query_as(
+		"SELECT p.validity_rule, c.code::TEXT
+		 FROM providers p
+		 JOIN countries c ON c.countries_id = p.countries_id
+		 WHERE p.providers_id = $1
+		 LIMIT 1",
+	)
+	.bind(providers_id)
+	.fetch_optional(pool)
+	.await?;
+
+	Ok(row.map(|(validity_rule, country_code)| ValidityContext { validity_rule, country_code }))
+}
