@@ -80,16 +80,25 @@ async fn registered_cron_job_fires_and_persists(pool: PgPool) {
 	let scheduler = Scheduler::start(SchedulerConfig::default()).await.unwrap();
 	assert_eq!(register_provider_jobs(&scheduler, &state).await, 1);
 
-	let mut persisted = 0;
-	for _ in 0..40 {
+	// Wait for a *closed* successful attempt: the runner marks the attempt
+	// as `success` only after every rate of the batch is persisted, so
+	// counting `rates` before that races with the inserts.
+	let mut completed = false;
+	for _ in 0..50 {
 		tokio::time::sleep(Duration::from_millis(100)).await;
-		persisted = rates_count(&pool).await;
-		if persisted > 0 {
+		let successes: i64 =
+			sqlx::query_scalar("SELECT COUNT(*) FROM rate_fetch_attempts WHERE fetch_result = 'success'")
+				.fetch_one(&pool)
+				.await
+				.unwrap();
+		if successes > 0 {
+			completed = true;
 			break;
 		}
 	}
 	scheduler.shutdown().await.unwrap();
-	assert_eq!(persisted, 5, "the every-second job fetched and persisted one publication");
+	assert!(completed, "the every-second job never completed a fetch");
+	assert_eq!(rates_count(&pool).await, 5, "one publication persisted");
 }
 
 #[sqlx::test(migrations = "./migrations")]
