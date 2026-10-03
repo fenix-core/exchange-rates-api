@@ -78,17 +78,20 @@ impl {ProviderName}Provider {
 impl ExchangeProvider for {ProviderName}Provider {
     fn metadata(&self) -> ProviderMetadata {
         ProviderMetadata {
-            code: "{provider_code}".into(),
+            code: "{provider_code}".into(),          // {country}_{short}, igual que providers.code
+            slug: "{provider_short}".into(),         // segmento público: /v1/{country}/{slug}
+            display_name: "{SIGLA}".into(),          // `source` en las respuestas
             name: "{Nombre humano}".into(),
-            country_iso2: "{ISO2}".into(),
+            description: "{Una línea para /v1/{country}}".into(),
+            country_code: "{ISO2}".into(),
             kind: ProviderKind::{Variant},
             base_currency: "{LOCAL}".into(),
             base_url: Some("{url}".into()),
         }
     }
 
-    fn supported_currencies(&self) -> &[CurrencyCode] {
-        &["USD", "EUR" /* ... */]
+    fn supported_currencies(&self) -> Vec<CurrencyCode> {
+        vec!["USD".into() /* ... */]
     }
 
     fn schedule_hint(&self) -> ScheduleHint {
@@ -99,12 +102,15 @@ impl ExchangeProvider for {ProviderName}Provider {
     }
 
     async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
-        // 1. HTTP GET (o POST a una API)
-        let response = self.client.get("{url}")
+        // 1. HTTP — cliente de `providers::http::build_client` (UA de navegador)
+        let response = self.client.get(&self.endpoint)
             .timeout(ctx.timeout)
             .send().await?;
+        // 429 → RateLimited (Retry-After), 403/otros → SchemaChanged
+        http::check_status(response.status(), response.headers())?;
 
-        // 2. Parsear (HTML con scraper / JSON con serde)
+        // 2. Parsear en una fn pura `parse_response(&str)` (testeable sin red).
+        //    Números JSON → `http::decimal_from_raw(&RawValue)`, nunca f64.
         let body = response.text().await?;
         // ...
 
@@ -112,7 +118,8 @@ impl ExchangeProvider for {ProviderName}Provider {
         let rates = vec![/* ... */];
 
         // 4. Si nada cambió respecto a previous_hashes → Err(NoChange)
-        if all_hashes_unchanged(&rates, &ctx.previous_hashes) {
+        //    (`source_hash` = `providers::rate_source_hash(currency, rate, published_at)`)
+        if latest_rates_unchanged(&rates, &ctx.previous_hashes) {
             return Err(ProviderError::NoChange);
         }
 
@@ -120,22 +127,19 @@ impl ExchangeProvider for {ProviderName}Provider {
     }
 
     fn parse_bulk(&self, raw: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-        // Si la fuente publica histórico en CSV/JSON, implementar el parser aquí.
-        // Si no, devolver Err(InvalidBulkFormat("provider no soporta bulk".into()))
-        unimplemented!()
+        // El histórico oficial se describe como formato nativo declarativo en
+        // `bulk_format_versions` (spec 08) — no se implementa aquí.
+        Err(ProviderError::InvalidBulkFormat("use the native importer".into()))
     }
 }
 ```
 
 ### 4. Registrar en `ProviderRegistry`
 
-En `src/providers/mod.rs` dentro de `ProviderRegistry::bootstrap`:
+En `src/main.rs` (`run_serve`), agregarlo a `provider_list`. Con eso quedan servidas automáticamente `/v1/{country}`, `/v1/{country}/{slug}[/{currency}]` y `/history`, y el scheduler registra su job cron si la fila de `providers` tiene `schedule_cron`. Si necesita credenciales, exponer `from_env() -> Option<Self>` y registrarlo solo cuando estén (ver `BanxicoProvider`).
 
 ```rust
-map.insert(
-    "{provider_code}".into(),
-    Arc::new({country}::{provider_short}::{ProviderName}Provider::new()),
-);
+Arc::new(providers::{country}::{provider_short}::{ProviderName}Provider::new()),
 ```
 
 ### 5. Insertar fila en la tabla `providers`
@@ -172,18 +176,23 @@ ON CONFLICT DO NOTHING;
 
 ### 7. Tests
 
-Crear `tests/providers/{country}/{provider_short}_test.rs`:
+En el mismo módulo (`#[cfg(test)]`), siguiendo `src/providers/ar/bcra.rs`:
 
 ```rust
-#[tokio::test]
-async fn fetch_returns_expected_currencies() {
-    // Mock con wiremock o snapshot del HTML real
-    let provider = {ProviderName}Provider::new();
-    let ctx = FetchContext { /* ... */ };
-    let rates = provider.fetch(&ctx).await.unwrap();
+#[test]
+fn parses_live_sample() {
+    // Respuesta real capturada (anotar fecha) → parse_response(..)
+}
 
-    let codes: Vec<_> = rates.iter().map(|r| r.currency.as_str()).collect();
-    assert!(codes.contains(&"USD"));
+#[tokio::test]
+async fn fetch_maps_rate_limit_and_waf_block() {
+    // `providers::mock_http::serve(status, body, headers)` + `with_endpoint(url)`
+    // verifica query/headers enviados y el mapeo 429/403 → ProviderError
+}
+
+#[tokio::test]
+async fn live_fetch() {
+    // solo con LIVE_PROVIDER_TESTS=1 — CI nunca depende de terceros
 }
 
 #[test]
@@ -209,16 +218,13 @@ Con la app corriendo + DB + Redis:
 # 1. Aplicar migración
 sqlx migrate run
 
-# 2. Reload scheduler
-curl -X POST http://localhost:8181/admin/scheduler/reload \
-    -H "Authorization: Bearer $ADMIN_JWT"
+# 2. Reiniciar la app (el reload loop del scheduler aún no existe) — el log
+#    debe mostrar "Registered provider fetch job. provider=…"
 
-# 3. Forzar fetch manual
-curl -X POST http://localhost:8181/admin/providers/{provider_code}/fetch \
-    -H "Authorization: Bearer $ADMIN_JWT"
-
-# 4. Consultar
+# 3. Consultar (sin datos en DB, el handler hace un fetch en vivo si
+#    `allow_live_fetch()`, persiste y responde)
 curl http://localhost:8181/v1/{country}/{provider_short}/usd
+curl "http://localhost:8181/v1/{country}/{provider_short}/usd/history?granularity=daily"
 ```
 
 Resultado esperado: tasa con `previous_rate`, `change.direction`, `valid_from`, `valid_until` correctos.
@@ -227,7 +233,7 @@ Resultado esperado: tasa con `previous_rate`, `change.direction`, `valid_from`, 
 
 - [ ] Módulo `src/providers/{country}/{provider_short}.rs` creado.
 - [ ] Trait `ExchangeProvider` implementado completo (metadata, supported_currencies, schedule_hint, fetch, parse_bulk si aplica).
-- [ ] Registrado en `ProviderRegistry::bootstrap`.
+- [ ] Registrado en `provider_list` (`src/main.rs`).
 - [ ] Migración con INSERT en `providers` (+ `currencies` si nueva moneda).
 - [ ] País agregado en `countries` si es nuevo.
 - [ ] `validity_rule` definida (o omitida si `immediate`).

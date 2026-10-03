@@ -105,6 +105,8 @@ ENV \
 	ADMIN_API_TOKEN="" \
 	# Where bulk-import uploads are spooled while the job runs.
 	IMPORT_SPOOL_DIR="/tmp/exchange-rates-imports" \
+	# Banxico SIE API token (free). Empty = MX/Banxico provider disabled.
+	BANXICO_TOKEN="" \
 	VERSION=${BUILD_VERSION} \
 	VERSION_DATE=${BUILD_DATE} \
 	TZ="Europe/Berlin"

@@ -18,7 +18,6 @@ pub mod providers;
 pub mod repository;
 pub mod routes;
 pub mod scheduler;
-pub mod scrapers;
 pub mod services;
 pub mod v1;
 

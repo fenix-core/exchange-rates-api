@@ -346,3 +346,89 @@ async fn history_errors_are_problem_json(pool: PgPool) {
 		assert_eq!(response.headers()["content-type"], "application/problem+json", "{uri}");
 	}
 }
+
+
+
+// =====================================================================
+// Multi-country routes (`/v1/{country}/{provider}[/{currency}]`)
+// =====================================================================
+
+const BCRA_SAMPLE: &str = r#"{"status":200,"results":[{"idVariable":5,"detalle":[{"fecha":"2026-10-02","valor":1523.08680000000},{"fecha":"2026-10-01","valor":1523.22540000000},{"fecha":"2026-09-30","valor":1517.52090000000}]}]}"#;
+
+async fn bcra_against_mock() -> std::sync::Arc<dyn crate::providers::ExchangeProvider> {
+	let (url, _) = crate::providers::mock_http::serve(StatusCode::OK, BCRA_SAMPLE, vec![]).await;
+	std::sync::Arc::new(crate::providers::ar::bcra::BcraProvider::with_endpoint(url))
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn generic_route_live_fetches_persists_and_compares(pool: PgPool) {
+	let state = state_with(pool.clone(), vec![bcra_against_mock().await]);
+
+	let (status, body) = get_json(state.clone(), "/v1/AR/bcra/usd").await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["source"], "BCRA");
+	assert_eq!(body["base_currency"], "ARS");
+	assert_eq!(dec_field(&body["rate"]), dec("1523.0868"));
+	// The whole lookback window was persisted, so the previous day exists.
+	assert_eq!(dec_field(&body["previous_rate"]), dec("1523.2254"));
+	assert_eq!(body["status"], "<");
+
+	let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rates").fetch_one(&pool).await.unwrap();
+	assert_eq!(stored, 3);
+
+	let (status, all) = get_json(state, "/v1/ar/bcra").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(all["base_url"], "https://www.bcra.gob.ar/");
+	assert_eq!(all["rates"].as_object().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn generic_route_without_db_serves_fetch_as_is(pool: PgPool) {
+	drop(pool);
+	let state = crate::app_state::AppState::new(
+		None,
+		crate::cache::Cache::InMemory(crate::cache::InMemoryCache::new()),
+		crate::providers::ProviderRegistry::from_providers(vec![bcra_against_mock().await]),
+	);
+	let (status, body) = get_json(state, "/v1/ar/bcra/usd").await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(dec_field(&body["rate"]), dec("1523.0868"), "newest of the window");
+	assert_eq!(body["status"], "?");
+	assert!(body["previous_rate"].is_null());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn catalog_only_provider_without_data_is_bad_gateway(pool: PgPool) {
+	// `mx_banxico` is seeded but not registered (no BANXICO_TOKEN).
+	let state = state_with(pool, vec![]);
+	let response = build_router(state.clone())
+		.oneshot(Request::builder().uri("/v1/mx/banxico/usd").body(Body::empty()).unwrap())
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+
+	let (status, _) = get_json(state, "/v1/mx/banxico/eur").await;
+	assert_eq!(status, StatusCode::NOT_FOUND, "EUR is not a Banxico currency");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn country_listing_and_route_catalog_follow_the_registry(pool: PgPool) {
+	let state = state_with(pool, vec![bcra_against_mock().await]);
+
+	let (status, body) = get_json(state.clone(), "/v1/ar").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(body["sources"][0]["name"], "BCRA");
+	assert_eq!(body["sources"][0]["base_url"], "/v1/ar/bcra");
+
+	let (status, _) = get_json(state.clone(), "/v1/zz").await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+
+	let (_, info) = get_json(state, "/v1").await;
+	let routes: Vec<&str> = info["available_routes"].as_array().unwrap().iter().map(|route| route.as_str().unwrap()).collect();
+	assert!(routes.contains(&"/v1/ar"));
+	assert!(routes.contains(&"/v1/ar/bcra/usd"));
+}

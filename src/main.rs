@@ -151,9 +151,16 @@ async fn run_serve() -> anyhow::Result<()> {
 		}
 	};
 
-	let provider_registry = providers::ProviderRegistry::from_providers(vec![
+	let mut provider_list: Vec<Arc<dyn providers::ExchangeProvider>> = vec![
 		Arc::new(providers::ve::bcv::BcvProvider::new()),
-	]);
+		Arc::new(providers::ar::bcra::BcraProvider::new()),
+		Arc::new(providers::co::banrep::BanrepProvider::new()),
+	];
+	match providers::mx::banxico::BanxicoProvider::from_env() {
+		Some(banxico) => provider_list.push(Arc::new(banxico)),
+		None => info!("`BANXICO_TOKEN` not set — Banxico (MX) provider disabled."),
+	}
+	let provider_registry = providers::ProviderRegistry::from_providers(provider_list);
 	info!(
 		"Provider registry initialized with {} registered provider(s): {:?}",
 		provider_registry.len(),
@@ -189,7 +196,7 @@ async fn run_serve() -> anyhow::Result<()> {
 
 	info!("Available paths:");
 	info!("  ├── GET /");
-	for route in app_state.get_api_routes_from_sources() {
+	for route in app_state.get_api_routes() {
 		info!("  ├── GET {}", route);
 	}
 

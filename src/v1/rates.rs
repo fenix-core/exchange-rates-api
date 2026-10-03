@@ -1,0 +1,327 @@
+// src/v1/rates.rs
+//
+// Current-rate endpoints for every provider (spec 04-rest-api):
+//
+//   GET /v1/{country}/{provider}             → every quote currency
+//   GET /v1/{country}/{provider}/{currency}  → one quote currency
+//
+// `{country}` is ISO 3166-1 alpha-2 and `{provider}` the provider slug
+// (`/v1/ve/bcv`, `/v1/ar/bcra`), both case-insensitive. Resolution prefers
+// the in-process `ProviderRegistry` (route slug) and falls back to the
+// catalog (`providers.code = {country}_{provider}`) for providers that are
+// stored but not implemented in this binary.
+//
+// Read path — cache → DB → live fetch:
+//   1. Cache (`rate:{code}:all:current`, the full `RatesListResponse`).
+//   2. DB: `rate_service::current_rate` per published currency (fills the
+//      previous-rate comparison). Partial coverage counts as a miss. Cached
+//      with a TTL derived from the rates' `valid_until`.
+//   3. Live `provider.fetch()` — only when the provider allows it
+//      (`allow_live_fetch`). Persisted through the service, then re-read
+//      from the DB so the response shape is identical to step 2. Without a
+//      DB the fetched rates are served as-is (`status = "?"`).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::Json;
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use sqlx::PgPool;
+use tracing::{debug, warn};
+
+use crate::app_state::AppState;
+use crate::cache::Cache;
+use crate::error::AppError;
+use crate::models::{RateResponse, RatesListResponse};
+use crate::providers::{ExchangeProvider, RawRate};
+use crate::repository::{currencies_repo, providers_repo};
+use crate::scheduler::job::build_fetch_context;
+use crate::services::rate_service;
+
+/// A provider resolved from the public route.
+pub struct ResolvedProvider {
+	pub code:           String,
+	pub display_name:   String,
+	pub base_currency:  String,
+	pub base_url:       String,
+	/// Quote currencies, uppercase and sorted.
+	pub currencies:     Vec<String>,
+	pub implementation: Option<Arc<dyn ExchangeProvider>>,
+}
+
+/// Map `/v1/{country}/{slug}` onto a provider. `NotFound` when neither the
+/// registry nor the catalog knows it.
+pub async fn resolve_provider(state: &AppState, country: &str, slug: &str) -> Result<ResolvedProvider, AppError> {
+	let implementation = state.provider_registry.find_by_route(country, slug);
+	let not_found = || AppError::NotFound(format!("provider `{country}/{slug}` not found"));
+
+	let (code, display_name, base_currency, base_url, mut currencies) = match &implementation {
+		Some(provider) => {
+			let metadata = provider.metadata();
+			(
+				metadata.code,
+				metadata.display_name,
+				metadata.base_currency,
+				metadata.base_url.unwrap_or_default(),
+				provider.supported_currencies(),
+			)
+		}
+		None => {
+			let pool = state.pool.as_ref().ok_or_else(not_found)?;
+			let summary = providers_repo::find_summary_by_code(pool, &format!("{}_{}", country.to_lowercase(), slug.to_lowercase()))
+				.await?
+				.ok_or_else(not_found)?;
+			(summary.code, slug.to_uppercase(), summary.base_currency, summary.base_url.unwrap_or_default(), Vec::new())
+		}
+	};
+
+	// The catalog (`provider_currencies`) is authoritative when available:
+	// admins can switch a pair off without a redeploy.
+	if let Some(pool) = state.pool.as_ref() {
+		if let Some(providers_id) = providers_repo::find_id_by_code(pool, &code).await? {
+			let published = currencies_repo::list_codes_for_provider(pool, providers_id).await?;
+			if !published.is_empty() {
+				currencies = published.into_iter().collect();
+			}
+		}
+	}
+	currencies.iter_mut().for_each(|currency| *currency = currency.to_uppercase());
+	currencies.sort();
+	currencies.dedup();
+
+	Ok(ResolvedProvider { code, display_name, base_currency, base_url, currencies, implementation })
+}
+
+pub async fn get_provider_rates_handler(
+	State(state): State<AppState>,
+	Path((country, provider)): Path<(String, String)>,
+) -> Result<Json<RatesListResponse>, AppError> {
+	let resolved = resolve_provider(&state, &country, &provider).await?;
+	load_rates(&state, &resolved).await.map(Json)
+}
+
+pub async fn get_currency_rate_handler(
+	State(state): State<AppState>,
+	Path((country, provider, currency)): Path<(String, String, String)>,
+) -> Result<Json<RateResponse>, AppError> {
+	let resolved = resolve_provider(&state, &country, &provider).await?;
+	let currency = currency.to_uppercase();
+	if !resolved.currencies.contains(&currency) {
+		return Err(AppError::NotFound(format!(
+			"currency `{currency}` not supported by {}; supported: {:?}",
+			resolved.display_name, resolved.currencies
+		)));
+	}
+
+	let mut response = load_rates(&state, &resolved).await?;
+	response
+		.rates
+		.remove(&currency)
+		.map(Json)
+		.ok_or_else(|| AppError::NotFound(format!("{currency} rate not available from {}", resolved.display_name)))
+}
+
+
+
+// =====================================================================
+// Fallback chain
+// =====================================================================
+
+pub async fn load_rates(state: &AppState, resolved: &ResolvedProvider) -> Result<RatesListResponse, AppError> {
+	let cache_key = rate_service::cache_key_all(&resolved.code);
+
+	if let Some(cached) = cache_read(&state.cache, &cache_key).await {
+		debug!(provider = resolved.code, "Rates served from cache.");
+		return Ok(cached);
+	}
+
+	if let Some(pool) = state.pool.as_ref() {
+		if let Some((response, ttl)) = db_read(pool, resolved).await {
+			debug!(provider = resolved.code, "Rates served from DB.");
+			cache_write(&state.cache, &cache_key, &response, ttl).await;
+			return Ok(response);
+		}
+	}
+
+	let Some(provider) = resolved.implementation.as_ref().filter(|provider| provider.allow_live_fetch()) else {
+		return Err(AppError::Upstream(format!(
+			"no stored rates for {} yet and live fetching is not available",
+			resolved.display_name
+		)));
+	};
+
+	let fetched = provider.fetch(&build_fetch_context(Default::default())).await.map_err(|error| {
+		warn!(provider = resolved.code, %error, "Live fetch failed.");
+		AppError::Upstream(format!("{} fetch failed: {error}", resolved.display_name))
+	})?;
+
+	if let Some(pool) = state.pool.as_ref() {
+		match persist(pool, &resolved.code, &fetched).await {
+			Ok(()) => {
+				if let Some((response, ttl)) = db_read(pool, resolved).await {
+					cache_write(&state.cache, &cache_key, &response, ttl).await;
+					return Ok(response);
+				}
+			}
+			Err(error) => warn!(provider = resolved.code, %error, "Failed to persist live-fetched rates."),
+		}
+	}
+
+	let response = response_from_raw(resolved, &fetched);
+	if response.rates.is_empty() {
+		return Err(AppError::Upstream(format!("{} returned no usable rates", resolved.display_name)));
+	}
+	cache_write(&state.cache, &cache_key, &response, rate_service::DEFAULT_CACHE_TTL).await;
+	Ok(response)
+}
+
+async fn cache_read(cache: &Cache, cache_key: &str) -> Option<RatesListResponse> {
+	match cache.get(cache_key).await {
+		Ok(Some(payload)) => match serde_json::from_str::<RatesListResponse>(&payload) {
+			Ok(response) => Some(response),
+			Err(error) => {
+				warn!(cache_key, %error, "Cached payload failed to parse; ignoring.");
+				None
+			}
+		},
+		Ok(None) => None,
+		Err(error) => {
+			warn!(cache_key, %error, "Cache GET failed.");
+			None
+		}
+	}
+}
+
+/// Best-effort: the cache is an optimisation, never a dependency.
+async fn cache_write(cache: &Cache, cache_key: &str, response: &RatesListResponse, ttl: Duration) {
+	match serde_json::to_string(response) {
+		Ok(payload) => {
+			if let Err(error) = cache.set_ex(cache_key, &payload, ttl).await {
+				warn!(cache_key, %error, "Cache SET failed.");
+			}
+		}
+		Err(error) => warn!(cache_key, %error, "Failed to encode rates for cache."),
+	}
+}
+
+/// Every published currency must have a stored rate; partial coverage is a
+/// miss so consumers never get an incomplete payload. The TTL is the
+/// shortest across currencies.
+async fn db_read(pool: &PgPool, resolved: &ResolvedProvider) -> Option<(RatesListResponse, Duration)> {
+	let providers_id = match providers_repo::find_id_by_code(pool, &resolved.code).await {
+		Ok(Some(id)) => id,
+		Ok(None) => return None,
+		Err(error) => {
+			warn!(provider = resolved.code, %error, "DB error resolving provider.");
+			return None;
+		}
+	};
+	if resolved.currencies.is_empty() {
+		return None;
+	}
+
+	let now = Utc::now();
+	let mut rates = BTreeMap::new();
+	let mut latest: Option<DateTime<Utc>> = None;
+	let mut ttl = rate_service::MAX_CACHE_TTL;
+
+	for currency in &resolved.currencies {
+		let currencies_id = match currencies_repo::find_id_by_code(pool, currency).await {
+			Ok(Some(id)) => id,
+			Ok(None) => return None,
+			Err(error) => {
+				warn!(provider = resolved.code, currency, %error, "DB error resolving currency.");
+				return None;
+			}
+		};
+		let current = match rate_service::current_rate(pool, providers_id, currencies_id).await {
+			Ok(Some(current)) => current,
+			Ok(None) => {
+				debug!(provider = resolved.code, currency, "No stored rate; DB read is a miss.");
+				return None;
+			}
+			Err(error) => {
+				warn!(provider = resolved.code, currency, %error, "DB error reading current rate.");
+				return None;
+			}
+		};
+		latest = Some(latest.map_or(current.latest.published_at, |prev| prev.max(current.latest.published_at)));
+		ttl = ttl.min(current.cache_ttl(now));
+		rates.insert(
+			currency.clone(),
+			current.to_response(&resolved.display_name, &resolved.base_currency, currency),
+		);
+	}
+
+	let response = RatesListResponse {
+		source:        resolved.display_name.clone(),
+		base_url:      resolved.base_url.clone(),
+		timestamp:     latest.unwrap_or(now).to_rfc3339(),
+		base_currency: resolved.base_currency.clone(),
+		rates,
+	};
+	Some((response, ttl))
+}
+
+async fn persist(pool: &PgPool, code: &str, rates: &[RawRate]) -> Result<(), String> {
+	let providers_id = providers_repo::find_id_by_code(pool, code)
+		.await
+		.map_err(|error| format!("provider lookup failed: {error}"))?
+		.ok_or_else(|| format!("provider `{code}` not in the catalog"))?;
+	rate_service::persist_raw_rates(pool, providers_id, rates)
+		.await
+		.map(|_| ())
+		.map_err(|error| format!("persist failed: {error}"))
+}
+
+/// Stateless response straight from a fetch: newest rate per currency, no
+/// history comparison available.
+fn response_from_raw(resolved: &ResolvedProvider, fetched: &[RawRate]) -> RatesListResponse {
+	let mut newest: BTreeMap<String, &RawRate> = BTreeMap::new();
+	for rate in fetched {
+		let currency = rate.currency.to_uppercase();
+		if !resolved.currencies.is_empty() && !resolved.currencies.contains(&currency) {
+			continue;
+		}
+		newest
+			.entry(currency)
+			.and_modify(|current| {
+				if rate.published_at > current.published_at {
+					*current = rate;
+				}
+			})
+			.or_insert(rate);
+	}
+
+	let latest = newest.values().map(|rate| rate.published_at).max().unwrap_or_else(Utc::now);
+	let rates = newest
+		.into_iter()
+		.map(|(currency, rate)| {
+			let inverted = rate
+				.inverted_rate
+				.or_else(|| (!rate.rate.is_zero()).then(|| Decimal::ONE.checked_div(rate.rate)).flatten());
+			let mut response = RateResponse::default()
+				.set_source(resolved.display_name.as_str())
+				.set_base_currency(resolved.base_currency.as_str())
+				.set_currency(currency.as_str())
+				.set_timestamp(rate.published_at.to_rfc3339())
+				.set_rate(rate.rate)
+				.set_status("?");
+			if let Some(inverted) = inverted {
+				response = response.set_inverted_rate(inverted);
+			}
+			(currency, response)
+		})
+		.collect();
+
+	RatesListResponse {
+		source:        resolved.display_name.clone(),
+		base_url:      resolved.base_url.clone(),
+		timestamp:     latest.to_rfc3339(),
+		base_currency: resolved.base_currency.clone(),
+		rates,
+	}
+}

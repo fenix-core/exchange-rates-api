@@ -147,6 +147,7 @@ pub struct ProviderSummary {
 	pub base_currency: String,
 	/// IANA timezone of the provider's country.
 	pub timezone:      String,
+	pub base_url:      Option<String>,
 }
 
 /// Active provider by `code`, joined with its country and base currency.
@@ -155,7 +156,8 @@ pub async fn find_summary_by_code(pool: &PgPool, code: &str) -> Result<Option<Pr
 		"SELECT p.providers_id, p.code, p.name,
 		        c.code::TEXT AS country_code,
 		        b.code::TEXT AS base_currency,
-		        c.default_timezone AS timezone
+		        c.default_timezone AS timezone,
+		        p.base_url
 		 FROM providers p
 		 JOIN countries c  ON c.countries_id  = p.countries_id
 		 JOIN currencies b ON b.currencies_id = p.base_currencies_id

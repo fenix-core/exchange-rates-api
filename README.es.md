@@ -64,6 +64,7 @@ Cargadas desde `.env`. Mínimas para correr local:
 | `SCHEDULER_RELOAD_INTERVAL_S` | `300` | Intervalo (segundos) del loop de reload usado por la próxima tarea de refresh de jobs. Debe ser entero positivo; valores no positivos o no parseables caen al default. |
 | `SCHEDULER_LOCK_TTL_S` | `300` | TTL (segundos) del lock por provider `lock:fetch:{providers_id}` que se toma en el cache antes de cada fetch programado, para que una sola réplica haga el fetch por tick. |
 | `ADMIN_API_TOKEN` | *(vacío)* | Bearer token (≥ 32 caracteres) para `/admin/*` (importación masiva). Vacío o más corto → las rutas admin no se montan. Interino hasta usuarios/API keys (Fase 4). |
+| `BANXICO_TOKEN` | *(vacío)* | Token de la API SIE de Banxico ([registro gratuito](https://www.banxico.org.mx/SieAPIRest/service/v1/token)). Vacío → el provider MX/Banxico no se registra. |
 | `IMPORT_SPOOL_DIR` | *temp del sistema*`/exchange-rates-imports` | Directorio donde se guardan los uploads de importación mientras corre el job en segundo plano. |
 
 Si `DB_URL` está vacío Y las partes discretas no alcanzan a formar conexión, la API arranca sin persistencia (modo MVP actual — scrapea BCV en cada request).
@@ -190,14 +191,14 @@ docker compose --profile cache up -d           # rest-api + redis + redis-comman
 docker compose --profile database --profile cache up -d   # todo
 ```
 
-## Endpoints disponibles (MVP actual)
+## Endpoints disponibles
 
 ```
 GET /                                  → "Currency Rates API RESTful"
 GET /v1                                → Metadata de la API + catálogo de rutas
-GET /v1/ve                             → Fuentes de tasas disponibles para Venezuela
-GET /v1/ve/bcv                         → Todas las tasas BCV (USD, EUR, CNY, RUB, TRY)
-GET /v1/ve/bcv/{currency}              → Una tasa específica (currency case-insensitive)
+GET /v1/{country}                      → Providers disponibles del país (ve, ar, co, mx)
+GET /v1/{country}/{provider}           → Todas las tasas vigentes del provider (/v1/ve/bcv, /v1/ar/bcra, /v1/co/banrep, /v1/mx/banxico)
+GET /v1/{country}/{provider}/{currency}→ Una tasa (case-insensitive)
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Histórico almacenado (raw|daily|weekly|monthly)
 

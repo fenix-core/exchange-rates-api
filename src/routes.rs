@@ -16,13 +16,13 @@ pub fn build_router(app_state: AppState) -> Router {
 		.route("/", get(|| async { "Currency Rates API RESTful" }))
 		.route("/v1", get(v1::root::api_info_handler))
 		.route("/v1/", get(v1::root::api_info_handler))
-		.route("/v1/ve", get(v1::ve::sources::list_sources_handler))
-		.route("/v1/ve/", get(v1::ve::sources::list_sources_handler))
-		.route("/v1/ve/bcv", get(v1::ve::bcv::get_bcv_rates_handler))
-		.route("/v1/ve/bcv/", get(v1::ve::bcv::get_bcv_rates_handler))
+		.route("/v1/{country}", get(v1::sources::list_sources_handler))
+		.route("/v1/{country}/", get(v1::sources::list_sources_handler))
+		.route("/v1/{country}/{provider}", get(v1::rates::get_provider_rates_handler))
+		.route("/v1/{country}/{provider}/", get(v1::rates::get_provider_rates_handler))
 		.route(
-			"/v1/ve/bcv/{currency}",
-			get(v1::ve::bcv::get_currency_rate_handler),
+			"/v1/{country}/{provider}/{currency}",
+			get(v1::rates::get_currency_rate_handler),
 		)
 		.route(
 			"/v1/{country}/{provider}/{currency}/history",
