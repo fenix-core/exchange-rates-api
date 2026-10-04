@@ -108,15 +108,21 @@ jobs:
   dependencies:
     name: Dependency licenses and advisories (warning only)
     runs-on: ubuntu-latest
-    # Reported, never blocking: a new RustSec advisory must not stop a merge
-    # or a release by itself. Review the job's annotations. See deny.toml.
-    continue-on-error: true
 
     steps:
       - name: Check out the repo
         uses: actions/checkout@v6
 
+      # Reported, never blocking: a new RustSec advisory must not stop a merge
+      # or a release by itself. The step may fail; the job stays green and a
+      # warning annotation points at the findings. See deny.toml.
       - name: cargo deny (licenses + advisories)
+        id: deny
+        continue-on-error: true
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses advisories
+
+      - name: Report findings as a warning
+        if: steps.deny.outcome == 'failure'
+        run: echo "::warning title=cargo deny::Dependency license/advisory findings (non-blocking). See the 'cargo deny' step log and deny.toml."
