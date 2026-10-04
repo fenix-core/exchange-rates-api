@@ -1,5 +1,7 @@
 # Build stage
-FROM rust:1.88.0-slim-bookworm AS builder
+# Latest stable Rust (same toolchain as CI). Debian release must match the
+# runtime stage (glibc) — bookworm.
+FROM rust:1-slim-bookworm AS builder
 
 ARG BUILD_VERSION "0.0.1"
 ARG BUILD_DATE "2026-04-01T00:00:00Z"
@@ -33,7 +35,7 @@ RUN cargo build --release --verbose
 
 
 # Execution stage (smaller, safer final image)
-FROM debian:bookworm-20250630-slim
+FROM debian:bookworm-slim
 
 LABEL description="API RESTful for exchange rate queries"
 

@@ -124,7 +124,7 @@ pub enum HolidayBehavior {
 }
 
 impl HolidayBehavior {
-	pub fn from_str(value: &str) -> Option<Self> {
+	pub fn parse(value: &str) -> Option<Self> {
 		match value {
 			"shift_forward"  => Some(Self::ShiftForward),
 			"shift_backward" => Some(Self::ShiftBackward),
@@ -577,7 +577,7 @@ fn parse_weekday(value: &str) -> Option<Weekday> {
 fn parse_holiday_behavior(object: &serde_json::Map<String, JsonValue>) -> HolidayBehavior {
 	object.get("holiday_behavior")
 		.and_then(JsonValue::as_str)
-		.and_then(HolidayBehavior::from_str)
+		.and_then(HolidayBehavior::parse)
 		.unwrap_or(HolidayBehavior::ShiftForward)
 }
 

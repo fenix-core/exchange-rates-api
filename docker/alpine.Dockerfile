@@ -1,6 +1,7 @@
 # Build stage
-FROM rust:1.88.0-slim-bookworm AS builder
-# FROM rust:1.88.0-alpine3.20 AS builder
+# Latest stable Rust (same toolchain as CI); the binary is static (musl).
+FROM rust:1-slim-bookworm AS builder
+# FROM rust:1-alpine AS builder
 
 ARG BUILD_VERSION "0.0.1"
 ARG BUILD_DATE "2026-04-01T00:00:00Z"
@@ -54,7 +55,7 @@ RUN RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --verbose --
 
 
 # Execution stage (smaller, safer final image)
-FROM alpine:3.20
+FROM alpine:3.24
 
 LABEL description="API RESTful for exchange rate queries"
 

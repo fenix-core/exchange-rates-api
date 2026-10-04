@@ -16,6 +16,9 @@ pub use url::{is_external_enabled, resolve_cache_url};
 /// Any Redis-protocol-compatible server (Redis, Valkey, DragonflyDB, KeyDB)
 /// works through the `Redis` variant. The `InMemory` variant is the local
 /// fallback when no external backend is configured.
+// One long-lived value per process (held by `AppState`): the size gap
+// between the backends does not matter, boxing would only add indirection.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Cache {
 	InMemory(InMemoryCache),

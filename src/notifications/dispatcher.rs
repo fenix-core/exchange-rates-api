@@ -14,6 +14,7 @@
 // Safe with several replicas: both steps rely on row locks / leases, not
 // on a single running instance.
 
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -92,11 +93,11 @@ pub async fn fan_out(pool: &PgPool, config: &NotificationsConfig) -> Result<(usi
 	for event in &events {
 		let (provider_code, override_doc) = match event.providers_id {
 			Some(providers_id) => {
-				if !providers.contains_key(&providers_id) {
+				if let Entry::Vacant(slot) = providers.entry(providers_id) {
 					let (code, policy) = notification_policy_repo::provider_override_by_id(&mut *tx, providers_id)
 						.await?
 						.unwrap_or_default();
-					providers.insert(providers_id, (code, PolicyDocument::from_jsonb(policy.as_ref())));
+					slot.insert((code, PolicyDocument::from_jsonb(policy.as_ref())));
 				}
 				let (code, doc) = &providers[&providers_id];
 				(Some(code.as_str()), doc.clone())
