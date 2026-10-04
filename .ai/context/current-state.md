@@ -88,7 +88,9 @@ Outbox `domain_events` (`rate.published`, `rate.effective` diferido a `valid_fro
 - `cargo test` → unitarias (sin servicios externos).
 - `cargo test -- --ignored` → `#[sqlx::test]` + Redis (≈ 50 tests): repos, servicio, scheduler, importador, endpoints, admin. Requiere un cluster bootstrapeado con `.github/ci/test-db-roles.sql`.
 - `LIVE_PROVIDER_TESTS=1` → llamadas reales a BCRA, TRM, Binance (y Banxico con token).
-- CI (`.github/workflows/ci.yaml`): job `Build and Test` + job `Integration Tests` con servicios Postgres 16 y Redis 7.
+- CI (`.github/workflows/ci.yaml`): job `Build and Test` (build + tests + `clippy --all-targets -D warnings`, bloqueante) + job `Integration Tests` con servicios Postgres 16 y Redis 7 + job `Dependency licenses and advisories` (`cargo deny check licenses advisories` con [`deny.toml`](../../deny.toml); **solo advertencia**, no bloquea). Rust stable (el mismo que el builder Docker `rust:1-slim-bookworm`), cache `Swatinem/rust-cache`, runs de PR cancelados por un push nuevo. `cargo fmt --check` queda comentado hasta el PR que formatee el código.
+- `.github/workflows/docker.yaml`: build sin push de las imágenes alpine y debian cuando cambian `docker/*.Dockerfile`, `Cargo.toml` o `Cargo.lock` (en `main` además calienta la cache que reutiliza el publish).
+- `.github/workflows/publish.yaml` (release publicado): reutiliza `ci.yaml` (`workflow_call`) y luego construye y pushea a Docker Hub un job por variante (debian → `vX.Y.Z` + `latest`; alpine → `vX.Y.Z-alpine` + `alpine`), `linux/amd64` (Intel/Ryzen, Linux/Windows, VPS Contabo). GHCR (spec 14) sigue pendiente.
 
 ## Configuración nueva (además de `DB_*` / `CACHE_*`)
 

@@ -21,7 +21,7 @@ pub struct ApiInfoResponse {
 // for money). The `#[serde(with = "...::str_option")]` attribute serializes
 // each Decimal as a JSON string ("520.9142") rather than a float — preserving
 // every significant digit when consumers parse the response.
-#[derive(Deserialize, Serialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone, Default)]
 pub struct RateResponse {
 	pub source: Option<String>,
 	pub currency: Option<String>,
@@ -74,34 +74,6 @@ pub struct RateResponse {
 	pub contributing_sources: Option<serde_json::Value>,
 }
 
-// Default implementation to RateResponse struct
-impl Default for RateResponse {
-	fn default() -> Self {
-		Self {
-			source: None,
-			base_currency: None,
-			currency: None,
-			timestamp: None,
-			rate: None,
-			inverted_rate: None,
-			// difference
-			previous_rate: None,
-			percent_difference: None,
-			amount_difference: None,
-			status: None,
-			trade_side: None,
-			median_rate: None,
-			sample_size: None,
-			published_at: None,
-			value_date: None,
-			valid_from: None,
-			valid_until: None,
-			next_valid_from: None,
-			average: None,
-			contributing_sources: None,
-		}
-	}
-}
 
 // Implement methods for the builder pattern
 impl RateResponse {

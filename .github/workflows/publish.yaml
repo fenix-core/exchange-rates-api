@@ -6,55 +6,21 @@ on:
       - published
 
 env:
-  CARGO_TERM_COLOR: always # Setup Cargo output
   DOCKER_HUB_REGISTRY: ${{ vars.DOCKER_HUB_REGISTRY || 'docker.io' }}
   DOCKER_HUB_REPOSITORY: ${{ vars.DOCKER_HUB_REPOSITORY || format('{0}/exchange-rates-api', vars.DOCKER_HUB_USERNAME) }}
 
 jobs:
-  build-and-test:
-    name: Build and Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out the repo
-        uses: actions/checkout@v6
-
-      - name: Instalar Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
-          # components: rustfmt, clippy # Optional: Uncomment to install rustfmt and clippy
-
-      - name: Cache Cargo build
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Build Release
-        run: cargo build --verbose --release
-
-      - name: Run Tests
-        run: cargo test --verbose
-
-      # - name: Run Clippy (Optional - Linter)
-      #   run: cargo clippy -- -D warnings # Run Clippy for code analysis
-      #   if: always() # Always run Clippy, even if the previous steps fail
-
-      # - name: Run Rustfmt (Optional - Formatter)
-      #   run: cargo fmt --all --check # Check code formatting
-      #   if: always() # Always run Rustfmt, even if the previous steps fail
-
+  # Same checks as every PR (build, unit + integration tests, clippy,
+  # dependency report): an image is only published from code that passes.
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yaml
 
   # Check secrets to push image in docker hub registry
   check-secrets-dhr:
     name: Check if Docker Hub registry information was set on secrets
     needs:
-      - build-and-test
+      - ci
     runs-on: ubuntu-latest
     outputs:
       is_have_secrets: ${{ steps.check_secret_job.outputs.is_have_secrets }}
@@ -65,33 +31,41 @@ jobs:
                 "${{ secrets.DOCKER_HUB_TOKEN }}" != "" ]]; \
           then
             echo "Secrets/Variables to use a container registry are configured in the repo"
-            echo "is_have_secrets=true" >> $GITHUB_OUTPUT
+            echo "is_have_secrets=true" >> "$GITHUB_OUTPUT"
           else
             echo "Secrets/Variables to use a container registry were not configured in the repo"
-            echo "is_have_secrets=false" >> $GITHUB_OUTPUT
+            echo "is_have_secrets=false" >> "$GITHUB_OUTPUT"
           fi
 
 
-  push-alpine-image-dhr:
-    name: Build and push docker Alpine image
+  push-image-dhr:
+    name: Build and push docker ${{ matrix.variant }} image
     needs:
       - check-secrets-dhr
     # Skip step based on secret
     if: needs.check-secrets-dhr.outputs.is_have_secrets == 'true'
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        platform:
-          - linux/amd64
-          - linux/amd64/v2
-          # - linux/arm64/v8
+        include:
+          # Debian: `vX.Y.Z` + `latest`.
+          - variant: debian
+            tags: |
+              type=ref,event=tag
+              type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
+          # Alpine (static musl): `vX.Y.Z-alpine` + `alpine`.
+          - variant: alpine
+            tags: |
+              type=ref,event=tag,suffix=-alpine
+              type=raw,value=alpine,enable=${{ !github.event.release.prerelease }}
 
     steps:
       - name: Check out the repo
         uses: actions/checkout@v6
 
       - name: Push to docker repository
-        run: echo "Pushing to Docker repository ${{ env.DOCKER_HUB_REPOSITORY }}"
+        run: echo "Pushing ${{ matrix.variant }} to Docker repository ${{ env.DOCKER_HUB_REPOSITORY }}"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -103,86 +77,31 @@ jobs:
           username: ${{ vars.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_TOKEN }}
 
-      - name: Docker metadata (Alpine)
+      - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.DOCKER_HUB_REPOSITORY }}
           flavor: |
             latest=false
-          tags: |
-            type=ref,event=tag,suffix=-alpine
-            type=raw,value=alpine,enable=${{ !github.event.release.prerelease }}
+          tags: ${{ matrix.tags }}
 
+      # linux/amd64 (x86-64 baseline) runs on Intel and AMD Ryzen, on Linux,
+      # on Windows (Docker Desktop / WSL2) and on the Contabo VPS. One image
+      # per tag: building several platforms in separate jobs with the same
+      # tags made the last push overwrite the others. Add `linux/arm64` here
+      # (same job, multi-arch manifest) if ARM hosts appear.
       - name: Build and Push Docker image
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ./docker/alpine.Dockerfile
-          platforms: ${{ matrix.platform }}
+          file: ./docker/${{ matrix.variant }}.Dockerfile
+          platforms: linux/amd64
           push: true
           build-args: |
             BUILD_VERSION=${{ github.event.release.tag_name }}
             BUILD_DATE=${{ github.event.release.published_at }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ github.workflow }}-alpine
-          cache-to: type=gha,mode=max,scope=${{ github.workflow }}-alpine
-
-
-  push-debian-image-dhr:
-    name: Build and push docker Debian image
-    needs:
-      - check-secrets-dhr
-    # Skip step based on secret
-    if: needs.check-secrets-dhr.outputs.is_have_secrets == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        platform:
-          - linux/amd64
-          - linux/amd64/v2
-          # - linux/arm64/v8
-
-    steps:
-      - name: Check out the repo
-        uses: actions/checkout@v6
-
-      - name: Push to docker repository
-        run: echo "Pushing to Docker repository ${{ env.DOCKER_HUB_REPOSITORY }}"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.DOCKER_HUB_REGISTRY }}
-          username: ${{ vars.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_TOKEN }}
-
-      - name: Docker metadata (Debian)
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.DOCKER_HUB_REPOSITORY }}
-          flavor: |
-            latest=false
-          tags: |
-            type=ref,event=tag
-            type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
-
-      - name: Build and Push Docker image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./docker/debian.Dockerfile
-          platforms: ${{ matrix.platform }}
-          push: true
-          build-args: |
-            BUILD_VERSION=${{ github.event.release.tag_name }}
-            BUILD_DATE=${{ github.event.release.published_at }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ github.workflow }}-debian
-          cache-to: type=gha,mode=max,scope=${{ github.workflow }}-debian
+          cache-from: type=gha,scope=image-${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=image-${{ matrix.variant }}

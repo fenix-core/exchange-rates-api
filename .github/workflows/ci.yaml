@@ -15,6 +15,14 @@ on:
     paths-ignore:
       - '**/*.md'
       - docker/**
+  # Reused by publish.yaml: a release is only built from code that passes CI.
+  workflow_call:
+
+# A newer push to the same PR cancels the run in progress; pushes to main
+# (and calls from a release) always run to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always # Setup Cargo output
@@ -29,21 +37,12 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable # Install Rust stable version
+        uses: dtolnay/rust-toolchain@stable # Latest stable, same as the Docker builder
         with:
-          toolchain: stable
-          # components: rustfmt, clippy # Optional: Uncomment to install rustfmt and clippy
+          components: clippy
 
       - name: Cache Cargo build
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+        uses: Swatinem/rust-cache@v2
 
       - name: Build
         run: cargo build --verbose
@@ -51,13 +50,12 @@ jobs:
       - name: Run tests
         run: cargo test --verbose
 
-      # - name: Run Clippy (Optional - Linter)
-      #   run: cargo clippy -- -D warnings # Run Clippy for code analysis
-      #   if: always() # Always run Clippy, even if the previous steps fail
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
 
-      # - name: Run Rustfmt (Optional - Formatter)
-      #   run: cargo fmt --all --check # Check code formatting
-      #   if: always() # Always run Rustfmt, even if the previous steps fail
+      # Enable once the codebase is formatted (separate PR: `cargo fmt --all`).
+      # - name: Run Rustfmt
+      #   run: cargo fmt --all --check
 
   integration:
     name: Integration Tests (Postgres + Redis)
@@ -95,19 +93,9 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
 
       - name: Cache Cargo build
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+        uses: Swatinem/rust-cache@v2
 
       # Project roles + search_path required by the migrations (see the
       # header of the SQL file). `psql` ships with the ubuntu runner image.
@@ -116,3 +104,25 @@ jobs:
 
       - name: Run integration tests
         run: cargo test --verbose -- --ignored
+
+  dependencies:
+    name: Dependency licenses and advisories (warning only)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v6
+
+      # Reported, never blocking: a new RustSec advisory must not stop a merge
+      # or a release by itself. The step may fail; the job stays green and a
+      # warning annotation points at the findings. See deny.toml.
+      - name: cargo deny (licenses + advisories)
+        id: deny
+        continue-on-error: true
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses advisories
+
+      - name: Report findings as a warning
+        if: steps.deny.outcome == 'failure'
+        run: echo "::warning title=cargo deny::Dependency license/advisory findings (non-blocking). See the 'cargo deny' step log and deny.toml."

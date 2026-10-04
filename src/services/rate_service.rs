@@ -410,7 +410,7 @@ pub async fn persist_rates(
 	// (`events_repo::record_rate_events`), so a back-filled window (BCRA's
 	// 10 days) notifies once, not once per day.
 	let mut ordered: Vec<&RawRate> = rates.iter().collect();
-	ordered.sort_by(|left, right| right.published_at.cmp(&left.published_at));
+	ordered.sort_by_key(|rate| std::cmp::Reverse(rate.published_at));
 
 	let mut inserted: u32 = 0;
 	for raw in ordered {

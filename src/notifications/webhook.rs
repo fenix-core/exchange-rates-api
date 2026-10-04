@@ -104,6 +104,8 @@ pub fn build_client(timeout: Duration) -> Client {
 
 /// POST one delivery. Any 2xx is success; everything else (network error,
 /// 3xx beyond the redirect limit, 4xx, 5xx) is a retryable failure.
+/// One argument per signed header / body part, on purpose.
+#[allow(clippy::too_many_arguments)]
 pub async fn send(
 	client:      &Client,
 	url:         &str,

@@ -193,6 +193,9 @@ fn parse_target(raw: &str) -> Option<Target> {
 	}
 }
 
+/// Bytes → text for a delimited file's declared `encoding`.
+type Decoder = fn(&[u8]) -> Result<String, String>;
+
 impl NativeSpec {
 	/// Parse and validate a spec. Errors are human-readable; they surface to
 	/// admins when a seed row is malformed.
@@ -266,7 +269,7 @@ impl NativeSpec {
 		}
 	}
 
-	fn decoder(&self) -> Result<fn(&[u8]) -> Result<String, String>, String> {
+	fn decoder(&self) -> Result<Decoder, String> {
 		match self.encoding.to_ascii_lowercase().as_str() {
 			"utf-8" | "utf8" => Ok(decode_utf8),
 			"latin1" | "latin-1" | "iso-8859-1" => Ok(decode_latin1),

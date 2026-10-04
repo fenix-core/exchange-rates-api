@@ -274,6 +274,8 @@ impl ValidityWindow {
 ///
 /// Providers are pure — they MUST NOT persist, cache, or decide when to fetch.
 /// Those concerns live in the service layer.
+// `async_trait` marks the boxed futures `#[must_use]`, which they already are.
+#[allow(clippy::double_must_use)]
 #[async_trait]
 pub trait ExchangeProvider: Send + Sync {
 	/// Static metadata (no I/O).

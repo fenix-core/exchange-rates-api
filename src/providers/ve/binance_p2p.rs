@@ -193,7 +193,7 @@ pub fn median(values: &[Decimal]) -> Option<Decimal> {
 	let mut sorted = values.to_vec();
 	sorted.sort();
 	let middle = sorted.len() / 2;
-	Some(if sorted.len() % 2 == 0 {
+	Some(if sorted.len().is_multiple_of(2) {
 		(sorted[middle - 1] + sorted[middle]) / Decimal::TWO
 	} else {
 		sorted[middle]
