@@ -2,7 +2,8 @@
 //
 // Tiny in-process HTTP server for provider tests: serves one canned
 // response and records the request (path + query + headers) so tests can
-// assert what the provider sent. Bound to an ephemeral localhost port.
+// assert what the provider sent — or, with `serve_routes`, a few canned
+// paths. Bound to an ephemeral localhost port.
 
 use std::sync::{Arc, Mutex};
 
@@ -55,4 +56,41 @@ pub async fn serve(
 		axum::serve(listener, app).await.unwrap();
 	});
 	(format!("http://{address}"), recorded)
+}
+
+/// One canned route for [`serve_routes`].
+#[derive(Clone)]
+pub struct Route {
+	pub path:   &'static str,
+	pub status: StatusCode,
+	pub body:   Vec<u8>,
+}
+
+#[derive(Clone)]
+struct Routes {
+	routes:    Arc<Vec<Route>>,
+	requested: Arc<Mutex<Vec<String>>>,
+}
+
+async fn respond_route(State(routes): State<Routes>, request: Request) -> Response {
+	let path = request.uri().path().to_string();
+	routes.requested.lock().unwrap().push(path.clone());
+	match routes.routes.iter().find(|route| route.path == path) {
+		Some(route) => (route.status, route.body.clone()).into_response(),
+		None => StatusCode::NOT_FOUND.into_response(),
+	}
+}
+
+/// Serve several paths (anything else → 404). Returns the base URL and the
+/// paths requested, in order.
+pub async fn serve_routes(routes: Vec<Route>) -> (String, Arc<Mutex<Vec<String>>>) {
+	let requested = Arc::new(Mutex::new(Vec::new()));
+	let state = Routes { routes: Arc::new(routes), requested: Arc::clone(&requested) };
+	let app = Router::new().fallback(respond_route).with_state(state);
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	tokio::spawn(async move {
+		axum::serve(listener, app).await.unwrap();
+	});
+	(format!("http://{address}"), requested)
 }

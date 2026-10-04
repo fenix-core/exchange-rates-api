@@ -587,6 +587,7 @@ pub fn build_fetch_context(previous_hashes: HashMap<CurrencyCode, String>) -> Fe
 		previous_hashes,
 		timeout:          DEFAULT_FETCH_TIMEOUT,
 		user_agent:       DEFAULT_USER_AGENT.to_string(),
+		include_history:  false,
 	}
 }
 

@@ -399,8 +399,9 @@ async fn generic_route_without_db_serves_fetch_as_is(pool: PgPool) {
 	let (status, body) = get_json(state, "/v1/ar/bcra/usd").await;
 	assert_eq!(status, StatusCode::OK, "{body}");
 	assert_eq!(dec_field(&body["rate"]), dec("1523.0868"), "newest of the window");
-	assert_eq!(body["status"], "?");
-	assert!(body["previous_rate"].is_null());
+	// The fetched window is a timeline: the previous day is compared, as with a DB.
+	assert_eq!(dec_field(&body["previous_rate"]), dec("1523.2254"));
+	assert_eq!(body["status"], "<");
 }
 
 #[sqlx::test(migrations = "./migrations")]
