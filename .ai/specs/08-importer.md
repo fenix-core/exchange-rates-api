@@ -322,6 +322,8 @@ Reglas de validación del spec (se rechaza al cargarlo):
 
 `20261002010000_seed_bcv_bulk_format_v1.sql`: hoja por día, `Fecha Valor` en `D5` como `published_at` (misma convención que el scraper), tasa = columna G `Venta (ASK) Bs./M.E.` — la cifra que publica el home del BCV (USD 871,3689 para fecha valor 05/10/2026 en ambas fuentes). Fixture en `tests/fixtures/bcv/historical/v1/`.
 
+El provider `ve_bcv` reutiliza este mismo spec (`history_spec()` en `src/providers/ve/bcv.rs`; un test verifica que coincide con el seed) para leer en vivo el XLS del trimestre en curso (y el anterior si aún no tiene una tasa vigente) cuando `FetchContext::include_history` está activo — solo en el path sin DB, para distinguir la tasa vigente de la publicada por adelantado. El scheduler sigue leyendo solo el home.
+
 ## Decisiones de implementación (2026-10-02)
 
 Precisan o corrigen el borrador de arriba:

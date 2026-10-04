@@ -122,6 +122,11 @@ pub struct FetchContext {
 	pub previous_hashes: HashMap<CurrencyCode, String>,
 	pub timeout: Duration,
 	pub user_agent: String,
+	/// Also return recent history the source offers (BCV's quarterly
+	/// workbook), so the rate in force can be told apart from one published
+	/// ahead. Set by the stateless API path, where there is no stored
+	/// history; scheduled fetches leave it off.
+	pub include_history: bool,
 }
 
 impl FetchContext {
@@ -131,6 +136,7 @@ impl FetchContext {
 			previous_hashes: HashMap::new(),
 			timeout,
 			user_agent: user_agent.into(),
+			include_history: false,
 		}
 	}
 }
