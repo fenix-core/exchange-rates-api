@@ -81,6 +81,14 @@ calamine = { version = "0.36", features = ["chrono"] }
 hmac = "0.13"
 sha2 = "0.11"
 
+# Auth (spec 09, Fase 4) — self-hosted per ADR 0007:
+#   * `jsonwebtoken` — HS256 access tokens (15 min).
+#   * `argon2`       — argon2id password hashing (OWASP defaults).
+#   * `subtle`       — constant-time comparison of API key hashes.
+jsonwebtoken = "9"
+argon2 = "0.5"
+subtle = "2"
+
 # Retry jitter in the scheduler job runner — randomises backoff delays so a
 # fleet of replicas does not synchronise on the same upstream after a failure.
 # Spec 07 mentions this as a planned dep; we land it with the consumer task.

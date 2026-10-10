@@ -9,6 +9,7 @@ use axum::{routing::get, Router};
 
 use crate::admin;
 use crate::app_state::AppState;
+use crate::auth;
 use crate::v1;
 
 pub fn build_router(app_state: AppState) -> Router {
@@ -30,6 +31,11 @@ pub fn build_router(app_state: AppState) -> Router {
 			"/v1/{country}/{provider}/{currency}/history",
 			get(v1::history::get_rate_history_handler),
 		);
+
+	// Accounts need both the auth settings and persistence.
+	if app_state.auth.is_some() && app_state.pool.is_some() {
+		router = router.merge(auth::handlers::router());
+	}
 
 	if let Some(token) = app_state.admin_token.clone() {
 		router = router.merge(admin::router(token));

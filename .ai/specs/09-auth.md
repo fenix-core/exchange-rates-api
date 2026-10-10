@@ -4,6 +4,18 @@
 >
 > **Política:** auth construida self-hosted. Clerk, Auth0 y similares **excluidos** por [ADR 0007](../decisions/0007-only-free-tools.md) (free tier limitado, paid pasado umbral). Aceptamos el costo de implementar JWT + argon2 a mano.
 
+## Implementación (2026-10-09)
+
+Primer corte en `src/auth/` (Fase 4). Diferencias con los snippets de abajo, deliberadas:
+
+- `sub` del JWT = `users.uuid` (ADR 0006: los ids internos no salen de la API); se validan `iss` y el algoritmo (solo HS256). `UserAuth` relee el usuario en cada request: suspender/banear aplica al instante, no al expirar el token.
+- Refresh tokens opacos (64 alfanuméricos, se guarda su SHA-256) con **rotación de un solo uso** por familia (`refresh_tokens.family_uuid`). Presentar uno ya rotado = robo → se revoca toda la familia. `logout` revoca la familia.
+- API key: prefijo de 8 chars `[a-z2-7]`, secreto de 48 alfanuméricos (≈ 285 bits), sin dependencia de base32/base64. Límite de keys activas por usuario (`API_KEYS_MAX_PER_USER`).
+- Login: un único 401 genérico y costo argon2 igual para emails inexistentes (hash dummy) — sin enumeración de cuentas. Cuenta no activa → 403.
+- Sin proveedor de email aún: el registro crea usuarios `active` con `email_verified_at` NULL.
+- Config: `JWT_SECRET` (≥ 32 bytes), `JWT_ACCESS_TTL_S`, `JWT_REFRESH_TTL_DAYS`, `API_KEY_ENV`, `API_KEYS_MAX_PER_USER`. Sin secreto o sin DB, `/auth/*` y `/me/*` no se montan.
+- Pendiente: `quota_guard`, rate limit por IP, `/me/usage`, trials, RBAC del panel admin, verificación de email y recuperación de contraseña.
+
 ## Dos esquemas paralelos
 
 | Esquema | Para | Header |

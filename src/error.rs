@@ -31,6 +31,14 @@ pub enum AppError {
 	#[error("unauthorized")]
 	Unauthorized,
 
+	/// Authenticated but not allowed (suspended account, scope, country).
+	#[error("forbidden: {0}")]
+	Forbidden(String),
+
+	/// The resource already exists (e.g. an email already registered).
+	#[error("conflict: {0}")]
+	Conflict(String),
+
 	#[error("internal error: {0}")]
 	Internal(String),
 }
@@ -62,6 +70,8 @@ impl IntoResponse for AppError {
 				"missing or invalid credentials".to_string(),
 				None,
 			),
+			AppError::Forbidden(detail) => (StatusCode::FORBIDDEN, "forbidden", "Forbidden", detail, None),
+			AppError::Conflict(detail) => (StatusCode::CONFLICT, "conflict", "Conflict", detail, None),
 			AppError::Internal(detail) => {
 				// Log the cause, never leak it to the client.
 				tracing::error!(%detail, "Internal error");

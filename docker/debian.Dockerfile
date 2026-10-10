@@ -97,6 +97,12 @@ ENV \
 	WEBHOOK_SIGNING_KEY="" \
 	WEBHOOK_TIMEOUT_S="10" \
 	WEBHOOK_ALLOW_HTTP="N" \
+	# Accounts + API keys (Fase 4). JWT_SECRET >= 32 bytes; empty = /auth, /me off.
+	JWT_SECRET="" \
+	JWT_ACCESS_TTL_S="900" \
+	JWT_REFRESH_TTL_DAYS="30" \
+	API_KEY_ENV="live" \
+	API_KEYS_MAX_PER_USER="10" \
 	VERSION=${BUILD_VERSION} \
 	VERSION_DATE=${BUILD_DATE} \
 	TZ="Europe/Berlin"
