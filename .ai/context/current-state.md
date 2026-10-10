@@ -65,6 +65,7 @@ src/
 | `GET /v1/{country}` | providers del país |
 | `GET /v1/{country}/{provider}[/{currency}]` | tasa **en vigor** (default) o `?next=true` la próxima ya publicada; cache → DB → fetch en vivo (si el provider lo permite); `?trade_side=` en Binance |
 | `GET /v1/{country}/holidays` | feriados nacionales del año (`?year=`) |
+| `GET /v1/public/widget/{country}/{provider}` | widget: JSON compacto o tarjeta HTML para `<iframe>` (`?format=html`, `?currencies=`, `theme`, `lang`); `max-age=300` + `stale-while-revalidate` |
 | `GET /v1/{country}/{provider}/{currency}/history` | `from`/`to`, `granularity` raw/daily/weekly/monthly, `skip`/`limit` + `total` |
 | `POST /admin/providers/{code}/import` | multipart; CSV/TSV/PSV/TXT o `native` (versionado); 202 + job en background |
 | `GET /admin/imports/{id}` | estado del job |

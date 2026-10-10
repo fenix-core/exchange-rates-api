@@ -752,6 +752,46 @@ async fn rates_support_conditional_get(pool: PgPool) {
 }
 
 
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn widget_serves_compact_json_and_an_embeddable_card(pool: PgPool) {
+	let (providers_id, _) = ids(&pool, BCV, "USD").await;
+	rate_service::persist_raw_rates(&pool, providers_id, &bcv_publication("866.5612", at("2026-10-02T04:00:00Z")))
+		.await
+		.unwrap();
+	let state = state_with(pool, vec![]);
+
+	let (status, body) = get_json(state.clone(), "/v1/public/widget/ve/bcv?currencies=usd,eur").await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["source"], "ve_bcv");
+	assert_eq!(body["base_currency"], "VES");
+	let currencies: Vec<&str> = body["rates"].as_array().unwrap().iter().map(|rate| rate["currency"].as_str().unwrap()).collect();
+	assert_eq!(currencies, ["USD", "EUR"], "requested order");
+	assert_eq!(dec_field(&body["rates"][0]["rate"]), dec("866.5612"));
+	assert_eq!(body["rates"][0]["direction"], "unknown", "first publication");
+
+	let request = || Request::builder().uri("/v1/public/widget/ve/bcv?format=html&theme=dark");
+	let first = build_router(state.clone()).oneshot(request().body(Body::empty()).unwrap()).await.unwrap();
+	assert_eq!(first.status(), StatusCode::OK);
+	assert_eq!(first.headers()["content-type"], "text/html; charset=utf-8");
+	let cache_control = first.headers()["cache-control"].to_str().unwrap().to_string();
+	assert!(cache_control.starts_with("public, max-age=") && cache_control.ends_with("stale-while-revalidate=600"), "{cache_control}");
+	let etag = first.headers()["etag"].clone();
+	let html = String::from_utf8(axum::body::to_bytes(first.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+	assert!(html.contains("data-theme=\"dark\"") && html.contains("USD/VES"), "{html}");
+
+	let second = build_router(state.clone())
+		.oneshot(request().header("if-none-match", etag).body(Body::empty()).unwrap())
+		.await
+		.unwrap();
+	assert_eq!(second.status(), StatusCode::NOT_MODIFIED);
+
+	let (status, _) = get_json(state.clone(), "/v1/public/widget/ve/bcv?currencies=jpy").await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	let (status, _) = get_json(state, "/v1/public/widget/zz/nope").await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 
 // =====================================================================
 // Average: /average alias, affects_average flag, ?promedio=true
