@@ -63,7 +63,7 @@ Loaded from `.env`. Minimum required to run locally:
 | `SCHEDULER_ENABLED` | `Y` | When truthy (`Y`/`YES`/`TRUE`/`T`/`1`), the `tokio-cron-scheduler` executor starts at boot. Set to anything else for dev/CI runs that should not scrape upstream providers. |
 | `SCHEDULER_RELOAD_INTERVAL_S` | `300` | How often (seconds) the scheduler re-syncs its jobs with the `providers` table (new / disabled providers, cron changes). Must be a positive integer; non-positive or unparseable values fall back to the default. |
 | `SCHEDULER_LOCK_TTL_S` | `300` | TTL (seconds) of the per-provider fetch lock `lock:fetch:{providers_id}` taken on the cache before each scheduled fetch, so only one replica fetches per tick. |
-| `ADMIN_API_TOKEN` | *(empty)* | Bearer token (≥ 32 chars) for `/admin/*` (bulk imports). Empty or shorter → admin routes are not mounted. Interim until users/API keys (Fase 4). |
+| `ADMIN_API_TOKEN` | *(empty)* | Break-glass bearer token (≥ 32 chars) for `/admin/*` with every permission — used to assign the first staff roles. Staff users authenticate with their own access token (RBAC). Admin routes are mounted when this is set or accounts are enabled. |
 | `BANXICO_TOKEN` | *(empty)* | Banxico SIE API token ([free registration](https://www.banxico.org.mx/SieAPIRest/service/v1/token)). Empty → the MX/Banxico provider is not registered. |
 | `BINANCE_P2P_TRANS_AMOUNT` | `10000` | Reference trade size in VES for the Binance P2P search (ads a regular user can take). Raise it as the bolívar devalues. |
 | `NOTIFICATIONS_ENABLED` | `Y` | Runs the notification dispatcher (outbox → channels, ADR 0013). |
@@ -249,6 +249,11 @@ GET|DELETE /admin/webhooks/{id}, GET /admin/webhooks/{id}/deliveries, POST /admi
 GET /admin/plans, PUT /admin/plans/{code} → Plan quotas (null = unlimited) and trial days
 PUT /admin/users/{id}/limits           → Per-user quota overrides + trial end
 PUT /admin/api-keys/{id}/limits        → Per-key caps
+GET /admin/me, GET /admin/roles         → Caller's permissions; staff roles and their permissions
+GET /admin/users[?status=&email=&skip=&limit=], GET /admin/users/{id}
+PUT /admin/users/{id}/status|role      → Suspend/ban (revokes sessions and keys at once) / business role
+GET|PUT /admin/users/{id}/staff-roles  → Staff roles (RBAC: super_admin, provider_manager, user_manager,
+                                         billing_manager, read_only_auditor); PUT needs `roles:write`
 ```
 
 Full OpenAPI / Swagger UI will be served at `/docs` once `utoipa` is wired (Phase 4+).

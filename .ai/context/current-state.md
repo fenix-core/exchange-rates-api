@@ -8,7 +8,7 @@
 
 API REST en Rust + **Axum 0.8** con persistencia en **PostgreSQL 16** (sqlx), cache in-memory o Redis-compatible, **scheduler** cron por provider con retries, lock distribuido y auditoría, **importador masivo** (CSV genérico + formatos nativos declarativos de cada banco central) y **6 providers en 4 países**. La Fase 1 (API libre funcional) está al 98 %: quedan 2 tareas que dependen de recursos externos (ver al final).
 
-Fase 4 en curso: cuentas de usuario (`/auth/*`, JWT + refresh rotativo), API keys (`/me/keys`) con cuotas por plan/usuario/key sobre `/v1/*` (que sigue abierto sin key), rate limit por IP y `/me/usage`. Falta RBAC del panel admin y los flujos de email. No hay planes, billing, OpenAPI ni frontends; los webhooks existen solo administrados por admin.
+Fase 4 en curso: cuentas de usuario (`/auth/*`, JWT + refresh rotativo), API keys (`/me/keys`) con cuotas por plan/usuario/key sobre `/v1/*` (que sigue abierto sin key), rate limit por IP y `/me/usage`. RBAC normalizado en `/admin/*` (roles de staff con permisos; `ADMIN_API_TOKEN` como break-glass) y `/admin/users`. Faltan los flujos de email (verificación, recuperar contraseña). No hay planes, billing, OpenAPI ni frontends; los webhooks existen solo administrados por admin.
 
 ## Stack (`Cargo.toml`)
 
@@ -30,7 +30,7 @@ Crate **lib + 2 binarios**: `exchange-rate-api` (`serve` / `migrate`, `default-r
 src/
 ├── lib.rs / main.rs / routes.rs / app_state.rs / error.rs / models.rs
 ├── bin/importer.rs              # CLI de importación offline
-├── admin/                       # /admin/* (bearer ADMIN_API_TOKEN): imports
+├── admin/                       # /admin/*: RBAC (access.rs) + break-glass ADMIN_API_TOKEN; imports, users, limits
 ├── auth/                        # Fase 4: password (argon2id), jwt, tokens, api_key, extractors, /auth + /me
 ├── v1/                          # root, sources (/v1/{country}), rates (genérico), history
 ├── services/rate_service.rs     # cambio vs previo, TTL de cache, persistencia, agregados
@@ -72,6 +72,7 @@ src/
 | `GET /me`, `GET\|POST /me/keys`, `DELETE /me/keys/{id}` | perfil y API keys `xrk_{env}_{prefix}_{secret}` (la key completa se muestra una vez) |
 | `GET /me/usage` | plan, trial, uso hoy/mes vs límites, historial por key |
 | `GET /admin/plans`, `PUT /admin/plans/{code}`, `PUT /admin/users/{id}/limits`, `PUT /admin/api-keys/{id}/limits` | límites configurables |
+| `GET /admin/me`, `GET /admin/roles`, `GET /admin/users[/{id}]`, `PUT /admin/users/{id}/status\|role`, `GET\|PUT /admin/users/{id}/staff-roles` | administración de cuentas y RBAC |
 | `POST /admin/providers/{code}/import` | multipart; CSV/TSV/PSV/TXT o `native` (versionado); 202 + job en background |
 | `GET /admin/imports/{id}` | estado del job |
 

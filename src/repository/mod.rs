@@ -19,6 +19,7 @@ pub mod plans_repo;
 pub mod providers_repo;
 pub mod rate_fetch_attempts_repo;
 pub mod rates_repo;
+pub mod rbac_repo;
 pub mod refresh_tokens_repo;
 pub mod users_repo;
 pub mod webhooks_repo;

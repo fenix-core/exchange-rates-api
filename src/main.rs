@@ -195,7 +195,7 @@ async fn run_serve() -> anyhow::Result<()> {
 
 	let admin_token = admin::admin_token_from_env();
 	if admin_token.is_some() {
-		info!("Admin API enabled (`ADMIN_API_TOKEN` set).");
+		info!("Admin break-glass token enabled (`ADMIN_API_TOKEN` set).");
 	}
 	let auth = exchange_rate_api::auth::AuthConfig::from_env();
 	match (&auth, &db_pool) {
