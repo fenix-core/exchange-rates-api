@@ -197,9 +197,16 @@ async fn run_serve() -> anyhow::Result<()> {
 	if admin_token.is_some() {
 		info!("Admin API enabled (`ADMIN_API_TOKEN` set).");
 	}
+	let auth = exchange_rate_api::auth::AuthConfig::from_env();
+	match (&auth, &db_pool) {
+		(Some(_), Some(_)) => info!("Auth API enabled (`JWT_SECRET` set): /auth/*, /me/*."),
+		(Some(_), None) => warn!("`JWT_SECRET` is set but there is no database — auth API disabled."),
+		_ => {}
+	}
 	let notifications = exchange_rate_api::notifications::NotificationsConfig::from_env();
 	let app_state = AppState::new(db_pool, cache_backend, provider_registry)
 		.with_admin_token(admin_token)
+		.with_auth(auth)
 		.with_notifications(notifications.clone());
 
 	// Outbox dispatcher (ADR 0013 stage 2). Runs on every replica; row

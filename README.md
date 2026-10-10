@@ -71,6 +71,11 @@ Loaded from `.env`. Minimum required to run locally:
 | `WEBHOOK_SIGNING_KEY` | *(empty)* | Master key (≥ 32 chars) from which each webhook subscription's signing secret is derived. Empty → webhook channel disabled. |
 | `WEBHOOK_TIMEOUT_S` | `10` | Timeout of each webhook POST. |
 | `WEBHOOK_ALLOW_HTTP` | `N` | Accept `http://` webhook URLs (development only). |
+| `JWT_SECRET` | *(empty)* | HS256 secret (≥ 32 bytes) for access tokens. Empty or shorter, or no database → `/auth/*` and `/me/*` are not mounted. |
+| `JWT_ACCESS_TTL_S` | `900` | Access token lifetime (seconds). |
+| `JWT_REFRESH_TTL_DAYS` | `30` | Refresh token lifetime (days); refresh tokens rotate on every use. |
+| `API_KEY_ENV` | `live` | `live` or `test`, embedded in new API keys (`xrk_{env}_{prefix}_{secret}`). |
+| `API_KEYS_MAX_PER_USER` | `10` | Active API keys a user may hold. |
 | `IMPORT_SPOOL_DIR` | *system temp*`/exchange-rates-imports` | Directory where bulk-import uploads are spooled while the background job runs. |
 
 If `DB_URL` is empty, or the database cannot be reached at startup, the API runs **without persistence**: every provider is fetched live (Binance P2P included) and the result is cached (BCV 15 min, BCRA/TRM 5 min, Binance 30 min — never past the moment a published-ahead rate takes effect), and the Dólar Promedio is computed on the fly from the other VE providers. Rates are placed on their validity timeline, so routes serve the rate **in force** with its previous rate and `valid_from` / `valid_until` / `next_valid_from` — BCV reads its official quarterly workbook besides the homepage, which already shows Monday's rate on Friday — and `?next=true` returns the one published ahead (for the average: each source's next rate, or its current one when it has none; `404` if no source has one). No stored history (`/history`), no scheduler, no notifications. The connection is only attempted at startup — restart once the database is available.
@@ -222,6 +227,11 @@ GET /v1/ve/promedio/usd                → Dólar Promedio: mean of the VE provi
                                          rate route to include the average ({CUR}_AVERAGE rows / `average` field).
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Stored history (raw|daily|weekly|monthly)
+
+POST /auth/register | /auth/login     → Account + tokens ({access_token (15 min), refresh_token}; requires JWT_SECRET)
+POST /auth/refresh | /auth/logout     → Rotate the refresh token / end the session
+GET  /me                              → Profile (Authorization: Bearer <access_token>)
+GET|POST /me/keys, DELETE /me/keys/{id} → API keys `xrk_live_…` (POST shows the full key once)
 
 POST /admin/providers/{code}/import    → Bulk import (multipart; requires ADMIN_API_TOKEN)
 GET  /admin/imports/{id}               → Import job status

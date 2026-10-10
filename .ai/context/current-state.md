@@ -8,7 +8,7 @@
 
 API REST en Rust + **Axum 0.8** con persistencia en **PostgreSQL 16** (sqlx), cache in-memory o Redis-compatible, **scheduler** cron por provider con retries, lock distribuido y auditoría, **importador masivo** (CSV genérico + formatos nativos declarativos de cada banco central) y **6 providers en 4 países**. La Fase 1 (API libre funcional) está al 98 %: quedan 2 tareas que dependen de recursos externos (ver al final).
 
-Todavía **no** hay auth de usuarios, planes, billing, OpenAPI ni frontends (Fases 2–8); los webhooks existen solo administrados por admin.
+Fase 4 en curso: cuentas de usuario (`/auth/*`, JWT + refresh rotativo) y API keys (`/me/keys`) — todavía sin cuotas ni aplicación de keys sobre `/v1/*`. No hay planes, billing, OpenAPI ni frontends; los webhooks existen solo administrados por admin.
 
 ## Stack (`Cargo.toml`)
 
@@ -31,6 +31,7 @@ src/
 ├── lib.rs / main.rs / routes.rs / app_state.rs / error.rs / models.rs
 ├── bin/importer.rs              # CLI de importación offline
 ├── admin/                       # /admin/* (bearer ADMIN_API_TOKEN): imports
+├── auth/                        # Fase 4: password (argon2id), jwt, tokens, api_key, extractors, /auth + /me
 ├── v1/                          # root, sources (/v1/{country}), rates (genérico), history
 ├── services/rate_service.rs     # cambio vs previo, TTL de cache, persistencia, agregados
 ├── providers/
@@ -67,6 +68,8 @@ src/
 | `GET /v1/{country}/holidays` | feriados nacionales del año (`?year=`) |
 | `GET /v1/public/widget/{country}/{provider}` | widget: JSON compacto o tarjeta HTML para `<iframe>` (`?format=html`, `?currencies=`, `theme`, `lang`); `max-age=300` + `stale-while-revalidate` |
 | `GET /v1/{country}/{provider}/{currency}/history` | `from`/`to`, `granularity` raw/daily/weekly/monthly, `skip`/`limit` + `total` |
+| `POST /auth/register\|login\|refresh\|logout` | cuentas (requiere `JWT_SECRET` + DB); access token 15 min + refresh rotativo |
+| `GET /me`, `GET\|POST /me/keys`, `DELETE /me/keys/{id}` | perfil y API keys `xrk_{env}_{prefix}_{secret}` (la key completa se muestra una vez) |
 | `POST /admin/providers/{code}/import` | multipart; CSV/TSV/PSV/TXT o `native` (versionado); 202 + job en background |
 | `GET /admin/imports/{id}` | estado del job |
 
@@ -95,7 +98,7 @@ Outbox `domain_events` (`rate.published`, `rate.effective` diferido a `valid_fro
 
 ## Configuración nueva (además de `DB_*` / `CACHE_*`)
 
-`SCHEDULER_ENABLED`, `SCHEDULER_RELOAD_INTERVAL_S`, `SCHEDULER_LOCK_TTL_S`, `ADMIN_API_TOKEN`, `IMPORT_SPOOL_DIR`, `BANXICO_TOKEN`, `BINANCE_P2P_TRANS_AMOUNT`, `NOTIFICATIONS_ENABLED`, `NOTIFICATIONS_POLL_INTERVAL_S`, `WEBHOOK_SIGNING_KEY`, `WEBHOOK_TIMEOUT_S`, `WEBHOOK_ALLOW_HTTP`. Documentadas en `README.md`, `docker/env_template.env`, compose y Dockerfiles.
+`SCHEDULER_ENABLED`, `SCHEDULER_RELOAD_INTERVAL_S`, `SCHEDULER_LOCK_TTL_S`, `ADMIN_API_TOKEN`, `IMPORT_SPOOL_DIR`, `BANXICO_TOKEN`, `BINANCE_P2P_TRANS_AMOUNT`, `NOTIFICATIONS_ENABLED`, `NOTIFICATIONS_POLL_INTERVAL_S`, `WEBHOOK_SIGNING_KEY`, `WEBHOOK_TIMEOUT_S`, `WEBHOOK_ALLOW_HTTP`, `JWT_SECRET`, `JWT_ACCESS_TTL_S`, `JWT_REFRESH_TTL_DAYS`, `API_KEY_ENV`, `API_KEYS_MAX_PER_USER`. Documentadas en `README.md`, `docker/env_template.env`, compose y Dockerfiles.
 
 ## Infraestructura en producción (snapshot 2026-05-20, sin cambios)
 

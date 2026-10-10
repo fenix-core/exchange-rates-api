@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sqlx::PgPool;
 
+use crate::auth::AuthConfig;
 use crate::cache::Cache;
 use crate::notifications::NotificationsConfig;
 use crate::providers::ProviderRegistry;
@@ -21,6 +22,8 @@ use crate::providers::ProviderRegistry;
 //     the `/v1` route catalog.
 //   * `admin_token` — shared bearer token guarding `/admin/*` until real
 //     auth lands (Fase 4). `None` = admin routes not mounted.
+//   * `auth` — JWT / API key settings (Fase 4). `None` = `/auth/*` and
+//     `/me/*` not mounted.
 //
 // `PgPool`, `Cache`, `ProviderRegistry`, and `Arc` are all cheap to clone —
 // under the hood they share state via reference counting, so `AppState: Clone`
@@ -32,6 +35,7 @@ pub struct AppState {
 	pub provider_registry: ProviderRegistry,
 	pub admin_token:       Option<Arc<str>>,
 	pub notifications:     NotificationsConfig,
+	pub auth:              Option<AuthConfig>,
 }
 
 impl AppState {
@@ -43,12 +47,19 @@ impl AppState {
 			provider_registry,
 			admin_token: None,
 			notifications: NotificationsConfig::default(),
+			auth: None,
 		}
 	}
 
 	/// Enable the `/admin/*` routes behind `token`.
 	pub fn with_admin_token(mut self, token: Option<Arc<str>>) -> Self {
 		self.admin_token = token;
+		self
+	}
+
+	/// Enable `/auth/*` and `/me/*` with these settings.
+	pub fn with_auth(mut self, auth: Option<AuthConfig>) -> Self {
+		self.auth = auth;
 		self
 	}
 
@@ -92,6 +103,7 @@ impl std::fmt::Debug for AppState {
 			.field("provider_registry", &self.provider_registry)
 			.field("admin_token", &self.admin_token.as_ref().map(|_| "<redacted>"))
 			.field("notifications", &self.notifications)
+			.field("auth", &self.auth)
 			.finish()
 	}
 }
