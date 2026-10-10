@@ -419,6 +419,9 @@ CREATE TABLE holidays (
     name          TEXT NOT NULL,
     is_active     BOOLEAN NOT NULL DEFAULT true,
     status        holidays_status NOT NULL DEFAULT 'active',
+    recurrence_type    holidays_recurrence NOT NULL DEFAULT 'none',
+    easter_offset_days SMALLINT,      -- solo con recurrence_type = 'easter_offset'
+    recurrence_until   DATE,          -- fin opcional de una regla recurrente
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (countries_id, holiday_date)
@@ -426,10 +429,21 @@ CREATE TABLE holidays (
 
 CREATE INDEX idx_holidays_country_date ON holidays(countries_id, holiday_date) WHERE is_active;
 CREATE INDEX idx_holidays_status ON holidays(status);
+CREATE INDEX idx_holidays_recurring ON holidays(countries_id) WHERE recurrence_type <> 'none';
 
 CREATE TRIGGER trg_holidays_updated_at BEFORE UPDATE ON holidays
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 ```
+
+**Recurrencia anual** (migración `20261009000000_recurring_holidays.sql`, modelo del ERP):
+
+| `recurrence_type` | Significado |
+|---|---|
+| `none` | Feriado de una sola fecha (decretos, cierres puntuales). |
+| `yearly_fixed` | Mismo día/mes todos los años desde `YEAR(holiday_date)` (Año Nuevo, 5 de Julio…). |
+| `easter_offset` | Domingo de Pascua + `easter_offset_days` desde `YEAR(holiday_date)` (Carnaval −48/−47, Jueves/Viernes Santo −3/−2). |
+
+La expansión ocurre en la API (`src/providers/holidays.rs`, Pascua por el algoritmo gregoriano anónimo). Una fila fechada **inactiva** (`is_active = false` o `status` `moved`/`inactive`) cancela la ocurrencia recurrente de esa fecha: un decreto que traslada el feriado de un año agrega esa fila + una activa en la fecha nueva, sin tocar la regla. `GET /v1/{country}/holidays` devuelve una entrada por fecha (si dos reglas coinciden — p. ej. Viernes Santo el 19 de abril de 2030 — se lista una).
 
 ### 7. `users`
 

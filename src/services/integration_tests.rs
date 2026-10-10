@@ -680,12 +680,41 @@ async fn bcv_response_carries_both_dates_and_the_legacy_timestamp(pool: PgPool) 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
 async fn holidays_endpoint(pool: PgPool) {
-	let state = state_with(pool, vec![]);
+	let state = state_with(pool.clone(), vec![]);
 	let (status, body) = get_json(state.clone(), "/v1/ve/holidays?year=2026").await;
 	assert_eq!(status, StatusCode::OK, "{body}");
 	assert_eq!(body["meta"]["country"], "VE");
 	assert_eq!(body["meta"]["total"], 12);
 	assert_eq!(body["data"][0]["date"], "2026-01-01");
+
+	// Recurring rules: years never seeded row by row still get their days,
+	// Carnaval and Semana Santa computed from Easter (2030-04-21). In 2030
+	// Viernes Santo falls on 19 de abril: one entry per date → 11.
+	let (status, body) = get_json(state.clone(), "/v1/ve/holidays?year=2030").await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["meta"]["total"], 11, "{body}");
+	assert_eq!(body["data"][1]["date"], "2030-03-04");
+	assert_eq!(body["data"][1]["name"], "Lunes de Carnaval");
+	assert_eq!(body["data"][4]["date"], "2030-04-19", "Viernes Santo");
+
+	// A decree moves one year's holiday: the original date is marked
+	// `moved` and the new one added — the rule itself is untouched.
+	sqlx::query(
+		"INSERT INTO holidays (countries_id, holiday_date, name, status)
+		 SELECT countries_id, d, n, s::holidays_status FROM countries,
+		   (VALUES (DATE '2030-07-05', 'Día de la Independencia', 'moved'),
+		           (DATE '2030-07-08', 'Día de la Independencia (trasladado)', 'active')) AS v(d, n, s)
+		 WHERE code = 'VE'",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+	let (_, body) = get_json(state.clone(), "/v1/ve/holidays?year=2030").await;
+	let dates: Vec<&str> = body["data"].as_array().unwrap().iter().map(|day| day["date"].as_str().unwrap()).collect();
+	assert!(!dates.contains(&"2030-07-05") && dates.contains(&"2030-07-08"), "{dates:?}");
+	let (_, body) = get_json(state.clone(), "/v1/ve/holidays?year=2031").await;
+	assert_eq!(body["meta"]["total"], 12, "other years keep the rule");
+	assert!(body["data"].as_array().unwrap().iter().any(|day| day["date"] == "2031-07-05"), "{body}");
 
 	let (status, empty) = get_json(state.clone(), "/v1/ar/holidays?year=2026").await;
 	assert_eq!(status, StatusCode::OK, "known country, no rows yet");

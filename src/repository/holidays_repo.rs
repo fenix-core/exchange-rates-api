@@ -1,7 +1,7 @@
 // src/repository/holidays_repo.rs
 //
-// Materialise the active rows of `holidays` for one country into the
-// in-memory [`StaticHolidays`] map the validity engine consumes. One DB
+// Materialise the `holidays` rows of one country (dated + recurring) into
+// the in-memory [`HolidayCalendar`] the validity engine consumes. One DB
 // roundtrip per evaluation keeps the engine itself synchronous (and
 // trivially testable) while still letting an admin edit the table without
 // a redeploy.
@@ -16,54 +16,81 @@
 use chrono::NaiveDate;
 use sqlx::PgPool;
 
-use crate::providers::validity::StaticHolidays;
+use crate::providers::holidays::{HolidayCalendar, HolidayEntry, HolidayRecurrence};
 
-/// Load every active holiday for a country into a [`StaticHolidays`]
-/// snapshot keyed under `country_code` (matching the
-/// `validity_rule.holidays_calendar` field).
+#[derive(sqlx::FromRow)]
+struct HolidayRecord {
+	holiday_date:       NaiveDate,
+	name:               String,
+	recurrence_type:    String,
+	easter_offset_days: Option<i16>,
+	recurrence_until:   Option<NaiveDate>,
+	active:             bool,
+}
+
+impl HolidayRecord {
+	fn into_entry(self) -> HolidayEntry {
+		let recurrence = match (self.recurrence_type.as_str(), self.easter_offset_days) {
+			("yearly_fixed", _) => HolidayRecurrence::YearlyFixed,
+			("easter_offset", Some(offset)) => HolidayRecurrence::EasterOffset(offset),
+			_ => HolidayRecurrence::None,
+		};
+		HolidayEntry {
+			date: self.holiday_date,
+			name: self.name,
+			recurrence,
+			until: self.recurrence_until,
+			active: self.active,
+		}
+	}
+}
+
+/// Load the holiday calendar of a country — dated rows plus the recurring
+/// rules (`src/providers/holidays.rs`) — keyed under `country_code`
+/// (matching the `validity_rule.holidays_calendar` field).
 ///
-/// "Active" = `is_active = true AND status = 'active'`. Soft-disabled
-/// dates are excluded so admins can opt a year out without deleting the
-/// row.
+/// Inactive dated rows (`is_active = false` or `status <> 'active'`) are
+/// loaded too: they cancel the recurring occurrence on their date, so
+/// admins can opt one year out without deleting the rule.
 ///
-/// Empty result is a valid outcome: the returned `StaticHolidays`
-/// answers `is_holiday(...) = false` for every date, which the engine
-/// treats as "no holidays — never shift". This mirrors what
-/// `apply_holiday_behavior` already does when the calendar string is
-/// empty.
-pub async fn load_static_for_country(
+/// Empty result is a valid outcome: the calendar answers
+/// `is_holiday(...) = false` for every date, which the engine treats as
+/// "no holidays — never shift".
+pub async fn load_calendar_for_country(
 	pool:         &PgPool,
 	country_code: &str,
-) -> Result<StaticHolidays, sqlx::Error> {
-	let rows: Vec<(NaiveDate,)> = sqlx::query_as(
-		"SELECT h.holiday_date
+) -> Result<HolidayCalendar, sqlx::Error> {
+	let records: Vec<HolidayRecord> = sqlx::query_as(
+		"SELECT h.holiday_date,
+		        h.name,
+		        h.recurrence_type::TEXT AS recurrence_type,
+		        h.easter_offset_days,
+		        h.recurrence_until,
+		        (h.is_active AND h.status = 'active') AS active
 		 FROM holidays h
 		 JOIN countries c ON c.countries_id = h.countries_id
 		 WHERE c.code = $1
 		   AND c.is_active
-		   AND c.status = 'active'
-		   AND h.is_active
-		   AND h.status = 'active'",
+		   AND c.status = 'active'",
 	)
 	.bind(country_code)
 	.fetch_all(pool)
 	.await?;
 
-	let dates = rows.into_iter().map(|(date,)| date);
-	Ok(StaticHolidays::new().with(country_code.to_string(), dates))
+	Ok(HolidayCalendar::from_entries(country_code, records.into_iter().map(HolidayRecord::into_entry)))
 }
 
 /// A holiday as exposed by `GET /v1/{country}/holidays`.
-#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct HolidayRow {
 	#[serde(rename = "date")]
 	pub holiday_date: NaiveDate,
 	pub name:         String,
 }
 
-/// Active holidays of a country in `year`, chronological. `None` when the
-/// country is not in the catalog (lets the handler answer 404 instead of an
-/// ambiguous empty list).
+/// Holidays of a country in `year` — recurring rules expanded —
+/// chronological. `None` when the country is not in the catalog (lets the
+/// handler answer 404 instead of an ambiguous empty list).
 pub async fn list_for_country_year(
 	pool:         &PgPool,
 	country_code: &str,
@@ -79,19 +106,11 @@ pub async fn list_for_country_year(
 		return Ok(None);
 	}
 
-	let rows = sqlx::query_as::<_, HolidayRow>(
-		"SELECT h.holiday_date, h.name
-		 FROM holidays h
-		 JOIN countries c ON c.countries_id = h.countries_id
-		 WHERE c.code = $1
-		   AND EXTRACT(YEAR FROM h.holiday_date) = $2
-		   AND h.is_active
-		   AND h.status = 'active'
-		 ORDER BY h.holiday_date",
-	)
-	.bind(country_code)
-	.bind(year)
-	.fetch_all(pool)
-	.await?;
+	let calendar = load_calendar_for_country(pool, country_code).await?;
+	let rows = calendar
+		.occurrences(year)
+		.into_iter()
+		.map(|(holiday_date, name)| HolidayRow { holiday_date, name })
+		.collect();
 	Ok(Some(rows))
 }

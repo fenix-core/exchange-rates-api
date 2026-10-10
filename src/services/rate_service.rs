@@ -30,7 +30,8 @@ use crate::app_state::AppState;
 use crate::cache::Cache;
 use crate::models::RateResponse;
 use crate::providers::calendar::{CalendarPolicy, SourceDate};
-use crate::providers::validity::{StaticHolidays, ValidityRule};
+use crate::providers::holidays::HolidayCalendar;
+use crate::providers::validity::ValidityRule;
 use crate::providers::{RawRate, TradeSide, ValidityWindow};
 use crate::repository::rates_repo::{self, RateRow};
 use crate::repository::{currencies_repo, events_repo, holidays_repo, providers_repo};
@@ -629,12 +630,12 @@ fn invert(rate: Decimal) -> Option<Decimal> {
 struct ProviderValidity {
 	rule:     Option<ValidityRule>,
 	calendar: CalendarPolicy,
-	holidays: StaticHolidays,
+	holidays: HolidayCalendar,
 }
 
 impl ProviderValidity {
 	fn fallback() -> Self {
-		Self { rule: None, calendar: CalendarPolicy::permissive(chrono_tz::UTC), holidays: StaticHolidays::new() }
+		Self { rule: None, calendar: CalendarPolicy::permissive(chrono_tz::UTC), holidays: HolidayCalendar::empty() }
 	}
 
 	/// `reported` is the date the source gave (for value-date sources, the
@@ -679,7 +680,7 @@ async fn load_validity(pool: &PgPool, providers_id: i64) -> ProviderValidity {
 		context.calendar_policy.as_ref(),
 		context.timezone.parse().unwrap_or(chrono_tz::UTC),
 	);
-	let holidays = match holidays_repo::load_static_for_country(pool, &context.country_code).await {
+	let holidays = match holidays_repo::load_calendar_for_country(pool, &context.country_code).await {
 		Ok(holidays) => holidays,
 		Err(error) => {
 			warn!(
@@ -688,7 +689,7 @@ async fn load_validity(pool: &PgPool, providers_id: i64) -> ProviderValidity {
 				%error,
 				"DB error loading holidays — evaluating validity without them."
 			);
-			StaticHolidays::new()
+			HolidayCalendar::empty()
 		}
 	};
 

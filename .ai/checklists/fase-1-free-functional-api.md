@@ -6,7 +6,7 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 98 | 94 | 4 | 96% | 🟡 En progreso |
+| 98 | 95 | 3 | 97% | 🟡 En progreso |
 <!-- resumen-totales:end -->
 
 ## Tarea 1.0 — Migración Actix → Axum [DONE ✅ 2026-05-03]
@@ -113,7 +113,7 @@
 - [x] [P1/C3] Fecha de publicación real + fecha valor (2026-10-03) — para `source_date = value_date` (BCV) se guarda como `published_at` el día hábil anterior a las `publish_time`; backfill de filas BCV existentes; respuesta con `published_at`, `value_date`, `valid_from`; `timestamp` conserva su semántica `/v1` (fecha valor) por compatibilidad con consumidores (ERP optibienestar-360).
 - [x] [P2/C2] `GET /v1/{country}/holidays?year=` (2026-10-03).
 - [x] [P1/C2] GET condicional (2026-10-03) — `ETag` + `Cache-Control` (max-age acotado al próximo cambio de vigencia) + `304` en tasas, histórico y feriados (`src/v1/conditional.rs`).
-- [ ] [P2/C2] Recurrencia de feriados (fijos anuales sin recarga anual, como el modelo del ERP) — evaluada en ADR 0013, pendiente.
+- [x] [P2/C2] Recurrencia de feriados (2026-10-09) — `holidays.recurrence_type` (`none` | `yearly_fixed` | `easter_offset`) + `easter_offset_days` + `recurrence_until`; expansión en `src/providers/holidays.rs` (Pascua calculada, filas fechadas inactivas cancelan una ocurrencia). VE migrado a reglas: Semana Santa y Carnaval ya no se cargan a mano cada año.
 
 ## Tarea 1.6 — Notificaciones: eventos, política de canales y webhooks (ADR 0013, etapa 2)
 
