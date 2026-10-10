@@ -31,33 +31,50 @@ pub const RATES_MAX_AGE: Duration = Duration::from_secs(60);
 /// when `If-None-Match` already names this `ETag`.
 pub fn json_with_etag<T: Serialize>(request_headers: &HeaderMap, body: &T, max_age: Duration) -> Result<Response, AppError> {
 	let bytes = serde_json::to_vec(body).map_err(|error| AppError::Internal(format!("encode response: {error}")))?;
-	let etag = weak_etag(&bytes);
 	let cache_control = format!("public, max-age={}", max_age.as_secs());
+	Ok(bytes_with_etag(request_headers, bytes, "application/json", &cache_control))
+}
 
+/// Same contract as [`json_with_etag`] for an already-encoded body with its
+/// own `Content-Type` and `Cache-Control` (the widget's HTML and its
+/// `stale-while-revalidate` policy).
+pub fn bytes_with_etag(
+	request_headers: &HeaderMap,
+	bytes:           Vec<u8>,
+	content_type:    &'static str,
+	cache_control:   &str,
+) -> Response {
+	let etag = weak_etag(&bytes);
 	let mut response = if if_none_match_hits(request_headers, &etag) {
 		StatusCode::NOT_MODIFIED.into_response()
 	} else {
 		let mut response = (StatusCode::OK, bytes).into_response();
-		response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+		response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
 		response
 	};
 	let headers = response.headers_mut();
 	headers.insert(ETAG, HeaderValue::from_str(&etag).expect("hex etag is a valid header"));
-	headers.insert(CACHE_CONTROL, HeaderValue::from_str(&cache_control).expect("ascii header"));
-	Ok(response)
+	headers.insert(CACHE_CONTROL, HeaderValue::from_str(cache_control).expect("ascii header"));
+	response
 }
 
 /// `max-age` for a rate payload: [`RATES_MAX_AGE`], shortened to the
 /// earliest validity boundary found in it (`next_valid_from`, or a
 /// `valid_from` still in the future). Works on a single rate or a list.
 pub fn max_age_for_rates(body: &JsonValue, now: DateTime<Utc>) -> Duration {
+	max_age_until_boundary(body, now, RATES_MAX_AGE)
+}
+
+/// `default_max_age` shortened to the earliest validity boundary ahead in
+/// `body` (see [`max_age_for_rates`]).
+pub fn max_age_until_boundary(body: &JsonValue, now: DateTime<Utc>, default_max_age: Duration) -> Duration {
 	let mut boundaries = Vec::new();
 	collect_boundaries(body, &mut boundaries);
 	boundaries
 		.into_iter()
 		.filter(|instant| *instant > now)
 		.filter_map(|instant| (instant - now).to_std().ok())
-		.fold(RATES_MAX_AGE, Duration::min)
+		.fold(default_max_age, Duration::min)
 }
 
 fn collect_boundaries(value: &JsonValue, out: &mut Vec<DateTime<Utc>>) {

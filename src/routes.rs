@@ -19,6 +19,7 @@ pub fn build_router(app_state: AppState) -> Router {
 		.route("/v1/{country}", get(v1::sources::list_sources_handler))
 		.route("/v1/{country}/", get(v1::sources::list_sources_handler))
 		.route("/v1/{country}/holidays", get(v1::holidays::list_holidays_handler))
+		.route("/v1/public/widget/{country}/{provider}", get(v1::widget::get_widget_handler))
 		.route("/v1/{country}/{provider}", get(v1::rates::get_provider_rates_handler))
 		.route("/v1/{country}/{provider}/", get(v1::rates::get_provider_rates_handler))
 		.route(

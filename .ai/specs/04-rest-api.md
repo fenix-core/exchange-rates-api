@@ -305,7 +305,19 @@ Las respuestas de tasas, histórico y feriados llevan `ETag` (débil) y `Cache-C
 ## Caching HTTP
 
 - Endpoints públicos de tasas: `Cache-Control: public, max-age=60` + `ETag` basado en `(provider_id, currency, published_at)`.
-- Widget: `Cache-Control: public, max-age=300, stale-while-revalidate=600` + ETag.
+- Widget: `Cache-Control: public, max-age=300, stale-while-revalidate=600` + ETag (`max-age` recortado al próximo cambio de vigencia).
+
+### Widget (`/v1/public/widget/{country}/{provider}`)
+
+Vista compacta de las tasas en vigor para embeds de terceros (`src/v1/widget.rs`). Query: `currencies=usd,eur` (subconjunto en ese orden; desconocida → 400), `trade_side`, `format=json|html`, y solo para HTML `theme=auto|light|dark` y `lang=es|en`.
+
+```json
+{ "source": "ve_bcv", "name": "BCV", "country": "VE", "base_currency": "VES", "source_url": "https://www.bcv.org.ve/",
+  "rates": [ { "currency": "USD", "rate": "866.5612", "change_percent": "0.43", "direction": "up",
+               "published_at": "…", "valid_from": "…", "next_valid_from": "…" } ] }
+```
+
+`format=html` devuelve una tarjeta autocontenida (CSS inline, sin JS) para `<iframe src="https://api…/v1/public/widget/ve/bcv?format=html" width="320" height="200" style="border:0">`.
 - `/me/*`: `Cache-Control: private, no-store`.
 
 ## Documentación OpenAPI / Swagger UI
