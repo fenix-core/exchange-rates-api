@@ -129,3 +129,75 @@ pub async fn set_limits(
 	.fetch_optional(pool)
 	.await
 }
+
+/// A user as listed in `/admin/users`.
+#[derive(Debug, Clone, FromRow, serde::Serialize)]
+pub struct AdminUserRow {
+	#[serde(rename = "id")]
+	pub uuid:          Uuid,
+	pub email:         String,
+	pub role:          String,
+	pub status:        String,
+	pub plan:          Option<String>,
+	pub staff_roles:   Vec<String>,
+	pub trial_ends_at: Option<DateTime<Utc>>,
+	pub last_login_at: Option<DateTime<Utc>>,
+	pub created_at:    DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct UserFilter<'a> {
+	pub status: Option<&'a str>,
+	pub email:  Option<&'a str>,
+	pub skip:   i64,
+	pub limit:  i64,
+}
+
+/// Page of users (newest first) and the total matching `filter`.
+pub async fn list_for_admin(pool: &PgPool, filter: UserFilter<'_>) -> Result<(Vec<AdminUserRow>, i64), sqlx::Error> {
+	const WHERE: &str = "WHERE ($1::TEXT IS NULL OR u.status::TEXT = $1)
+		   AND ($2::TEXT IS NULL OR u.email ILIKE '%' || $2 || '%')";
+	let rows = sqlx::query_as::<_, AdminUserRow>(&format!(
+		"SELECT u.uuid, u.email::TEXT AS email, u.role::TEXT AS role, u.status::TEXT AS status,
+		        p.code AS plan,
+		        COALESCE((SELECT ARRAY_AGG(r.code ORDER BY r.code)
+		                  FROM user_roles ur JOIN roles r ON r.roles_id = ur.roles_id
+		                  WHERE ur.users_id = u.users_id AND ur.is_active), '{{}}') AS staff_roles,
+		        u.trial_ends_at, u.last_login_at, u.created_at
+		 FROM users u
+		 LEFT JOIN plans p ON p.plans_id = u.plans_id
+		 {WHERE}
+		 ORDER BY u.created_at DESC, u.users_id DESC
+		 OFFSET $3 LIMIT $4"
+	))
+	.bind(filter.status)
+	.bind(filter.email)
+	.bind(filter.skip)
+	.bind(filter.limit)
+	.fetch_all(pool)
+	.await?;
+	let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM users u {WHERE}"))
+		.bind(filter.status)
+		.bind(filter.email)
+		.fetch_one(pool)
+		.await?;
+	Ok((rows, total))
+}
+
+/// Admin: change the account status. `None` when the user is unknown.
+pub async fn set_status(pool: &PgPool, uuid: Uuid, status: &str) -> Result<Option<i64>, sqlx::Error> {
+	sqlx::query_scalar("UPDATE users SET status = $2::users_status WHERE uuid = $1 RETURNING users_id")
+		.bind(uuid)
+		.bind(status)
+		.fetch_optional(pool)
+		.await
+}
+
+/// Admin: change the business role (`user` | `developer` | `admin`).
+pub async fn set_role(pool: &PgPool, uuid: Uuid, role: &str) -> Result<Option<i64>, sqlx::Error> {
+	sqlx::query_scalar("UPDATE users SET role = $2::user_role WHERE uuid = $1 RETURNING users_id")
+		.bind(uuid)
+		.bind(role)
+		.fetch_optional(pool)
+		.await
+}

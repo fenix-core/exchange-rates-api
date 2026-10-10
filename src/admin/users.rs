@@ -1,0 +1,204 @@
+// src/admin/users.rs
+//
+// Account administration (Fase 4):
+//
+//   GET /admin/me                         → caller's kind and permissions
+//   GET /admin/users?status=&email=&skip=&limit=
+//   GET /admin/users/{id}                 → account + staff roles + limits
+//   PUT /admin/users/{id}/status          ← {"status": "active|suspended|banned|deleted"}
+//   PUT /admin/users/{id}/role            ← {"role": "user|developer|admin"}   (business role)
+//   GET /admin/users/{id}/staff-roles
+//   PUT /admin/users/{id}/staff-roles     ← {"roles": ["provider_manager", …]} (replaces)
+//   GET /admin/roles                      → staff roles with their permissions
+//
+// Taking an account out of `active` revokes its sessions and evicts its
+// API keys and permissions from the cache, so it loses access at once.
+// Staff cannot change their own status or staff roles (no self-lockout,
+// no self-escalation); the break-glass token can.
+
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::{json, Value as JsonValue};
+use tracing::info;
+use uuid::Uuid;
+
+use super::access::{evict_permissions, AdminPrincipal};
+use crate::app_state::AppState;
+use crate::auth::extract::evict_api_key;
+use crate::error::AppError;
+use crate::repository::{api_keys_repo, rbac_repo, refresh_tokens_repo, users_repo};
+
+const DEFAULT_PAGE: i64 = 50;
+const MAX_PAGE: i64 = 200;
+const STATUSES: &[&str] = &["active", "suspended", "banned", "deleted"];
+const BUSINESS_ROLES: &[&str] = &["user", "developer", "admin"];
+
+#[derive(Debug, Deserialize)]
+pub struct StatusChange {
+	status: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RoleChange {
+	role: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StaffRoles {
+	roles: Vec<String>,
+}
+
+fn pool(state: &AppState) -> Result<&sqlx::PgPool, AppError> {
+	state
+		.pool
+		.as_ref()
+		.ok_or_else(|| AppError::Internal("requires persistence, which is not configured".to_string()))
+}
+
+async fn user_by_uuid(pool: &sqlx::PgPool, id: Uuid) -> Result<users_repo::UserRow, AppError> {
+	users_repo::find_by_uuid(pool, id).await?.ok_or_else(|| AppError::NotFound(format!("user `{id}` not found")))
+}
+
+fn ensure_not_self(principal: &AdminPrincipal, users_id: i64, what: &str) -> Result<(), AppError> {
+	if principal.users_id() == Some(users_id) {
+		return Err(AppError::Forbidden(format!("staff cannot change their own {what}")));
+	}
+	Ok(())
+}
+
+pub async fn me(Extension(principal): Extension<AdminPrincipal>) -> Json<JsonValue> {
+	Json(match principal {
+		AdminPrincipal::BreakGlass => json!({ "data": { "kind": "break_glass", "permissions": ["*"] } }),
+		AdminPrincipal::Staff { permissions, .. } => json!({ "data": { "kind": "staff", "permissions": permissions } }),
+	})
+}
+
+pub async fn list_users(
+	State(state): State<AppState>,
+	Query(params): Query<HashMap<String, String>>,
+) -> Result<Json<JsonValue>, AppError> {
+	let number = |key: &str, default: i64| -> Result<i64, AppError> {
+		match params.get(key).map(|value| value.trim()).filter(|value| !value.is_empty()) {
+			None => Ok(default),
+			Some(raw) => raw
+				.parse::<i64>()
+				.ok()
+				.filter(|value| *value >= 0)
+				.ok_or_else(|| AppError::bad_request("invalid-query", format!("invalid `{key}` `{raw}`"))),
+		}
+	};
+	let skip = number("skip", 0)?;
+	let limit = number("limit", DEFAULT_PAGE)?.clamp(1, MAX_PAGE);
+	let status = params.get("status").map(|value| value.trim()).filter(|value| !value.is_empty());
+	if let Some(status) = status {
+		if !STATUSES.contains(&status) && status != "pending_verification" {
+			return Err(AppError::bad_request("invalid-query", format!("invalid `status` `{status}`")));
+		}
+	}
+	let email = params.get("email").map(|value| value.trim()).filter(|value| !value.is_empty());
+
+	let (users, total) =
+		users_repo::list_for_admin(pool(&state)?, users_repo::UserFilter { status, email, skip, limit }).await?;
+	Ok(Json(json!({ "data": users, "meta": { "total": total, "skip": skip, "limit": limit } })))
+}
+
+pub async fn get_user(State(state): State<AppState>, Path(id): Path<Uuid>) -> Result<Json<JsonValue>, AppError> {
+	let pool = pool(&state)?;
+	let user = user_by_uuid(pool, id).await?;
+	let staff_roles = rbac_repo::roles_for_user(pool, user.users_id).await?;
+	let limits = users_repo::limits_for_user(pool, user.users_id).await?;
+	let keys = api_keys_repo::list_for_user(pool, user.users_id).await?;
+	Ok(Json(json!({
+		"data": {
+			"id": user.uuid,
+			"email": user.email,
+			"role": user.role,
+			"status": user.status,
+			"locale": user.locale,
+			"email_verified_at": user.email_verified_at,
+			"last_login_at": user.last_login_at,
+			"created_at": user.created_at,
+			"staff_roles": staff_roles,
+			"limits": limits,
+			"api_keys": keys,
+		}
+	})))
+}
+
+pub async fn put_status(
+	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
+	Path(id): Path<Uuid>,
+	Json(body): Json<StatusChange>,
+) -> Result<Json<JsonValue>, AppError> {
+	let status = body.status.trim();
+	if !STATUSES.contains(&status) {
+		return Err(AppError::bad_request("invalid-status", format!("`status` must be one of {STATUSES:?}")));
+	}
+	let pool = pool(&state)?;
+	let user = user_by_uuid(pool, id).await?;
+	ensure_not_self(&principal, user.users_id, "status")?;
+
+	users_repo::set_status(pool, id, status).await?;
+	if status != "active" {
+		refresh_tokens_repo::revoke_all_for_user(pool, user.users_id).await?;
+	}
+	for prefix in api_keys_repo::prefixes_for_user(pool, user.users_id).await? {
+		evict_api_key(&state.cache, &prefix).await;
+	}
+	evict_permissions(&state.cache, user.users_id).await;
+	info!(target: "audit", user = %id, status, by = ?principal.users_id(), "account status changed");
+	Ok(Json(json!({ "data": { "id": id, "status": status } })))
+}
+
+pub async fn put_role(
+	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
+	Path(id): Path<Uuid>,
+	Json(body): Json<RoleChange>,
+) -> Result<Json<JsonValue>, AppError> {
+	let role = body.role.trim();
+	if !BUSINESS_ROLES.contains(&role) {
+		return Err(AppError::bad_request("invalid-role", format!("`role` must be one of {BUSINESS_ROLES:?}")));
+	}
+	users_repo::set_role(pool(&state)?, id, role).await?.ok_or_else(|| AppError::NotFound(format!("user `{id}` not found")))?;
+	info!(target: "audit", user = %id, role, by = ?principal.users_id(), "business role changed");
+	Ok(Json(json!({ "data": { "id": id, "role": role } })))
+}
+
+pub async fn get_staff_roles(State(state): State<AppState>, Path(id): Path<Uuid>) -> Result<Json<JsonValue>, AppError> {
+	let pool = pool(&state)?;
+	let user = user_by_uuid(pool, id).await?;
+	let roles = rbac_repo::roles_for_user(pool, user.users_id).await?;
+	let permissions = rbac_repo::permissions_for_user(pool, user.users_id).await?;
+	Ok(Json(json!({ "data": { "id": id, "roles": roles, "permissions": permissions } })))
+}
+
+pub async fn put_staff_roles(
+	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
+	Path(id): Path<Uuid>,
+	Json(body): Json<StaffRoles>,
+) -> Result<Json<JsonValue>, AppError> {
+	let pool = pool(&state)?;
+	let user = user_by_uuid(pool, id).await?;
+	ensure_not_self(&principal, user.users_id, "staff roles")?;
+	let mut roles: Vec<String> = body.roles.iter().map(|role| role.trim().to_string()).filter(|role| !role.is_empty()).collect();
+	roles.sort();
+	roles.dedup();
+
+	if let Err(unknown) = rbac_repo::set_user_roles(pool, user.users_id, &roles, principal.users_id()).await? {
+		return Err(AppError::bad_request("invalid-roles", format!("unknown roles: {unknown:?}")));
+	}
+	evict_permissions(&state.cache, user.users_id).await;
+	info!(target: "audit", user = %id, roles = ?roles, by = ?principal.users_id(), "staff roles changed");
+	let permissions = rbac_repo::permissions_for_user(pool, user.users_id).await?;
+	Ok(Json(json!({ "data": { "id": id, "roles": roles, "permissions": permissions } })))
+}
+
+pub async fn list_roles(State(state): State<AppState>) -> Result<Json<JsonValue>, AppError> {
+	Ok(Json(json!({ "data": rbac_repo::list_roles(pool(&state)?).await? })))
+}

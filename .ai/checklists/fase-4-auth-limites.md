@@ -8,7 +8,7 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 17 | 14 | 3 | 82% | 🟡 En progreso |
+| 17 | 15 | 2 | 88% | 🟡 En progreso |
 <!-- resumen-totales:end -->
 
 - [x] [P0/C1] Add deps: jsonwebtoken, argon2, axum-extra (TypedHeader for Authorization) — 2026-10-09: `jsonwebtoken` 9, `argon2` 0.5, `subtle`; el header `Authorization` se parsea a mano (sin `axum-extra`).
@@ -25,7 +25,7 @@
 - [x] [P0/C3] Endpoints: `/me`, `/me/keys` (GET/POST/DELETE), `/me/usage` — 2026-10-09.
 - [x] [P1/C3] Trial expiry mechanism: configurable days, after N days falls to Free limit — 2026-10-09: `plans.trial_days` → `users.trial_ends_at` al registrarse; durante el trial no aplican límites de usuario (sí los caps por key).
 - [x] [P1/C2] Configurable limits per user/key/IP (admin endpoints to modify) — 2026-10-09: `/admin/plans`, `/admin/users/{id}/limits`, `/admin/api-keys/{id}/limits`; límites por IP vía env (`RATE_LIMIT_*`).
-- [ ] [P2/C3] Admin endpoints: `/admin/users` (list, ban, change role)
+- [x] [P2/C3] Admin endpoints: `/admin/users` (list, ban, change role) — 2026-10-09: + RBAC normalizado (`roles`, `permissions`, `role_permissions`, `user_roles`, 5 roles seed) con un permiso por ruta en `/admin/*`; `ADMIN_API_TOKEN` queda como break-glass. Suspender/banear revoca sesiones y keys al instante.
 - [ ] [P1/C3] Email verification flow (cuando se decida email provider — ver riesgo abajo)
 - [ ] [P1/C2] Forgot password flow
 

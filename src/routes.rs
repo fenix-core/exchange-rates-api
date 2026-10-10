@@ -44,8 +44,9 @@ pub fn build_router(app_state: AppState) -> Router {
 		router = router.merge(auth::handlers::router(app_state.clone()));
 	}
 
-	if let Some(token) = app_state.admin_token.clone() {
-		router = router.merge(admin::router(token));
+	// Admin: break-glass token and/or staff accounts.
+	if app_state.admin_token.is_some() || (app_state.auth.is_some() && app_state.pool.is_some()) {
+		router = router.merge(admin::router(app_state.clone()));
 	}
 
 	router.with_state(app_state)
