@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use sqlx::PgPool;
 
+use crate::auth::rate_limit::RateLimitConfig;
+use crate::auth::usage::UsageRecorder;
 use crate::auth::AuthConfig;
 use crate::cache::Cache;
 use crate::notifications::NotificationsConfig;
@@ -24,6 +26,8 @@ use crate::providers::ProviderRegistry;
 //     auth lands (Fase 4). `None` = admin routes not mounted.
 //   * `auth` — JWT / API key settings (Fase 4). `None` = `/auth/*` and
 //     `/me/*` not mounted.
+//   * `rate_limits` — per-IP limits (anonymous `/v1`, `/auth/*`).
+//   * `usage` — in-memory per-key usage deltas, flushed to `usage_counters`.
 //
 // `PgPool`, `Cache`, `ProviderRegistry`, and `Arc` are all cheap to clone —
 // under the hood they share state via reference counting, so `AppState: Clone`
@@ -36,6 +40,8 @@ pub struct AppState {
 	pub admin_token:       Option<Arc<str>>,
 	pub notifications:     NotificationsConfig,
 	pub auth:              Option<AuthConfig>,
+	pub rate_limits:       RateLimitConfig,
+	pub usage:             UsageRecorder,
 }
 
 impl AppState {
@@ -48,6 +54,8 @@ impl AppState {
 			admin_token: None,
 			notifications: NotificationsConfig::default(),
 			auth: None,
+			rate_limits: RateLimitConfig::default(),
+			usage: UsageRecorder::default(),
 		}
 	}
 
@@ -60,6 +68,12 @@ impl AppState {
 	/// Enable `/auth/*` and `/me/*` with these settings.
 	pub fn with_auth(mut self, auth: Option<AuthConfig>) -> Self {
 		self.auth = auth;
+		self
+	}
+
+	/// Per-IP rate limits.
+	pub fn with_rate_limits(mut self, rate_limits: RateLimitConfig) -> Self {
+		self.rate_limits = rate_limits;
 		self
 	}
 
@@ -104,6 +118,7 @@ impl std::fmt::Debug for AppState {
 			.field("admin_token", &self.admin_token.as_ref().map(|_| "<redacted>"))
 			.field("notifications", &self.notifications)
 			.field("auth", &self.auth)
+			.field("rate_limits", &self.rate_limits)
 			.finish()
 	}
 }

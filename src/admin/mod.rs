@@ -11,6 +11,7 @@
 // so a default deployment exposes no admin surface.
 
 pub mod imports;
+pub mod limits;
 pub mod notifications;
 pub mod providers;
 
@@ -21,7 +22,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::header::AUTHORIZATION;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::Router;
 use tracing::warn;
 
@@ -75,6 +76,10 @@ pub fn router(token: Arc<str>) -> Router<AppState> {
 		.route("/admin/webhooks/{id}", get(notifications::get_webhook).delete(notifications::delete_webhook))
 		.route("/admin/webhooks/{id}/deliveries", get(notifications::list_deliveries))
 		.route("/admin/webhooks/{id}/test", post(notifications::test_webhook))
+		.route("/admin/plans", get(limits::list_plans))
+		.route("/admin/plans/{code}", put(limits::put_plan))
+		.route("/admin/users/{id}/limits", put(limits::put_user_limits))
+		.route("/admin/api-keys/{id}/limits", put(limits::put_key_limits))
 		.layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
 		.route_layer(middleware::from_fn_with_state(token, require_admin_token))
 }

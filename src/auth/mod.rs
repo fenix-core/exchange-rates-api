@@ -19,12 +19,16 @@
 // Without a (long enough) secret, or without persistence, the auth routes
 // are not mounted — same opt-in model as `ADMIN_API_TOKEN`.
 
+pub mod access;
 pub mod api_key;
 pub mod extract;
 pub mod handlers;
 pub mod jwt;
 pub mod password;
+pub mod quota;
+pub mod rate_limit;
 pub mod tokens;
+pub mod usage;
 
 #[cfg(test)]
 mod integration_tests;

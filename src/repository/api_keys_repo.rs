@@ -38,6 +38,13 @@ pub struct ApiKeyAuthRow {
 	pub allowed_countries: Option<Vec<String>>,
 	pub expires_at:        Option<DateTime<Utc>>,
 	pub usable:            bool,
+	/// User-level limits: override, else the plan's (NULL = unlimited).
+	pub user_daily_quota:   Option<i32>,
+	pub user_monthly_quota: Option<i32>,
+	pub trial_ends_at:      Option<DateTime<Utc>>,
+	/// Key-level caps (NULL = none).
+	pub key_daily_quota:    Option<i32>,
+	pub key_monthly_quota:  Option<i32>,
 }
 
 #[derive(Debug, Clone)]
@@ -110,12 +117,98 @@ pub async fn find_for_auth(pool: &PgPool, prefix: &str) -> Result<Option<ApiKeyA
 		        k.expires_at,
 		        (k.is_active AND k.status = 'active' AND k.revoked_at IS NULL
 		         AND (k.expires_at IS NULL OR k.expires_at > now())
-		         AND u.is_active AND u.status = 'active') AS usable
+		         AND u.is_active AND u.status = 'active') AS usable,
+		        COALESCE(u.daily_quota_override, p.daily_quota) AS user_daily_quota,
+		        COALESCE(u.monthly_quota_override, p.monthly_quota) AS user_monthly_quota,
+		        u.trial_ends_at,
+		        k.daily_quota AS key_daily_quota,
+		        k.monthly_quota AS key_monthly_quota
 		 FROM api_keys k
 		 JOIN users u ON u.users_id = k.users_id
+		 LEFT JOIN plans p ON p.plans_id = COALESCE(u.plans_id, (SELECT plans_id FROM plans WHERE is_default))
 		 WHERE k.prefix = $1",
 	)
 	.bind(prefix)
 	.fetch_optional(pool)
+	.await
+}
+
+/// Admin: set (or clear) a key's own caps. Returns its prefix (to evict
+/// the auth cache), `None` when unknown.
+pub async fn set_limits(
+	pool:          &PgPool,
+	uuid:          Uuid,
+	daily_quota:   Option<i32>,
+	monthly_quota: Option<i32>,
+) -> Result<Option<String>, sqlx::Error> {
+	sqlx::query_scalar(
+		"UPDATE api_keys SET daily_quota = $2, monthly_quota = $3
+		 WHERE uuid = $1
+		 RETURNING prefix::TEXT",
+	)
+	.bind(uuid)
+	.bind(daily_quota)
+	.bind(monthly_quota)
+	.fetch_optional(pool)
+	.await
+}
+
+/// Prefixes of every key of a user (cache eviction after a user change).
+pub async fn prefixes_for_user(pool: &PgPool, users_id: i64) -> Result<Vec<String>, sqlx::Error> {
+	sqlx::query_scalar("SELECT prefix::TEXT FROM api_keys WHERE users_id = $1")
+		.bind(users_id)
+		.fetch_all(pool)
+		.await
+}
+
+/// Add `delta` requests to each `(api_keys_id, period_bucket)` and stamp
+/// `last_used_at`. Deltas are additive, so every replica can flush its own.
+pub async fn record_usage(pool: &PgPool, deltas: &[(i64, String, i64)]) -> Result<(), sqlx::Error> {
+	if deltas.is_empty() {
+		return Ok(());
+	}
+	let ids: Vec<i64> = deltas.iter().map(|(id, _, _)| *id).collect();
+	let buckets: Vec<String> = deltas.iter().map(|(_, bucket, _)| bucket.clone()).collect();
+	let counts: Vec<i64> = deltas.iter().map(|(_, _, count)| *count).collect();
+	let mut transaction = pool.begin().await?;
+	sqlx::query(
+		"INSERT INTO usage_counters (api_keys_id, period_bucket, count)
+		 SELECT * FROM UNNEST($1::BIGINT[], $2::TEXT[], $3::BIGINT[])
+		 ON CONFLICT (api_keys_id, period_bucket) DO UPDATE SET count = usage_counters.count + EXCLUDED.count",
+	)
+	.bind(&ids)
+	.bind(&buckets)
+	.bind(&counts)
+	.execute(&mut *transaction)
+	.await?;
+	sqlx::query("UPDATE api_keys SET last_used_at = now() WHERE api_keys_id = ANY($1)")
+		.bind(&ids)
+		.execute(&mut *transaction)
+		.await?;
+	transaction.commit().await
+}
+
+/// Per-key usage in `buckets` for one user (`/me/usage`).
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct KeyUsageRow {
+	#[serde(rename = "id")]
+	pub uuid:          Uuid,
+	pub prefix:        String,
+	pub name:          String,
+	pub period_bucket: String,
+	pub count:         i64,
+}
+
+pub async fn usage_for_user(pool: &PgPool, users_id: i64, buckets: &[String]) -> Result<Vec<KeyUsageRow>, sqlx::Error> {
+	sqlx::query_as::<_, KeyUsageRow>(
+		"SELECT k.uuid, k.prefix::TEXT AS prefix, k.name, c.period_bucket, c.count
+		 FROM usage_counters c
+		 JOIN api_keys k ON k.api_keys_id = c.api_keys_id
+		 WHERE k.users_id = $1 AND c.period_bucket = ANY($2)
+		 ORDER BY k.created_at, c.period_bucket",
+	)
+	.bind(users_id)
+	.bind(buckets)
+	.fetch_all(pool)
 	.await
 }

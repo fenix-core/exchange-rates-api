@@ -76,6 +76,9 @@ Loaded from `.env`. Minimum required to run locally:
 | `JWT_REFRESH_TTL_DAYS` | `30` | Refresh token lifetime (days); refresh tokens rotate on every use. |
 | `API_KEY_ENV` | `live` | `live` or `test`, embedded in new API keys (`xrk_{env}_{prefix}_{secret}`). |
 | `API_KEYS_MAX_PER_USER` | `10` | Active API keys a user may hold. |
+| `RATE_LIMIT_ANON_PER_MIN` | `0` | Anonymous `/v1/*` requests per client IP per minute (`0` = off). Requests with `X-Api-Key` use plan quotas instead. |
+| `RATE_LIMIT_AUTH_PER_MIN` | `20` | `/auth/register\|login\|refresh\|logout` requests per client IP per minute (`0` = off). |
+| `TRUSTED_PROXY_HOPS` | `0` | Reverse proxies in front of the API; the client IP is read from `X-Forwarded-For` that many hops from the right (NPM = 1, NPM + Traefik = 2). `0` = socket peer. |
 | `IMPORT_SPOOL_DIR` | *system temp*`/exchange-rates-imports` | Directory where bulk-import uploads are spooled while the background job runs. |
 
 If `DB_URL` is empty, or the database cannot be reached at startup, the API runs **without persistence**: every provider is fetched live (Binance P2P included) and the result is cached (BCV 15 min, BCRA/TRM 5 min, Binance 30 min — never past the moment a published-ahead rate takes effect), and the Dólar Promedio is computed on the fly from the other VE providers. Rates are placed on their validity timeline, so routes serve the rate **in force** with its previous rate and `valid_from` / `valid_until` / `next_valid_from` — BCV reads its official quarterly workbook besides the homepage, which already shows Monday's rate on Friday — and `?next=true` returns the one published ahead (for the average: each source's next rate, or its current one when it has none; `404` if no source has one). No stored history (`/history`), no scheduler, no notifications. The connection is only attempted at startup — restart once the database is available.
@@ -232,6 +235,9 @@ POST /auth/register | /auth/login     → Account + tokens ({access_token (15 mi
 POST /auth/refresh | /auth/logout     → Rotate the refresh token / end the session
 GET  /me                              → Profile (Authorization: Bearer <access_token>)
 GET|POST /me/keys, DELETE /me/keys/{id} → API keys `xrk_live_…` (POST shows the full key once)
+GET  /me/usage                        → Plan, trial, today/month usage vs limits, per-key history
+     Any /v1 route + `X-Api-Key: xrk_…` → counted against the plan quotas (429 + Retry-After past them;
+                                         X-RateLimit-Limit/Remaining/Reset headers). Without a key: per-IP limit.
 
 POST /admin/providers/{code}/import    → Bulk import (multipart; requires ADMIN_API_TOKEN)
 GET  /admin/imports/{id}               → Import job status
@@ -240,6 +246,9 @@ GET|PUT|DELETE /admin/providers/{code}/notification-policy → Per-provider over
 GET|PUT /admin/providers/{code}/affects-average → Whether the provider counts toward the country average
 GET|POST /admin/webhooks               → Webhook subscriptions (POST returns the signing secret once)
 GET|DELETE /admin/webhooks/{id}, GET /admin/webhooks/{id}/deliveries, POST /admin/webhooks/{id}/test
+GET /admin/plans, PUT /admin/plans/{code} → Plan quotas (null = unlimited) and trial days
+PUT /admin/users/{id}/limits           → Per-user quota overrides + trial end
+PUT /admin/api-keys/{id}/limits        → Per-key caps
 ```
 
 Full OpenAPI / Swagger UI will be served at `/docs` once `utoipa` is wired (Phase 4+).

@@ -39,6 +39,11 @@ pub enum AppError {
 	#[error("conflict: {0}")]
 	Conflict(String),
 
+	/// Quota or rate limit exceeded; `retry_after` seconds go to the
+	/// `Retry-After` header.
+	#[error("too many requests: {detail}")]
+	TooManyRequests { detail: String, retry_after: u64 },
+
 	#[error("internal error: {0}")]
 	Internal(String),
 }
@@ -51,6 +56,7 @@ impl AppError {
 
 impl IntoResponse for AppError {
 	fn into_response(self) -> Response {
+		let mut retry_after_header: Option<u64> = None;
 		let (status, type_uri, title, detail, extensions) = match self {
 			AppError::NotFound(detail) => (StatusCode::NOT_FOUND, "not-found", "Not Found", detail, None),
 			AppError::Upstream(detail) => (
@@ -72,6 +78,10 @@ impl IntoResponse for AppError {
 			),
 			AppError::Forbidden(detail) => (StatusCode::FORBIDDEN, "forbidden", "Forbidden", detail, None),
 			AppError::Conflict(detail) => (StatusCode::CONFLICT, "conflict", "Conflict", detail, None),
+			AppError::TooManyRequests { detail, retry_after } => {
+				retry_after_header = Some(retry_after);
+				(StatusCode::TOO_MANY_REQUESTS, "too-many-requests", "Too Many Requests", detail, None)
+			}
 			AppError::Internal(detail) => {
 				// Log the cause, never leak it to the client.
 				tracing::error!(%detail, "Internal error");
@@ -100,6 +110,9 @@ impl IntoResponse for AppError {
 			"content-type",
 			"application/problem+json".parse().unwrap(),
 		);
+		if let Some(seconds) = retry_after_header {
+			resp.headers_mut().insert("retry-after", seconds.into());
+		}
 		if status == StatusCode::UNAUTHORIZED {
 			resp.headers_mut().insert("www-authenticate", "Bearer".parse().unwrap());
 		}

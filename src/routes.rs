@@ -5,6 +5,7 @@
 // `tower::ServiceExt::oneshot` without binding a socket. Cross-cutting
 // middleware (tracing, CORS, compression, timeouts) is layered on in `main`.
 
+use axum::middleware;
 use axum::{routing::get, Router};
 
 use crate::admin;
@@ -13,8 +14,9 @@ use crate::auth;
 use crate::v1;
 
 pub fn build_router(app_state: AppState) -> Router {
-	let mut router = Router::new()
-		.route("/", get(|| async { "Currency Rates API RESTful" }))
+	// Everything under /v1 goes through the access policy (API key quotas
+	// or per-IP limit — see `auth::access`).
+	let v1 = Router::new()
 		.route("/v1", get(v1::root::api_info_handler))
 		.route("/v1/", get(v1::root::api_info_handler))
 		.route("/v1/{country}", get(v1::sources::list_sources_handler))
@@ -30,11 +32,16 @@ pub fn build_router(app_state: AppState) -> Router {
 		.route(
 			"/v1/{country}/{provider}/{currency}/history",
 			get(v1::history::get_rate_history_handler),
-		);
+		)
+		.route_layer(middleware::from_fn_with_state(app_state.clone(), auth::access::v1_access));
+
+	let mut router = Router::new()
+		.route("/", get(|| async { "Currency Rates API RESTful" }))
+		.merge(v1);
 
 	// Accounts need both the auth settings and persistence.
 	if app_state.auth.is_some() && app_state.pool.is_some() {
-		router = router.merge(auth::handlers::router());
+		router = router.merge(auth::handlers::router(app_state.clone()));
 	}
 
 	if let Some(token) = app_state.admin_token.clone() {
