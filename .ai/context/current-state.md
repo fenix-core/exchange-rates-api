@@ -73,7 +73,7 @@ Errores en RFC 7807 problem+json. Valores monetarios como string. Respuestas con
 
 ## Base de datos (`migrations/`)
 
-Schema `app`, 4 roles (`_migration`, `_app`, `_readonly`, `_public`). Tablas: `countries`, `currencies` (`code` VARCHAR(10)), `providers`, `provider_currencies`, `rates` (con `trade_side` mid/buy/sell, único por provider+moneda+`published_at`+lado), `rate_fetch_attempts`, `holidays` (VE 2025-2027), `bulk_imports`, `bulk_format_versions` (BCV v1 = XLS trimestral, BCRA v1 = `com3500.xls`, Banrep v1 = CSV de la TRM). Seeds: VE, AR, CO, MX con sus providers.
+Schema `app`, 4 roles (`_migration`, `_app`, `_readonly`, `_public`). Tablas: `countries`, `currencies` (`code` VARCHAR(10)), `providers`, `provider_currencies`, `rates` (con `trade_side` mid/buy/sell, único por provider+moneda+`published_at`+lado), `rate_fetch_attempts`, `holidays` (con recurrencia anual `yearly_fixed` / `easter_offset`; VE como reglas desde 2025), `bulk_imports`, `bulk_format_versions` (BCV v1 = XLS trimestral, BCRA v1 = `com3500.xls`, Banrep v1 = CSV de la TRM). Seeds: VE, AR, CO, MX con sus providers.
 
 ## Scheduler
 

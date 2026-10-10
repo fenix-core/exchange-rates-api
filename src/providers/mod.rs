@@ -13,6 +13,7 @@ use tokio::io::AsyncRead;
 pub mod ar;
 pub mod calendar;
 pub mod co;
+pub mod holidays;
 pub mod http;
 #[cfg(test)]
 pub(crate) mod mock_http;

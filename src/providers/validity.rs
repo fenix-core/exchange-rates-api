@@ -25,7 +25,7 @@
 //
 // Holidays are looked up via the [`HolidaysProvider`] trait. Production
 // callers materialise a [`StaticHolidays`] from the DB once per evaluation
-// (see `holidays_repo::load_static_for_country`) so the engine itself stays
+// (see `holidays_repo::load_calendar_for_country`) so the engine itself stays
 // sync and trivially testable.
 //
 // The engine is defensive: invalid JSON shapes parse to `None` (caller can

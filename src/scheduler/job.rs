@@ -57,7 +57,7 @@ use crate::app_state::AppState;
 use crate::cache::Cache;
 use crate::providers::{CurrencyCode, ExchangeProvider, FetchContext, ProviderError};
 use crate::providers::calendar::CalendarPolicy;
-use crate::providers::validity::StaticHolidays;
+use crate::providers::holidays::HolidayCalendar;
 use crate::repository::{events_repo, holidays_repo, providers_repo, rate_fetch_attempts_repo, rates_repo};
 use crate::services::rate_service;
 
@@ -278,11 +278,11 @@ async fn non_business_day(pool: &PgPool, provider_code: &str, now: DateTime<Utc>
 		context.calendar_policy.as_ref(),
 		context.timezone.parse().unwrap_or(chrono_tz::UTC),
 	);
-	let holidays = holidays_repo::load_static_for_country(pool, &context.country_code)
+	let holidays = holidays_repo::load_calendar_for_country(pool, &context.country_code)
 		.await
 		.unwrap_or_else(|error| {
 			warn!(provider = provider_code, %error, "DB error loading holidays — ignoring them for this tick.");
-			StaticHolidays::new()
+			HolidayCalendar::empty()
 		});
 	let local_date = calendar.local_date(now);
 	(!calendar.is_business_day(local_date, &holidays)).then_some(local_date)
