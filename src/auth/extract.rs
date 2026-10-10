@@ -66,7 +66,13 @@ pub struct ApiKeyContext {
 	pub allowed_providers: Option<Vec<String>>,
 	pub allowed_countries: Option<Vec<String>>,
 	pub expires_at:        Option<DateTime<Utc>>,
-	key_hash:              String,
+	/// Limits resolved at lookup (see `auth::quota`). `None` = unlimited.
+	pub user_daily_quota:   Option<i64>,
+	pub user_monthly_quota: Option<i64>,
+	pub trial_ends_at:      Option<DateTime<Utc>>,
+	pub key_daily_quota:    Option<i64>,
+	pub key_monthly_quota:  Option<i64>,
+	key_hash:               String,
 }
 
 impl ApiKeyContext {
@@ -132,7 +138,12 @@ pub async fn authenticate_api_key(state: &AppState, raw_key: &str) -> Result<Api
 				allowed_providers: row.allowed_providers,
 				allowed_countries: row.allowed_countries,
 				expires_at:        row.expires_at,
-				key_hash:          row.key_hash,
+				user_daily_quota:   row.user_daily_quota.map(i64::from),
+				user_monthly_quota: row.user_monthly_quota.map(i64::from),
+				trial_ends_at:      row.trial_ends_at,
+				key_daily_quota:    row.key_daily_quota.map(i64::from),
+				key_monthly_quota:  row.key_monthly_quota.map(i64::from),
+				key_hash:           row.key_hash,
 			};
 			cache_context(&state.cache, &context).await;
 			context

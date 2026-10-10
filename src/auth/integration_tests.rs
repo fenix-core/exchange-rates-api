@@ -193,3 +193,279 @@ async fn auth_routes_are_absent_without_configuration(pool: PgPool) {
 	let (status, _, _) = send(state, post("/auth/register", json!({"email": "a@b.com", "password": PASSWORD}), None)).await;
 	assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+
+
+// =====================================================================
+// Quotas, per-IP limits and usage (Fase 4, second slice)
+// =====================================================================
+
+const ADMIN_TOKEN: &str = "admin-token-admin-token-admin-token!";
+
+fn with_key(uri: &str, key: &str) -> Request<Body> {
+	Request::builder().uri(uri).header("x-api-key", key).body(Body::empty()).unwrap()
+}
+
+fn admin_put(uri: &str, body: JsonValue) -> Request<Body> {
+	Request::builder()
+		.method("PUT")
+		.uri(uri)
+		.header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+		.header("content-type", "application/json")
+		.body(Body::from(body.to_string()))
+		.unwrap()
+}
+
+/// Register a user, create a key, return (state, access token, user id, key).
+async fn user_with_key(pool: PgPool, key_body: JsonValue) -> (AppState, String, String, JsonValue) {
+	let state = auth_state(pool).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let registered = register(&state, "quota@example.com").await;
+	let access = registered["tokens"]["access_token"].as_str().unwrap().to_string();
+	let user_id = registered["user"]["id"].as_str().unwrap().to_string();
+	let (status, _, created) = send(state.clone(), post("/me/keys", key_body, Some(&access))).await;
+	assert_eq!(status, StatusCode::CREATED, "{created}");
+	(state, access, user_id, created)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn new_users_get_the_free_plan_with_a_trial(pool: PgPool) {
+	let (state, access, _, created) = user_with_key(pool, json!({"name": "k"})).await;
+	let key = created["key"].as_str().unwrap();
+	for _ in 0..3 {
+		let (status, headers, _) = send(state.clone(), with_key("/v1", key)).await;
+		assert_eq!(status, StatusCode::OK);
+		assert!(headers.get("x-ratelimit-limit").is_none(), "trial: no limit applies");
+	}
+	let (status, _, usage) = send(state, get("/me/usage", &access)).await;
+	assert_eq!(status, StatusCode::OK, "{usage}");
+	assert_eq!(usage["plan"], "free");
+	assert_eq!(usage["in_trial"], true);
+	assert_eq!(usage["today"]["used"], 3);
+	assert_eq!(usage["today"]["limit"], JsonValue::Null);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn quotas_reject_with_429_and_usage_is_recorded(pool: PgPool) {
+	let (state, access, user_id, created) = user_with_key(pool.clone(), json!({"name": "k"})).await;
+	let key = created["key"].as_str().unwrap();
+
+	// Trial over, daily quota of 2 for this user (admin override).
+	let (status, _, body) = send(
+		state.clone(),
+		admin_put(&format!("/admin/users/{user_id}/limits"), json!({"daily_quota": 2, "monthly_quota": 1000})),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["data"]["effective"]["daily_quota"], 2);
+
+	let (status, headers, _) = send(state.clone(), with_key("/v1", key)).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(headers["x-ratelimit-limit"], "2");
+	assert_eq!(headers["x-ratelimit-remaining"], "1");
+	let (status, _, _) = send(state.clone(), with_key("/v1", key)).await;
+	assert_eq!(status, StatusCode::OK);
+	let (status, headers, problem) = send(state.clone(), with_key("/v1", key)).await;
+	assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{problem}");
+	assert!(headers["retry-after"].to_str().unwrap().parse::<u64>().unwrap() > 0);
+	assert_eq!(problem["type"], "https://api.dolaraldia.com/errors/too-many-requests");
+
+	// Anonymous traffic is not affected by the key's quota.
+	let (status, _, _) = send(state.clone(), Request::builder().uri("/v1").body(Body::empty()).unwrap()).await;
+	assert_eq!(status, StatusCode::OK);
+
+	// Usage history: per key, per day and month bucket, flushed in batch.
+	state.usage.flush(&pool).await.unwrap();
+	let (_, _, usage) = send(state.clone(), get("/me/usage", &access)).await;
+	assert_eq!(usage["in_trial"], false);
+	assert_eq!(usage["today"]["used"], 3, "the rejected request counts too");
+	assert_eq!(usage["today"]["limit"], 2);
+	let keys = usage["keys"].as_array().unwrap();
+	assert_eq!(keys.len(), 2, "{usage}");
+	assert!(keys.iter().all(|row| row["count"] == 2), "history counts served requests only");
+	let (_, _, listed) = send(state, get("/me/keys", &access)).await;
+	assert!(listed[0]["last_used_at"].is_string());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn keys_are_checked_against_route_scope_and_their_own_caps(pool: PgPool) {
+	let (state, _, _, created) = user_with_key(pool, json!({"name": "ve only", "allowed_countries": ["VE"]})).await;
+	let key = created["key"].as_str().unwrap();
+
+	let (status, _, _) = send(state.clone(), with_key("/v1/ve/holidays?year=2026", key)).await;
+	assert_eq!(status, StatusCode::OK);
+	let (status, _, _) = send(state.clone(), with_key("/v1/ar/holidays?year=2026", key)).await;
+	assert_eq!(status, StatusCode::FORBIDDEN);
+	let (status, _, _) = send(state.clone(), with_key("/v1/ve", "xrk_test_aaaaaaaa_nope")).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED, "malformed key is not silently anonymous");
+
+	// Key cap during the trial: applies even though the user is unlimited.
+	let key_id = created["id"].as_str().unwrap();
+	let (status, _, _) = send(state.clone(), admin_put(&format!("/admin/api-keys/{key_id}/limits"), json!({"daily_quota": 1}))).await;
+	assert_eq!(status, StatusCode::OK);
+	let (status, _, _) = send(state.clone(), with_key("/v1/ve/holidays", key)).await;
+	assert_eq!(status, StatusCode::OK);
+	let (status, _, _) = send(state, with_key("/v1/ve/holidays", key)).await;
+	assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn per_ip_limits_for_anonymous_and_credential_routes(pool: PgPool) {
+	let limits = super::rate_limit::RateLimitConfig { anonymous_per_minute: 2, auth_per_minute: 1, trusted_proxy_hops: 1 };
+	let state = auth_state(pool).with_rate_limits(limits);
+	let anonymous = |ip: &str| Request::builder().uri("/v1").header("x-forwarded-for", ip).body(Body::empty()).unwrap();
+
+	for _ in 0..2 {
+		assert_eq!(send(state.clone(), anonymous("203.0.113.1")).await.0, StatusCode::OK);
+	}
+	let (status, headers, _) = send(state.clone(), anonymous("203.0.113.1")).await;
+	assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+	assert!(headers.contains_key("retry-after"));
+	assert_eq!(send(state.clone(), anonymous("203.0.113.2")).await.0, StatusCode::OK, "other client");
+
+	let login = |ip: &str| {
+		Request::builder()
+			.method("POST")
+			.uri("/auth/login")
+			.header("content-type", "application/json")
+			.header("x-forwarded-for", ip)
+			.body(Body::from(json!({"email": "a@b.com", "password": PASSWORD}).to_string()))
+			.unwrap()
+	};
+	assert_eq!(send(state.clone(), login("198.51.100.1")).await.0, StatusCode::UNAUTHORIZED);
+	assert_eq!(send(state, login("198.51.100.1")).await.0, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn admins_edit_plan_quotas(pool: PgPool) {
+	let state = auth_state(pool).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let (status, _, body) =
+		send(state.clone(), admin_put("/admin/plans/free", json!({"daily_quota": 50, "monthly_quota": null, "trial_days": 7}))).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["data"]["daily_quota"], 50);
+	assert_eq!(body["data"]["monthly_quota"], JsonValue::Null);
+	let (status, _, _) = send(state.clone(), admin_put("/admin/plans/free", json!({"daily_quota": -1}))).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	let (status, _, _) = send(state, admin_put("/admin/plans/gold", json!({}))).await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+
+
+// =====================================================================
+// Admin RBAC (Fase 4, third slice)
+// =====================================================================
+
+fn admin_request(method: &str, uri: &str, bearer: &str, body: Option<JsonValue>) -> Request<Body> {
+	let builder = Request::builder().method(method).uri(uri).header("authorization", format!("Bearer {bearer}"));
+	match body {
+		Some(body) => builder.header("content-type", "application/json").body(Body::from(body.to_string())).unwrap(),
+		None => builder.body(Body::empty()).unwrap(),
+	}
+}
+
+/// Register `email`; returns (user id, access token, refresh token).
+async fn account(state: &AppState, email: &str) -> (String, String, String) {
+	let body = register(state, email).await;
+	(
+		body["user"]["id"].as_str().unwrap().to_string(),
+		body["tokens"]["access_token"].as_str().unwrap().to_string(),
+		body["tokens"]["refresh_token"].as_str().unwrap().to_string(),
+	)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn staff_roles_grant_exactly_their_permissions(pool: PgPool) {
+	let state = auth_state(pool).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let (alice, alice_token, _) = account(&state, "alice@example.com").await;
+	let (bob, bob_token, bob_refresh) = account(&state, "bob@example.com").await;
+
+	// Not staff yet: valid account, no admin access.
+	let (status, _, _) = send(state.clone(), admin_request("GET", "/admin/users", &alice_token, None)).await;
+	assert_eq!(status, StatusCode::FORBIDDEN);
+	let (status, _, _) = send(state.clone(), Request::builder().uri("/admin/users").body(Body::empty()).unwrap()).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+	// Break-glass bootstraps alice as user manager.
+	let (status, _, body) = send(
+		state.clone(),
+		admin_request("PUT", &format!("/admin/users/{alice}/staff-roles"), ADMIN_TOKEN, Some(json!({"roles": ["user_manager"]}))),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["data"]["permissions"], json!(["users:read", "users:write"]));
+	let (status, _, _) = send(
+		state.clone(),
+		admin_request("PUT", &format!("/admin/users/{bob}/staff-roles"), ADMIN_TOKEN, Some(json!({"roles": ["root"]}))),
+	)
+	.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "unknown role");
+
+	let (status, _, me) = send(state.clone(), admin_request("GET", "/admin/me", &alice_token, None)).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(me["data"]["kind"], "staff");
+	let (status, _, listed) = send(state.clone(), admin_request("GET", "/admin/users?email=example", &alice_token, None)).await;
+	assert_eq!(status, StatusCode::OK, "{listed}");
+	assert_eq!(listed["meta"]["total"], 2);
+	let (status, _, _) = send(state.clone(), admin_request("GET", "/admin/plans", &alice_token, None)).await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "billing is not hers");
+	let (status, _, _) = send(state.clone(), admin_request("GET", "/admin/webhooks", &alice_token, None)).await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "providers are not hers");
+	let (status, _, _) = send(
+		state.clone(),
+		admin_request("PUT", &format!("/admin/users/{bob}/staff-roles"), &alice_token, Some(json!({"roles": ["super_admin"]}))),
+	)
+	.await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "no self-service escalation (roles:write)");
+	let (status, _, _) = send(
+		state.clone(),
+		admin_request("PUT", &format!("/admin/users/{alice}/status"), &alice_token, Some(json!({"status": "banned"}))),
+	)
+	.await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "not on herself");
+
+	// She suspends bob: his session, refresh token and keys die at once.
+	let (status, _, created) = send(state.clone(), post("/me/keys", json!({"name": "k"}), Some(&bob_token))).await;
+	assert_eq!(status, StatusCode::CREATED);
+	let bob_key = created["key"].as_str().unwrap().to_string();
+	assert!(authenticate_api_key(&state, &bob_key).await.is_ok(), "now cached");
+	let (status, _, _) = send(
+		state.clone(),
+		admin_request("PUT", &format!("/admin/users/{bob}/status"), &alice_token, Some(json!({"status": "suspended"}))),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(send(state.clone(), get("/me", &bob_token)).await.0, StatusCode::FORBIDDEN);
+	let (status, _, _) = send(state.clone(), post("/auth/refresh", json!({"refresh_token": bob_refresh}), None)).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED, "sessions revoked");
+	assert!(authenticate_api_key(&state, &bob_key).await.is_err(), "key evicted from the cache");
+
+	// Removing her roles ends her admin access immediately.
+	let (status, _, _) = send(
+		state.clone(),
+		admin_request("PUT", &format!("/admin/users/{alice}/staff-roles"), ADMIN_TOKEN, Some(json!({"roles": []}))),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK);
+	let (status, _, _) = send(state.clone(), admin_request("GET", "/admin/users", &alice_token, None)).await;
+	assert_eq!(status, StatusCode::FORBIDDEN);
+
+	let (_, _, roles) = send(state, admin_request("GET", "/admin/roles", ADMIN_TOKEN, None)).await;
+	assert_eq!(roles["data"].as_array().unwrap().len(), 5);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn admin_routes_mount_with_accounts_even_without_the_shared_token(pool: PgPool) {
+	let state = auth_state(pool);
+	let (_, token, _) = account(&state, "user@example.com").await;
+	let (status, _, _) = send(state.clone(), admin_request("GET", "/admin/me", &token, None)).await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "mounted, but not staff");
+	let (status, _, _) = send(state, admin_request("GET", "/admin/me", ADMIN_TOKEN, None)).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED, "no shared token configured");
+}

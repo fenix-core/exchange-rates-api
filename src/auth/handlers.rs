@@ -7,6 +7,7 @@
 //   POST   /auth/refresh    {refresh_token}             → 200 rotated tokens
 //   POST   /auth/logout     {refresh_token}             → 204 (session revoked)
 //   GET    /me                                          → profile
+//   GET    /me/usage                                    → plan, limits, today / month usage
 //   GET    /me/keys                                     → API keys (no secrets)
 //   POST   /me/keys         {name, expires_in_days?, allowed_countries?, allowed_providers?}
 //                                                       → 201, full key shown once
@@ -29,7 +30,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::extract::{auth_dependencies, evict_api_key, UserAuth};
-use super::{api_key, jwt, password, tokens, AuthConfig};
+use super::{api_key, jwt, password, quota, rate_limit, tokens, AuthConfig};
 use crate::app_state::AppState;
 use crate::error::AppError;
 use crate::repository::refresh_tokens_repo::{self, Rotation};
@@ -40,14 +41,19 @@ const MAX_KEY_NAME_LEN: usize = 100;
 const MAX_KEY_EXPIRY_DAYS: i64 = 3650;
 const SUPPORTED_LOCALES: &[&str] = &["es", "en", "pt"];
 
-/// `/auth/*` and `/me/*`. Mounted only when auth is configured.
-pub fn router() -> Router<AppState> {
-	Router::new()
+/// `/auth/*` and `/me/*`. Mounted only when auth is configured. The
+/// credential endpoints are rate limited per IP (brute force).
+pub fn router(state: AppState) -> Router<AppState> {
+	let credentials = Router::new()
 		.route("/auth/register", post(register))
 		.route("/auth/login", post(login))
 		.route("/auth/refresh", post(refresh))
 		.route("/auth/logout", post(logout))
+		.route_layer(middleware::from_fn_with_state(state, rate_limit::limit_auth_endpoints));
+	Router::new()
+		.merge(credentials)
 		.route("/me", get(me))
+		.route("/me/usage", get(usage))
 		.route("/me/keys", get(list_keys).post(create_key))
 		.route("/me/keys/{id}", delete(revoke_key))
 		.layer(middleware::map_response(no_store))
@@ -238,6 +244,54 @@ async fn logout(State(state): State<AppState>, Json(request): Json<RefreshReques
 
 async fn me(auth: UserAuth) -> Json<UserView> {
 	Json(UserView::from(&auth.user))
+}
+
+#[derive(Debug, Serialize)]
+struct PeriodUsage {
+	used:  i64,
+	limit: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+struct UsageResponse {
+	plan:          Option<String>,
+	plan_name:     Option<String>,
+	trial_ends_at: Option<DateTime<Utc>>,
+	in_trial:      bool,
+	/// Across all the user's keys, counting every attempt (rejected ones
+	/// too); `limit = null` → unlimited (or trial).
+	today:         PeriodUsage,
+	month:         PeriodUsage,
+	/// Per key, served requests from `usage_counters` (may lag up to the
+	/// flush interval).
+	keys:          Vec<api_keys_repo::KeyUsageRow>,
+}
+
+async fn usage(State(state): State<AppState>, auth: UserAuth) -> Result<Json<UsageResponse>, AppError> {
+	let (_, pool) = auth_dependencies(&state)?;
+	let now = Utc::now();
+	let limits = users_repo::limits_for_user(pool, auth.users_id).await?.ok_or(AppError::Unauthorized)?;
+	let in_trial = limits.trial_ends_at.is_some_and(|ends_at| ends_at > now);
+	let effective = |limit: Option<i32>| if in_trial { None } else { limit.map(i64::from) };
+	let (day, month) = (quota::day_bucket(now), quota::month_bucket(now));
+	let today = PeriodUsage {
+		used:  quota::peek(&state.cache, &quota::user_counter_key(auth.users_id, &day)).await,
+		limit: effective(limits.daily_quota),
+	};
+	let month_usage = PeriodUsage {
+		used:  quota::peek(&state.cache, &quota::user_counter_key(auth.users_id, &month)).await,
+		limit: effective(limits.monthly_quota),
+	};
+	let keys = api_keys_repo::usage_for_user(pool, auth.users_id, &[day, month]).await?;
+	Ok(Json(UsageResponse {
+		plan: limits.plan_code,
+		plan_name: limits.plan_name,
+		trial_ends_at: limits.trial_ends_at,
+		in_trial,
+		today,
+		month: month_usage,
+		keys,
+	}))
 }
 
 async fn list_keys(State(state): State<AppState>, auth: UserAuth) -> Result<Json<Vec<api_keys_repo::ApiKeyRow>>, AppError> {

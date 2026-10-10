@@ -195,7 +195,7 @@ async fn run_serve() -> anyhow::Result<()> {
 
 	let admin_token = admin::admin_token_from_env();
 	if admin_token.is_some() {
-		info!("Admin API enabled (`ADMIN_API_TOKEN` set).");
+		info!("Admin break-glass token enabled (`ADMIN_API_TOKEN` set).");
 	}
 	let auth = exchange_rate_api::auth::AuthConfig::from_env();
 	match (&auth, &db_pool) {
@@ -203,10 +203,18 @@ async fn run_serve() -> anyhow::Result<()> {
 		(Some(_), None) => warn!("`JWT_SECRET` is set but there is no database — auth API disabled."),
 		_ => {}
 	}
+	let rate_limits = exchange_rate_api::auth::rate_limit::RateLimitConfig::from_env();
+	info!(
+		anonymous_per_minute = rate_limits.anonymous_per_minute,
+		auth_per_minute = rate_limits.auth_per_minute,
+		trusted_proxy_hops = rate_limits.trusted_proxy_hops,
+		"Per-IP rate limits (0 = off)."
+	);
 	let notifications = exchange_rate_api::notifications::NotificationsConfig::from_env();
 	let app_state = AppState::new(db_pool, cache_backend, provider_registry)
 		.with_admin_token(admin_token)
 		.with_auth(auth)
+		.with_rate_limits(rate_limits)
 		.with_notifications(notifications.clone());
 
 	// Outbox dispatcher (ADR 0013 stage 2). Runs on every replica; row
@@ -217,6 +225,11 @@ async fn run_serve() -> anyhow::Result<()> {
 		} else {
 			info!("Notifications disabled (`NOTIFICATIONS_ENABLED` not truthy).");
 		}
+	}
+
+	// API key usage history: batched flush of per-key deltas.
+	if let (Some(pool), Some(_)) = (app_state.pool.clone(), app_state.auth.as_ref()) {
+		app_state.usage.clone().spawn_flusher(pool);
 	}
 
 	if let Some(scheduler) = _scheduler.as_ref() {
@@ -244,7 +257,9 @@ async fn run_serve() -> anyhow::Result<()> {
 	let app = routes::build_router(app_state).layer(middleware);
 
 	let listener = tokio::net::TcpListener::bind((server_ip, server_port)).await?;
-	axum::serve(listener, app).await?;
+	// Connect info gives the rate limiter the peer address (see
+	// `TRUSTED_PROXY_HOPS` for deployments behind reverse proxies).
+	axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
 
 	Ok(())
 }

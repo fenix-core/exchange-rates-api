@@ -14,7 +14,11 @@ Primer corte en `src/auth/` (Fase 4). Diferencias con los snippets de abajo, del
 - Login: un único 401 genérico y costo argon2 igual para emails inexistentes (hash dummy) — sin enumeración de cuentas. Cuenta no activa → 403.
 - Sin proveedor de email aún: el registro crea usuarios `active` con `email_verified_at` NULL.
 - Config: `JWT_SECRET` (≥ 32 bytes), `JWT_ACCESS_TTL_S`, `JWT_REFRESH_TTL_DAYS`, `API_KEY_ENV`, `API_KEYS_MAX_PER_USER`. Sin secreto o sin DB, `/auth/*` y `/me/*` no se montan.
-- Pendiente: `quota_guard`, rate limit por IP, `/me/usage`, trials, RBAC del panel admin, verificación de email y recuperación de contraseña.
+- **Cuotas** (`auth::quota`, `auth::access`): `/v1/*` sigue abierto; con `X-Api-Key` la request cuenta contra buckets UTC día/mes en el cache — por **usuario** (override del usuario, si no la cuota del plan; sin límite durante el trial) y por **key** cuando tiene cap propio. Pasado el límite: 429 + `Retry-After`; con límite: `X-RateLimit-Limit|Remaining|Reset`. Key de otro país/provider → 403. Cache caído → fail-open.
+- **Rate limit por IP** (`auth::rate_limit`): ventana fija de 1 min en el cache en vez de `tower_governor` (que guarda estado por proceso y no se comparte entre réplicas). `/v1` anónimo (`RATE_LIMIT_ANON_PER_MIN`, default off) y `/auth/*` (`RATE_LIMIT_AUTH_PER_MIN`, default 20). IP real: `X-Forwarded-For` a `TRUSTED_PROXY_HOPS` saltos desde la derecha (no falsificable por el cliente).
+- **Historial de uso**: `usage_counters` por key y bucket, con deltas acumulados en memoria y volcados cada 30 s (UPSERT aditivo, seguro con réplicas); también actualiza `api_keys.last_used_at`.
+- **RBAC del panel admin** (`src/admin/access.rs`, migración `20261009030000_admin_rbac.sql`): `users ─< user_roles >─ roles ─< role_permissions >─ permissions`, desacoplado de `users.role` (rol de negocio). Cada ruta `/admin/*` exige un permiso (`required_permission`, por ruta + método; una ruta no clasificada queda cerrada). Credenciales: el access token de un usuario con roles de staff (permisos cacheados 60 s, invalidados al cambiar roles/estado) o `ADMIN_API_TOKEN` como break-glass con todos los permisos (así se asigna el primer `super_admin`). `roles:write` (asignar roles) solo lo tiene `super_admin`; nadie de staff cambia su propio estado ni sus roles. Cookies `__Host-` httpOnly para el panel quedan para cuando exista el frontend (Bearer por ahora).
+- Pendiente: verificación de email y recuperación de contraseña (bloqueadas por el proveedor de email).
 
 ## Dos esquemas paralelos
 
