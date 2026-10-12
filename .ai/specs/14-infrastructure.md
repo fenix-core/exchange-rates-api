@@ -112,9 +112,9 @@ services:
       - public
 
   api:
-    # GHCR es el primary; Docker Hub está disponible como fallback mirror.
-    # Cambiar ${REGISTRY} en .env si necesitás failover (ej. docker.io/edwinbetanc0urt).
-    image: ${REGISTRY:-ghcr.io/edwinbetanc0urt}/exchange-rates-api:${API_VERSION:-v0.1.0}
+    # Docker Hub es el registry por defecto (ADR 0014). GHCR solo si se activa
+    # PUBLISH_GHCR en el repo; en ese caso cambiar ${REGISTRY} en .env.
+    image: ${REGISTRY:-docker.io/fenixcoreenterprises}/exchange-rates-api:${API_VERSION:-v0.1.0}
     restart: unless-stopped
     environment:
       PORT: 8181
@@ -208,7 +208,7 @@ networks:
 - `deploy.replicas: 2` — funciona con `docker compose up --scale api=2` o nativamente con compose v2.20+. Para asegurar, lanzar siempre con `--scale api=2`.
 - `networks.internal.internal: true` — PG y Redis no son alcanzables desde fuera del host ni desde Traefik directamente. Solo el `api` tiene ambas redes.
 - `traefik.docker.network=public` — Traefik enruta al servicio en la red `public` (no a la `internal`).
-- `image` referencia GHCR con tag fijo (`v0.1.0`), no `latest`. Evita pulls accidentales.
+- `image` referencia Docker Hub con tag fijo (`v0.1.0`), no `latest`. Evita pulls accidentales.
 
 ## `docker-compose.dev.yaml` (override local)
 
@@ -413,8 +413,8 @@ Page Rules / Cache Rules útiles:
 ## Variables de entorno (`.env.example`)
 
 ```
-# Container registry (default: GHCR; fallback: docker.io/edwinbetanc0urt)
-REGISTRY=ghcr.io/edwinbetanc0urt
+# Container registry (default: Docker Hub — ADR 0014; GHCR solo opt-in)
+REGISTRY=docker.io/fenixcoreenterprises
 
 # API version (semver tag inmutable, NO usar 'latest' en prod)
 API_VERSION=v0.1.0
@@ -441,88 +441,30 @@ ALLOWED_ORIGINS=https://dolaraldia.com,https://www.dolaraldia.com
 # R2_BUCKET=exchange-rates-backups
 ```
 
-## CI: build y push dual a GHCR + Docker Hub
+## CI: build y push a Docker Hub
 
-Workflow GitHub Actions que builda **una vez** la imagen y pushea a ambos registries con los mismos tags. Versionado por semver tags del repo.
+> Decisión: [ADR 0014](../decisions/0014-container-registry-docker-hub.md) (supersede el "GHCR primary + Docker Hub mirror" del ADR 0008). En repos privados GHCR consume storage pago de GitHub Packages, por eso queda solo como opt-in.
 
-`.github/workflows/release.yml`:
+Workflow real: [`.github/workflows/publish.yaml`](../../.github/workflows/publish.yaml).
 
-```yaml
-name: Release
+- **Trigger:** `release: published`. Primero reutiliza `ci.yaml` (`workflow_call`): una imagen solo sale de código que pasó CI.
+- **Registry:** Docker Hub. El job se salta si faltan las credenciales (en `exchange-rates-web` falla explícitamente, que es el comportamiento recomendado por ADR 0014).
+- **Variantes y tags** (`linux/amd64`, una imagen por tag):
+  - Debian → `vX.Y.Z` + `latest`
+  - Alpine (musl estático) → `vX.Y.Z-alpine` + `alpine`
+  - Prereleases: solo el tag de versión, nunca `latest`/`alpine`.
+- **Cache de capas:** `type=gha`, calentado en `main` por `docker.yaml` (build sin push en cada PR que toca Dockerfiles o dependencias).
 
-on:
-  push:
-    tags:
-      - 'v*.*.*'
+**Configuración en GitHub** (Settings → Secrets and variables → Actions):
 
-jobs:
-  build-and-push:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write   # para push a GHCR
+| Nombre | Tipo | Valor |
+|---|---|---|
+| `DOCKER_HUB_USERNAME` | variable | `fenixcoreenterprises` |
+| `DOCKER_HUB_REPOSITORY` | variable | `fenixcoreenterprises/exchange-rates-api` |
+| `DOCKER_HUB_REGISTRY` | variable | `https://index.docker.io/v1/` — solo endpoint de login, no prefijo de imagen |
+| `DOCKER_HUB_TOKEN` | secreto | Access Token de Docker Hub (no la contraseña) |
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Login to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: |
-            ghcr.io/${{ github.repository_owner }}/exchange-rates-api
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/exchange-rates-api
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push (multi-arch)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./docker/debian.Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-```
-
-**Secrets requeridos en GitHub** (Settings → Secrets and variables → Actions):
-- `DOCKERHUB_USERNAME` — username de Docker Hub.
-- `DOCKERHUB_TOKEN` — Docker Hub Access Token (no password): https://hub.docker.com/settings/security.
-- `GITHUB_TOKEN` — automático, no requiere setup.
-
-**Resultado por tag** (ej. `v1.2.3`):
-- `ghcr.io/edwinbetanc0urt/exchange-rates-api:1.2.3`
-- `ghcr.io/edwinbetanc0urt/exchange-rates-api:1.2`
-- `ghcr.io/edwinbetanc0urt/exchange-rates-api:1`
-- `ghcr.io/edwinbetanc0urt/exchange-rates-api:latest`
-- `docker.io/edwinbetanc0urt/exchange-rates-api:1.2.3` (mismos tags)
-- … etc.
+**Resultado por release** (ej. `v1.2.3`): `fenixcoreenterprises/exchange-rates-api:v1.2.3`, `:latest`, `:v1.2.3-alpine`, `:alpine`.
 
 Producción referencia el tag exacto (`v1.2.3`), nunca `latest`.
 

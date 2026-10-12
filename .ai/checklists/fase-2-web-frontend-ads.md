@@ -3,23 +3,26 @@
 > Canonical de tareas de esta fase. Convenciones P/C y criterios viven en [`../checklist.md`](../checklist.md).
 > Vista por dominio: [`../checklist-vertical.md`](../checklist-vertical.md).
 
-> Stack: Next.js o Leptos. Repo nuevo `exchange-rates-web`. Hosting: Cloudflare Pages (free tier).
+> Stack: **Nuxt 4 (SSR + SPA) + Nuxt UI + BFF Nitro** — [ADR 0001 del repo web](https://github.com/fenix-core/exchange-rates-web/blob/main/.ai/decisions/0001-nuxt-ssr.md). Repo [`fenix-core/exchange-rates-web`](https://github.com/fenix-core/exchange-rates-web). Hosting: VPS Contabo vía Docker (imagen en Docker Hub, ver [ADR 0014](../decisions/0014-container-registry-docker-hub.md)).
 
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 12 | 2 | 10 | 17% | 🟡 En progreso |
+| 15 | 10 | 5 | 67% | 🟡 En progreso |
 <!-- resumen-totales:end -->
 
-- [ ] [P0/C2] Crear repo `exchange-rates-web` + estructura inicial
-- [ ] [P0/C3] Decisión Next.js vs Leptos (ADR en el repo nuevo, valida assumption "Rust full-stack")
-- [ ] [P0/C3] Landing page con SEO básico (OG tags, sitemap, schema.org)
-- [ ] [P0/C3] Dashboard de tasas (consume API pública)
-- [ ] [P1/C3] Gráfico histórico (chart.js o plotly) — usa endpoint `/history`
-- [ ] [P1/C3] Calculadora de conversión interactiva
-- [ ] [P1/C3] Comparativa entre fuentes (BCV vs paralelo, BCV vs USDT)
-- [ ] [P1/C2] Integración AdSense (necesita aprobación previa, ~1-2 semanas wait)
+- [x] [P0/C2] Crear repo `exchange-rates-web` + estructura inicial — 2026-10-10: `fenix-core/exchange-rates-web` (privado, BUSL-1.1, hook `pre-push`), PR web #1.
+- [x] [P0/C3] Decisión de stack (ADR en el repo nuevo) — 2026-10-10: **Nuxt 4 SSR + SPA**, descartados Next.js (segundo stack de frontend sin beneficio) y Leptos (ecosistema UI/ads/SEO inmaduro). ADR 0001 del repo web.
+- [x] [P0/C3] Landing page con SEO básico (OG tags, sitemap, schema.org) — 2026-10-10: `/ve` SSR con `useSeoMeta`, canonical, JSON-LD `ExchangeRateSpecification`, `/sitemap.xml` y `/robots.txt` dinámicos. `/` redirige a `/ve` mientras haya un solo país.
+- [x] [P0/C3] Dashboard de tasas (consume API pública) — 2026-10-10: tarjetas BCV / Binance P2P / Dólar Promedio + otras divisas BCV, refresco cada 5 min. El navegador consume vía BFF (`/api/rates/{country}/{provider}`, cache 60 s, solo pares del catálogo).
+- [ ] [P1/C3] Gráfico histórico (chart.js o plotly) — usa endpoint `/history` — **bloqueado:** `/v1/ve/bcv/usd/history` responde 502 en producción (2026-10-12).
+- [x] [P1/C3] Calculadora de conversión interactiva — 2026-10-10: expresiones mixtas (`100$ + 1000Bs` → `101 $ = 101.000,00 Bs`), `× ÷ ( )`, formatos `1.000,50` / `1,000.50`, tasa del dólar seleccionable, `Decimal` sin floats, 26 tests.
+- [x] [P1/C3] Comparativa entre fuentes (BCV vs paralelo, BCV vs USDT) — 2026-10-10: tarjeta "Brecha cambiaria" (Binance P2P vs BCV, % y Bs por dólar).
+- [ ] [P1/C2] Integración AdSense (necesita aprobación previa, ~1-2 semanas wait) — código listo 2026-10-10 (slots con altura reservada, `/ads.txt`, `/privacidad`); falta solicitar aprobación con el sitio publicado y cargar IDs en `.env`.
 - [x] [P1/C3] Endpoint API: `GET /v1/public/widget/{country}/{provider}` (CDN-friendly, ETag) — 2026-10-09: `src/v1/widget.rs`, JSON compacto, `max-age=300` + `stale-while-revalidate=600` acotado a la próxima vigencia, `?currencies=`.
 - [x] [P2/C2] Widget embebible `<iframe>` para terceros — 2026-10-09: `?format=html` sirve la tarjeta (tema claro/oscuro, es/en) desde la API; el snippet de copia vive en el web.
-- [ ] [P0/C2] Deploy Cloudflare Pages + DNS subdomain
+- [ ] [P2/C1] Snippet de copia del widget `<iframe>` en la web — **bloqueado:** el endpoint del widget responde 404 en producción (API desplegada anterior a #67, 2026-10-12).
+- [x] [P1/C3] Captcha anti-bots para monetización — 2026-10-10: Turnstile (recomendado) o reCAPTCHA v3, cookie sellada de 6 h; el SSR usa token interno. Evita que el BFF sea un espejo gratis de la API paga y protege AdSense de tráfico inválido. Se activa solo por `.env`.
+- [x] [P1/C2] Publicación de imagen Docker en cada Release — 2026-10-10: `publish.yaml` del repo web, Docker Hub por defecto, GHCR opt-in (`PUBLISH_GHCR=true`); PR web #2.
+- [ ] [P0/C2] Deploy en VPS (Docker) + DNS subdomain — falta `docker-compose` del stack web, variables Docker Hub en el repo y primer Release `v0.1.0`.
 - [ ] [P2/C2] Analytics (Plausible self-hosted o Cloudflare Analytics built-in)

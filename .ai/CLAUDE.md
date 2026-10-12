@@ -103,7 +103,7 @@ Reglas que aplican a cualquier sesión/agente IA en este repo (Claude Code, Curs
 - Framework HTTP: Axum 0.8 + Tower ([ADR 0005](decisions/0005-framework-axum.md), supersede parcialmente 0001)
 - Convención de tablas: PK `{tabla}_id` + `uuid` + `is_active` + `status` + indexes en FKs y filtros ([ADR 0006](decisions/0006-table-convention.md))
 - Política de herramientas: solo OSS o free-tier permanente; sin trials ni paid SaaS ([ADR 0007](decisions/0007-only-free-tools.md))
-- Infraestructura: Contabo Cloud VPS 20 + Cloudflare (registrar/DNS/R2) + Docker Compose + 2 replicas + zero-downtime. Registry **GHCR primary + Docker Hub mirror** ([ADR 0008](decisions/0008-infrastructure.md), [spec 14](specs/14-infrastructure.md))
+- Infraestructura: Contabo Cloud VPS 20 + Cloudflare (registrar/DNS/R2) + Docker Compose + 2 replicas + zero-downtime. Registry **Docker Hub** (GHCR solo opt-in) ([ADR 0008](decisions/0008-infrastructure.md), [ADR 0014](decisions/0014-container-registry-docker-hub.md), [spec 14](specs/14-infrastructure.md))
 - Proxy 2-capas: **nginx-proxy-manager al borde** (TLS + subdominios) + **Traefik interno per-stack** (balanceo de réplicas). Supersede Traefik-único de ADR 0008 ([ADR 0010](decisions/0010-proxy-two-tier.md))
 - Convenciones PR + ramas: Gitflow simplificado + Conventional Commits + título repetido en body. IA presenta en orden: **≥3 títulos** → **body** → **≥3 ramas al final**, cada opción en su propio bloque de código ([ADR 0011](decisions/0011-pr-and-branch-conventions.md))
 - Convenciones de código: inglés en código + comentarios, docs en español, naming descriptivo, README mínimo ([ADR 0009](decisions/0009-code-conventions.md))

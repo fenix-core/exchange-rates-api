@@ -31,7 +31,7 @@ Este roadmap cubre los **13 requisitos de producto**:
 **Solo OSS, free-tier permanente o procesadores transaccionales.** Ver [ADR 0007](decisions/0007-only-free-tools.md). En la práctica:
 
 - ✅ OSS self-hosted: PostgreSQL, Redis, Grafana stack, MinIO, etc.
-- ✅ Free tier permanente: Cloudflare (DNS/WAF), GitHub Actions, GHCR (Docker registry).
+- ✅ Free tier permanente: Cloudflare (DNS/WAF), GitHub Actions, Docker Hub (Docker registry).
 - ✅ Procesadores fee-transaccional: Stripe, MercadoPago, BinancePay (cero costo si no hay ingresos).
 - ✅ Ad networks: AdSense, AdMob (revenue share, sin cuota fija).
 - ❌ Clerk, Auth0, Datadog, NewRelic, Sentry SaaS, Logtail, Better Uptime, etc.
@@ -162,14 +162,15 @@ Ver [ADR 0005](decisions/0005-framework-axum.md). Estado: handlers migrados, `ca
 **Objetivo:** canal de consumo masivo + primera línea de revenue (ads). Construido en repo separado `exchange-rates-web` que consume la API pública.
 
 **Entregables (repo `exchange-rates-web`):**
-- Stack: Next.js 14+ (App Router) o Leptos (si se quiere mantener Rust full-stack).
+- Stack: **Nuxt 4 (SSR + SPA) + Nuxt UI**, con BFF en Nitro que cachea la API y la protege con captcha (decidido 2026-10-10 — ADR 0001 del repo web; Next.js y Leptos descartados).
 - Landing page con SEO optimizado (sitemap dinámico, OG tags, schema.org `ExchangeRateSpecification`).
 - Dashboard de tasas con gráficos históricos (`chart.js` o `plotly`).
 - Calculadora de conversión interactiva.
 - Comparativa entre fuentes (BCV vs paralelo, BCV vs USDT, etc.).
 - Integración **AdSense / Ezoic** desde el día 1 (cero setup en este momento desde código rust).
 - Endpoint en API: `GET /v1/public/widget/{country}/{provider}` optimizado (CDN-friendly, ETag).
-- Hosting: Cloudflare Pages (free tier permanente) o Vercel free tier.
+- Captcha anti-bots (Cloudflare Turnstile o reCAPTCHA v3): la web no debe ser un espejo gratis de la API paga y el tráfico de bots arriesga la cuenta AdSense.
+- Hosting: VPS Contabo vía Docker (imagen publicada en Docker Hub en cada Release). Alternativa gratuita: Cloudflare Pages con `NITRO_PRESET=cloudflare_pages`.
 
 **Requisitos cubiertos:** 10 (parcial — solo web, mobile en Fase 3).
 
@@ -370,7 +371,7 @@ Ver [ADR 0005](decisions/0005-framework-axum.md). Estado: handlers migrados, `ca
 | HTTP middleware | `tower 0.5` + `tower-http 0.6` (TraceLayer, CORS, RequestId, Compression, Timeout) |
 | Reverse proxy / LB | Traefik v3 (TLS Let's Encrypt auto, Docker provider, métricas Prometheus nativas) — ver [ADR 0008](decisions/0008-infrastructure.md) |
 | Hosting | Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) — single VPS, 2+ replicas API |
-| Container registry | GHCR primary + Docker Hub mirror (CI dual-push via GitHub Actions) |
+| Container registry | Docker Hub (publish en cada Release); GHCR solo opt-in — repos privados pagan el storage de GitHub Packages ([ADR 0014](decisions/0014-container-registry-docker-hub.md)) |
 | Zero-downtime deploys | `docker-rollout` (CLI OSS para compose) |
 | DB | `sqlx 0.8` con `postgres`, `runtime-tokio-rustls`, `macros`, `migrate`, `rust_decimal` |
 | Cache | `redis 0.27` con `tokio-comp`, `connection-manager` |

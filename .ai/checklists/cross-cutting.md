@@ -12,7 +12,7 @@
 ## CI/CD
 
 - [ ] [P1/C2] GitHub Actions: `cargo test`, `cargo clippy`, `cargo fmt --check`
-- [ ] [P1/C3] CI workflow `release.yml`: build multi-arch + push GHCR + Docker Hub (ver spec 14)
+- [ ] [P1/C3] CI workflow `release.yml`: build multi-arch + push Docker Hub (GHCR opt-in, ver spec 14 y ADR 0014)
 - [ ] [P1/C2] CI offline builds con `cargo sqlx prepare` + `.sqlx/` commit
 - [x] [P0/C1] `publish.yaml`: `docker/metadata-action@v6` con `flavor: latest=false` + `enable=${{ !github.event.release.prerelease }}` para que `:alpine` y `:latest` no se muevan en prereleases (2026-05-20). Tags versionados siempre suben (`vX.Y.Z-alpine`, `vX.Y.Z`). Cache GHA scope separado por flavor (`-alpine` / `-debian`).
 - [x] [P0/C1] `migrations/` agregado al `COPY` en `alpine.Dockerfile` y `debian.Dockerfile` — requerido por `sqlx::migrate!()` que embebe los `.sql` en compile-time (2026-05-20).

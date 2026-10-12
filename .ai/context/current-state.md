@@ -8,7 +8,7 @@
 
 API REST en Rust + **Axum 0.8** con persistencia en **PostgreSQL 16** (sqlx), cache in-memory o Redis-compatible, **scheduler** cron por provider con retries, lock distribuido y auditoría, **importador masivo** (CSV genérico + formatos nativos declarativos de cada banco central) y **6 providers en 4 países**. La Fase 1 (API libre funcional) está al 98 %: quedan 2 tareas que dependen de recursos externos (ver al final).
 
-Fase 4 en curso: cuentas de usuario (`/auth/*`, JWT + refresh rotativo), API keys (`/me/keys`) con cuotas por plan/usuario/key sobre `/v1/*` (que sigue abierto sin key), rate limit por IP y `/me/usage`. RBAC normalizado en `/admin/*` (roles de staff con permisos; `ADMIN_API_TOKEN` como break-glass) y `/admin/users`. Faltan los flujos de email (verificación, recuperar contraseña). No hay planes, billing, OpenAPI ni frontends; los webhooks existen solo administrados por admin.
+Fase 4 en curso: cuentas de usuario (`/auth/*`, JWT + refresh rotativo), API keys (`/me/keys`) con cuotas por plan/usuario/key sobre `/v1/*` (que sigue abierto sin key), rate limit por IP y `/me/usage`. RBAC normalizado en `/admin/*` (roles de staff con permisos; `ADMIN_API_TOKEN` como break-glass) y `/admin/users`. Faltan los flujos de email (verificación, recuperar contraseña). No hay planes, billing ni OpenAPI; el frontend web vive en `exchange-rates-web` (sin desplegar); los webhooks existen solo administrados por admin.
 
 ## Stack (`Cargo.toml`)
 
@@ -103,9 +103,17 @@ Outbox `domain_events` (`rate.published`, `rate.effective` diferido a `valid_fro
 
 `SCHEDULER_ENABLED`, `SCHEDULER_RELOAD_INTERVAL_S`, `SCHEDULER_LOCK_TTL_S`, `ADMIN_API_TOKEN`, `IMPORT_SPOOL_DIR`, `BANXICO_TOKEN`, `BINANCE_P2P_TRANS_AMOUNT`, `NOTIFICATIONS_ENABLED`, `NOTIFICATIONS_POLL_INTERVAL_S`, `WEBHOOK_SIGNING_KEY`, `WEBHOOK_TIMEOUT_S`, `WEBHOOK_ALLOW_HTTP`, `JWT_SECRET`, `JWT_ACCESS_TTL_S`, `JWT_REFRESH_TTL_DAYS`, `API_KEY_ENV`, `API_KEYS_MAX_PER_USER`, `RATE_LIMIT_ANON_PER_MIN`, `RATE_LIMIT_AUTH_PER_MIN`, `TRUSTED_PROXY_HOPS`. Documentadas en `README.md`, `docker/env_template.env`, compose y Dockerfiles.
 
-## Infraestructura en producción (snapshot 2026-05-20, sin cambios)
+## Infraestructura en producción (snapshot 2026-10-12)
 
 Contabo Cloud VPS 20 + Cloudflare; `https://rates-api.jeaninformatico.com/` detrás de nginx-proxy-manager (ADR 0010). Traefik interno y réplicas aún no activos. Postgres en producción: pendiente de habilitar con este código.
+
+La versión desplegada es anterior a `main`: `/v1/ve/bcv/usd/history` responde **502** (sin persistencia) y `/v1/public/widget/ve/bcv` responde **404** (anterior a #67). Ambos bloquean tareas de la Fase 2 (gráfico histórico y snippet del widget).
+
+Imágenes: Docker Hub `fenixcoreenterprises/exchange-rates-api` ([ADR 0014](../decisions/0014-container-registry-docker-hub.md)).
+
+## Frontend web (Fase 2)
+
+Repo separado [`fenix-core/exchange-rates-web`](https://github.com/fenix-core/exchange-rates-web) — Nuxt 4 SSR + SPA (ADR 0001 del repo web). Desde 2026-10-10: dashboard Venezuela (BCV, Binance P2P, Dólar Promedio, brecha), calculadora mixta (`100$ + 1000Bs`), BFF Nitro cacheado, captcha Turnstile/reCAPTCHA y slots AdSense activables por `.env`, imagen publicada a Docker Hub en cada Release. Aún sin desplegar. Detalle en [`../checklists/fase-2-web-frontend-ads.md`](../checklists/fase-2-web-frontend-ads.md).
 
 ## Pendiente de la Fase 1
 
@@ -114,4 +122,4 @@ Contabo Cloud VPS 20 + Cloudflare; `https://rates-api.jeaninformatico.com/` detr
 
 ## Próximo paso esperado
 
-Fase 2 (web frontend + ads) según [`ROADMAP.md`](../ROADMAP.md), o cerrar los 2 pendientes de arriba.
+Desplegar la versión actual de la API (desbloquea `/history` y el widget) y la web (`v0.1.0` en Docker Hub + VPS), luego solicitar AdSense. Ver pendientes en [`../checklists/fase-2-web-frontend-ads.md`](../checklists/fase-2-web-frontend-ads.md).
