@@ -113,7 +113,7 @@ Existen dos READMEs: [`README.md`](../../README.md) (inglés) y [`README.es.md`]
 
 **Cuando llegue el momento, evaluar:**
 - Backend Rust: crate `fluent-rs` (Mozilla Project Fluent) o `i18n-embed`.
-- Frontend Next.js: `next-intl` o `next-i18next`.
+- Frontend Nuxt (`exchange-rates-web`): `@nuxtjs/i18n` cuando haga falta más de un idioma.
 - Mobile Flutter: `flutter_localizations` + `intl` package (built-in).
 
 **No prematurar.** Cuando aparezca el primer string que necesite traducción real, abrir un ADR específico de i18n.

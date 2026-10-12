@@ -1,9 +1,11 @@
 # ADR 0008 — Infraestructura, deployment y zero-downtime
 
-- **Status:** Aceptado (parcialmente superseded por [ADR 0010](0010-proxy-two-tier.md))
+- **Status:** Aceptado (parcialmente superseded por [ADR 0010](0010-proxy-two-tier.md) y [ADR 0014](0014-container-registry-docker-hub.md))
 - **Fecha:** 2026-05-02
 
-> **Nota 2026-05-20:** la decisión "Traefik v3 como reverse proxy único del VPS" fue superseded por [ADR 0010](0010-proxy-two-tier.md), que adopta un modelo de 2 capas (NPM al borde + Traefik per-stack). El resto del ADR sigue vigente: Contabo VPS 20, Cloudflare DNS/R2, docker-compose, 2+ réplicas, GHCR primary + Docker Hub mirror.
+> **Nota 2026-05-20:** la decisión "Traefik v3 como reverse proxy único del VPS" fue superseded por [ADR 0010](0010-proxy-two-tier.md), que adopta un modelo de 2 capas (NPM al borde + Traefik per-stack). El resto del ADR sigue vigente: Contabo VPS 20, Cloudflare DNS/R2, docker-compose, 2+ réplicas.
+
+> **Nota 2026-10-12:** la decisión "GHCR primary + Docker Hub mirror" fue superseded por [ADR 0014](0014-container-registry-docker-hub.md): **Docker Hub es el registry por defecto** y GHCR queda solo como opt-in, porque en repos privados GHCR consume storage pago de GitHub Packages.
 
 ## Contexto
 
@@ -25,7 +27,7 @@ Necesitamos definir el modelo de hosting, networking, replicación y deploy para
 | **TLS / cert** | Let's Encrypt — auto vía reverse proxy (ver decisión "Reverse proxy" abajo). Renovación 60 días. |
 | **CDN / DDoS** | Cloudflare proxy mode habilitado para el dominio público (free tier). |
 | **Object storage / S3** | **Cloudflare R2.** Free tier: 10 GB storage + 1M Class A ops + 10M Class B ops/mes. **Egress = $0** (ventaja vs S3/B2). Cuenta activada desde el inicio (gratis), uso real cuando surja: snapshots backup, dumps CSV/Parquet de data licensing B2B (Fase 6), assets estáticos. |
-| **Container registry** | **GHCR (primary) + Docker Hub (mirror público).** CI buildea una vez y pushea a ambos. App pull desde GHCR (más rápido + sin rate-limit). Docker Hub para discoverability pública. |
+| **Container registry** | ~~GHCR (primary) + Docker Hub (mirror público).~~ **Superseded por [ADR 0014](0014-container-registry-docker-hub.md): Docker Hub por defecto, GHCR opt-in.** Texto original: CI buildea una vez y pushea a ambos. App pull desde GHCR (más rápido + sin rate-limit). Docker Hub para discoverability pública. |
 | **Reverse proxy / LB** | **Traefik v3** con Docker provider (auto-discovery vía labels), Let's Encrypt builtin, métricas Prometheus nativas, middlewares declarativos. |
 
 ### Capacity planning estimado (VPS 20)
@@ -114,6 +116,8 @@ docker compose up -d --no-deps --scale api=2 api                 # drop old
 
 ### Container registry: GHCR primary + Docker Hub mirror
 
+> **Superseded por [ADR 0014](0014-container-registry-docker-hub.md)** (2026-10-12). Se conserva el texto original como historial.
+
 **Decisión: publicar en ambos vía CI.** GHCR es el primary (la app pull desde ahí), Docker Hub es mirror público para discoverability.
 
 Razones:
@@ -176,13 +180,13 @@ Si en algún momento GHCR cae o se vuelve problemático, basta cambiar `REGISTRY
 
 ### Mitigaciones de single-VPS
 1. **Backups DB:** `pg_basebackup` + WAL archiving a almacenamiento externo (rsync a otro VPS barato, o si llegan ingresos, agregar Cloudflare R2 que es free tier).
-2. **Image registry:** GitHub Container Registry (GHCR) — free para imágenes públicas, cuota generosa privadas.
+2. **Image registry:** Docker Hub (ver [ADR 0014](0014-container-registry-docker-hub.md)); GHCR solo opt-in.
 3. **Monitoring uptime:** Upptime free desde GitHub Actions (chequea el `/health/live` cada 5 min).
 4. **Runbook recovery:** documentar en `playbooks/disaster-recovery.md` los pasos para reconstruir desde cero en un VPS limpio (~estimado 30 min con todo automatizado).
 
 ## Reglas operativas
 
-1. **Toda imagen producción** se publica primero a GHCR antes de deploy. Nunca deploy con imágenes locales no versionadas.
+1. **Toda imagen producción** se publica primero al registry (Docker Hub, [ADR 0014](0014-container-registry-docker-hub.md)) antes de deploy. Nunca deploy con imágenes locales no versionadas.
 2. **Tags:** semver (`v1.2.3`) + `latest`. El compose en producción referencia un tag fijo, no `latest`.
 3. **Healthcheck obligatorio** para todo servicio detrás de Traefik. Sin healthcheck, Traefik no sabe cuándo enrutar.
 4. **Traefik labels** — toda spec de servicio público debe incluir el set canónico (ver [`spec 14-infrastructure.md`](../specs/14-infrastructure.md)).
