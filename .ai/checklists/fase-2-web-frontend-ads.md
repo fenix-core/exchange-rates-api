@@ -23,6 +23,6 @@
 - [x] [P2/C2] Widget embebible `<iframe>` para terceros — 2026-10-09: `?format=html` sirve la tarjeta (tema claro/oscuro, es/en) desde la API; el snippet de copia vive en el web.
 - [ ] [P2/C1] Snippet de copia del widget `<iframe>` en la web — **bloqueado:** el endpoint del widget responde 404 en producción (API desplegada anterior a #67, 2026-10-12).
 - [x] [P1/C3] Captcha anti-bots para monetización — 2026-10-10: Turnstile (recomendado) o reCAPTCHA v3, cookie sellada de 6 h; el SSR usa token interno. Evita que el BFF sea un espejo gratis de la API paga y protege AdSense de tráfico inválido. Se activa solo por `.env`.
-- [x] [P1/C2] Publicación de imagen Docker en cada Release — 2026-10-10: `publish.yaml` del repo web, Docker Hub por defecto, GHCR opt-in (`PUBLISH_GHCR=true`); PR web #2.
+- [x] [P1/C2] Publicación de imagen Docker en cada Release — 2026-10-10: `publish.yaml` del repo web, registry configurable con las variables `DOCKER_HUB_*` como los demás repos (default Docker Hub), tags `<release>-alpine` + `alpine`; PRs web #2 y #3.
 - [ ] [P0/C2] Deploy en VPS (Docker) + DNS subdomain — falta `docker-compose` del stack web, variables Docker Hub en el repo y primer Release `v0.1.0`.
 - [ ] [P2/C2] Analytics (Plausible self-hosted o Cloudflare Analytics built-in)

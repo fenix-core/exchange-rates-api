@@ -112,8 +112,8 @@ services:
       - public
 
   api:
-    # Docker Hub es el registry por defecto (ADR 0014). GHCR solo si se activa
-    # PUBLISH_GHCR en el repo; en ese caso cambiar ${REGISTRY} en .env.
+    # Docker Hub es el registry por defecto (ADR 0014). Si el repo publica en
+    # otro registry (variables DOCKER_HUB_*), cambiar ${REGISTRY} en .env.
     image: ${REGISTRY:-docker.io/fenixcoreenterprises}/exchange-rates-api:${API_VERSION:-v0.1.0}
     restart: unless-stopped
     environment:

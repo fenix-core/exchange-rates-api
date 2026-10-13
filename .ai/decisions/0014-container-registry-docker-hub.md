@@ -15,7 +15,7 @@
 ## Decisión
 
 1. **Docker Hub es el registry por defecto** de todas las imágenes del ecosistema. CI publica en cada GitHub Release (`release: published`), solo desde código que pasó CI.
-2. **GHCR queda como opt-in explícito** por repo (variable `PUBLISH_GHCR=true`), nunca activo por defecto. Usarlo solo si el repo pasa a público (GHCR es gratis para imágenes públicas) o si aparece un motivo concreto.
+2. **El registry es configurable por repo, uno solo** (mismo contrato en todos los repos: `exchange-rate-api`, `exchange-rates-web`, `optibienestar-360-*`): `DOCKER_HUB_REGISTRY` + `DOCKER_HUB_REPOSITORY` con host. GHCR queda como opción explícita (`DOCKER_HUB_REGISTRY=ghcr.io`, `DOCKER_HUB_REPOSITORY=ghcr.io/<org>/<repo>`), nunca por defecto ni como lógica especial en el workflow. Usarlo solo si el repo pasa a público (GHCR es gratis para imágenes públicas) o si aparece un motivo concreto.
 3. **Configuración estándar por repo** (variables + secreto de GitHub Actions):
 
    | Nombre | Tipo | Valor |
@@ -40,6 +40,6 @@
   api:
     image: ${REGISTRY:-docker.io/fenixcoreenterprises}/exchange-rates-api:${API_VERSION}
   ```
-- Si Docker Hub falla o limita, el fallback es activar `PUBLISH_GHCR=true` en el repo, publicar un release y cambiar `REGISTRY` en `.env`.
+- Si Docker Hub falla o limita, el fallback es apuntar las variables `DOCKER_HUB_*` del repo a otro registry, publicar un release y cambiar la imagen en el stack de despliegue (`REST_API_IMAGE` / `WEB_IMAGE` en `exchange-rates-stack`).
 - El workflow de publicación debe **fallar** si no hay ningún registry configurado, en vez de terminar en verde sin imagen.
-- Referencias: `publish.yaml` de `exchange-rate-api` (Docker Hub) y de `exchange-rates-web` (Docker Hub + GHCR opt-in, PR web #2).
+- Referencias: `publish.yaml` de `exchange-rate-api` y de `exchange-rates-web` (mismo contrato `DOCKER_HUB_*`, tags `<release>-alpine` + `alpine`).
