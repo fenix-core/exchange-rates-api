@@ -30,6 +30,7 @@ async fn applied_in_app(conn: &mut PgConnection) -> i64 {
 }
 
 #[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres (DATABASE_URL)"]
 async fn repeated_runs_keep_the_history_in_app(pool: PgPool) {
 	let mut conn = pool.acquire().await.unwrap();
 
@@ -41,6 +42,7 @@ async fn repeated_runs_keep_the_history_in_app(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres (DATABASE_URL)"]
 async fn history_left_in_public_is_moved_to_app(pool: PgPool) {
 	let mut conn = pool.acquire().await.unwrap();
 
