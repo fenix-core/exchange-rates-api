@@ -105,7 +105,7 @@ Outbox `domain_events` (`rate.published`, `rate.effective` diferido a `valid_fro
 
 ## Infraestructura en producción (snapshot 2026-10-12)
 
-Contabo Cloud VPS 20 + Cloudflare; `https://rates-api.jeaninformatico.com/` detrás de nginx-proxy-manager (ADR 0010). Traefik interno y réplicas aún no activos. Postgres en producción: pendiente de habilitar con este código.
+Contabo Cloud VPS 20 + Cloudflare; `https://rates-api.jeaninformatico.com/` detrás de nginx-proxy-manager (ADR 0010). Traefik interno, réplicas y `deploy.sh` (docker-rollout) listos en `exchange-rates-stack` (#2, 2026-10-18), pendientes de activar en el VPS: instalar docker-rollout, apuntar NPM a `exchange-rates_traefik:8181|3000` y el target de `backup-stack`. Postgres en producción: pendiente de habilitar con este código.
 
 La versión desplegada es anterior a `main`: `/v1/ve/bcv/usd/history` responde **502** (sin persistencia) y `/v1/public/widget/ve/bcv` responde **404** (anterior a #67). Ambos bloquean tareas de la Fase 2 (gráfico histórico y snippet del widget).
 
