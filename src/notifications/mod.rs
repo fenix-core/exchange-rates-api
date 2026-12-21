@@ -16,6 +16,8 @@
 // …then intersected with the channels this deployment can actually serve.
 
 pub mod dispatcher;
+pub mod subscriptions;
+pub mod target_guard;
 #[cfg(test)]
 mod integration_tests;
 pub mod webhook;
@@ -41,6 +43,9 @@ pub const KNOWN_CHANNELS: &[&str] = &["webhook", "sse", "web_push", "push", "tel
 
 pub const CHANNEL_WEBHOOK: &str = "webhook";
 
+/// Default for `WEBHOOKS_MAX_PER_USER`.
+pub const DEFAULT_MAX_WEBHOOKS_PER_USER: i64 = 5;
+
 /// Minimum length of `WEBHOOK_SIGNING_KEY`.
 pub const MIN_SIGNING_KEY_LEN: usize = 32;
 
@@ -56,6 +61,11 @@ pub struct NotificationsConfig {
 	pub poll_interval: Duration,
 	/// Per-request timeout for webhook POSTs.
 	pub http_timeout:  Duration,
+	/// Let user-owned (`/me/webhooks`) subscriptions target loopback and
+	/// private addresses — local development and tests only (SSRF guard off).
+	pub allow_private_targets: bool,
+	/// Active `/me/webhooks` subscriptions a user may hold.
+	pub max_per_user:  i64,
 }
 
 impl std::fmt::Debug for NotificationsConfig {
@@ -66,6 +76,8 @@ impl std::fmt::Debug for NotificationsConfig {
 			.field("allow_http", &self.allow_http)
 			.field("poll_interval", &self.poll_interval)
 			.field("http_timeout", &self.http_timeout)
+			.field("allow_private_targets", &self.allow_private_targets)
+			.field("max_per_user", &self.max_per_user)
 			.finish()
 	}
 }
@@ -77,12 +89,15 @@ impl Default for NotificationsConfig {
 			allow_http:    false,
 			poll_interval: Duration::from_secs(10),
 			http_timeout:  Duration::from_secs(10),
+			allow_private_targets: false,
+			max_per_user:  DEFAULT_MAX_WEBHOOKS_PER_USER,
 		}
 	}
 }
 
 impl NotificationsConfig {
 	/// `WEBHOOK_SIGNING_KEY` (≥ 32 chars), `WEBHOOK_ALLOW_HTTP` (Y/N),
+	/// `WEBHOOK_ALLOW_PRIVATE_TARGETS` (Y/N), `WEBHOOKS_MAX_PER_USER`,
 	/// `NOTIFICATIONS_POLL_INTERVAL_S`, `WEBHOOK_TIMEOUT_S`.
 	pub fn from_env() -> Self {
 		let defaults = Self::default();
@@ -96,9 +111,21 @@ impl NotificationsConfig {
 				key.len() >= MIN_SIGNING_KEY_LEN
 			})
 			.map(Arc::from);
-		let allow_http = std::env::var("WEBHOOK_ALLOW_HTTP")
-			.map(|value| matches!(value.to_ascii_uppercase().as_str(), "Y" | "YES" | "TRUE" | "T" | "1"))
-			.unwrap_or(false);
+		let flag = |name: &str| {
+			std::env::var(name)
+				.map(|value| matches!(value.trim().to_ascii_uppercase().as_str(), "Y" | "YES" | "TRUE" | "T" | "1"))
+				.unwrap_or(false)
+		};
+		let allow_http = flag("WEBHOOK_ALLOW_HTTP");
+		let allow_private_targets = flag("WEBHOOK_ALLOW_PRIVATE_TARGETS");
+		if allow_private_targets {
+			tracing::warn!("`WEBHOOK_ALLOW_PRIVATE_TARGETS` is on — user webhooks may reach internal hosts (dev only).");
+		}
+		let max_per_user = std::env::var("WEBHOOKS_MAX_PER_USER")
+			.ok()
+			.and_then(|value| value.trim().parse::<i64>().ok())
+			.filter(|max| *max > 0)
+			.unwrap_or(defaults.max_per_user);
 		let seconds = |name: &str, default: Duration| {
 			std::env::var(name)
 				.ok()
@@ -112,6 +139,8 @@ impl NotificationsConfig {
 			allow_http,
 			poll_interval: seconds("NOTIFICATIONS_POLL_INTERVAL_S", defaults.poll_interval),
 			http_timeout: seconds("WEBHOOK_TIMEOUT_S", defaults.http_timeout),
+			allow_private_targets,
+			max_per_user,
 		}
 	}
 

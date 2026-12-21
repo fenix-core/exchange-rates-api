@@ -1,7 +1,9 @@
 // src/repository/webhooks_repo.rs
 //
-// Admin-managed webhook subscriptions and their deliveries (spec 11,
-// ADR 0013 stage 2). Deliveries are claimed with a lease
+// Webhook subscriptions and their deliveries (spec 11, ADR 0013 stage 2).
+// A subscription is staff-owned (`users_id IS NULL`, `/admin/webhooks`) or
+// user-owned (`/me/webhooks`); the `*_for_user` functions always scope by
+// owner so one user can never see or touch another's subscriptions. Deliveries are claimed with a lease
 // (`next_attempt_at = now() + lease` under `FOR UPDATE SKIP LOCKED`) so
 // several replicas never POST the same delivery concurrently, and a crashed
 // worker's claim simply expires.
@@ -26,10 +28,13 @@ pub struct WebhookSubscriptionRow {
 	pub currencies:               Vec<String>,
 	pub is_active:                bool,
 	pub created_at:               DateTime<Utc>,
+	/// Owner (`/me/webhooks`); `None` for staff subscriptions. Not exposed.
+	#[serde(skip)]
+	pub users_id:                 Option<i64>,
 }
 
 const SUBSCRIPTION_COLUMNS: &str =
-	"webhook_subscriptions_id, uuid, name, url, events, providers, currencies, is_active, created_at";
+	"webhook_subscriptions_id, uuid, name, url, events, providers, currencies, is_active, created_at, users_id";
 
 #[derive(Debug, Clone)]
 pub struct NewSubscription<'a> {
@@ -38,12 +43,14 @@ pub struct NewSubscription<'a> {
 	pub events:     &'a [String],
 	pub providers:  &'a [String],
 	pub currencies: &'a [String],
+	/// `None` = staff subscription.
+	pub users_id:   Option<i64>,
 }
 
 pub async fn create(pool: &PgPool, input: NewSubscription<'_>) -> Result<WebhookSubscriptionRow, sqlx::Error> {
 	sqlx::query_as::<_, WebhookSubscriptionRow>(&format!(
-		"INSERT INTO webhook_subscriptions (name, url, events, providers, currencies)
-		 VALUES ($1, $2, $3, $4, $5)
+		"INSERT INTO webhook_subscriptions (name, url, events, providers, currencies, users_id)
+		 VALUES ($1, $2, $3, $4, $5, $6)
 		 RETURNING {SUBSCRIPTION_COLUMNS}"
 	))
 	.bind(input.name)
@@ -51,6 +58,7 @@ pub async fn create(pool: &PgPool, input: NewSubscription<'_>) -> Result<Webhook
 	.bind(input.events)
 	.bind(input.providers)
 	.bind(input.currencies)
+	.bind(input.users_id)
 	.fetch_one(pool)
 	.await
 }
@@ -84,9 +92,44 @@ pub async fn deactivate(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
 	.map(|result| result.rows_affected() > 0)
 }
 
+/// Subscriptions owned by `users_id`, active first, newest first.
+pub async fn list_for_user(pool: &PgPool, users_id: i64) -> Result<Vec<WebhookSubscriptionRow>, sqlx::Error> {
+	sqlx::query_as::<_, WebhookSubscriptionRow>(&format!(
+		"SELECT {SUBSCRIPTION_COLUMNS} FROM webhook_subscriptions
+		 WHERE users_id = $1
+		 ORDER BY is_active DESC, webhook_subscriptions_id DESC"
+	))
+	.bind(users_id)
+	.fetch_all(pool)
+	.await
+}
+
+/// One subscription by public uuid, only if `users_id` owns it.
+pub async fn find_for_user(
+	pool: &PgPool,
+	users_id: i64,
+	uuid: Uuid,
+) -> Result<Option<WebhookSubscriptionRow>, sqlx::Error> {
+	sqlx::query_as::<_, WebhookSubscriptionRow>(&format!(
+		"SELECT {SUBSCRIPTION_COLUMNS} FROM webhook_subscriptions WHERE uuid = $1 AND users_id = $2"
+	))
+	.bind(uuid)
+	.bind(users_id)
+	.fetch_optional(pool)
+	.await
+}
+
+pub async fn count_active_for_user(pool: &PgPool, users_id: i64) -> Result<i64, sqlx::Error> {
+	sqlx::query_scalar("SELECT count(*) FROM webhook_subscriptions WHERE users_id = $1 AND is_active")
+		.bind(users_id)
+		.fetch_one(pool)
+		.await
+}
+
 /// Create one pending delivery per active subscription whose filters match
-/// the event (empty filter = everything). Idempotent per
-/// (subscription, event).
+/// the event (empty filter = everything). A user-owned subscription only
+/// receives events while its owner may sign in (suspended / banned accounts
+/// stop getting webhooks). Idempotent per (subscription, event).
 pub async fn enqueue_for_event<'e, E: PgExecutor<'e>>(
 	executor:         E,
 	domain_events_id: i64,
@@ -98,7 +141,9 @@ pub async fn enqueue_for_event<'e, E: PgExecutor<'e>>(
 		"INSERT INTO webhook_deliveries (webhook_subscriptions_id, domain_events_id)
 		 SELECT s.webhook_subscriptions_id, $1
 		 FROM webhook_subscriptions s
+		 LEFT JOIN users u ON u.users_id = s.users_id
 		 WHERE s.is_active AND s.status = 'active'
+		   AND (s.users_id IS NULL OR (u.is_active AND u.status = 'active'))
 		   AND (cardinality(s.events) = 0 OR $2 = ANY(s.events))
 		   AND (cardinality(s.providers) = 0 OR $3 = ANY(s.providers))
 		   AND (cardinality(s.currencies) = 0 OR $4 = ANY(s.currencies))
@@ -121,6 +166,8 @@ pub struct ClaimedDelivery {
 	pub url:                   String,
 	pub subscription_uuid:     Uuid,
 	pub subscription_active:   bool,
+	/// Delivered through the SSRF-guarded client.
+	pub user_owned:            bool,
 	pub event_uuid:            Uuid,
 	pub event_type:            String,
 	pub payload:               JsonValue,
@@ -146,6 +193,7 @@ pub async fn claim_due(pool: &PgPool, limit: i64, lease: Duration) -> Result<Vec
 		 )
 		 SELECT c.webhook_deliveries_id, c.attempts, s.url, s.uuid AS subscription_uuid,
 		        (s.is_active AND s.status = 'active') AS subscription_active,
+		        (s.users_id IS NOT NULL) AS user_owned,
 		        e.uuid AS event_uuid, e.event_type, e.payload, e.occurs_at
 		 FROM claimed c
 		 JOIN webhook_subscriptions s ON s.webhook_subscriptions_id = c.webhook_subscriptions_id

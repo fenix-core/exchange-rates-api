@@ -71,6 +71,8 @@ Cargadas desde `.env`. Mínimas para correr local:
 | `WEBHOOK_SIGNING_KEY` | *(vacío)* | Clave maestra (≥ 32 caracteres) de la que se deriva el secreto de firma de cada suscripción. Vacía → canal webhook desactivado. |
 | `WEBHOOK_TIMEOUT_S` | `10` | Timeout de cada POST de webhook. |
 | `WEBHOOK_ALLOW_HTTP` | `N` | Aceptar URLs `http://` (solo desarrollo). |
+| `WEBHOOK_ALLOW_PRIVATE_TARGETS` | `N` | Permitir que `/me/webhooks` apunte a direcciones loopback/privadas — desactiva la protección SSRF (solo desarrollo). |
+| `WEBHOOKS_MAX_PER_USER` | `5` | Suscripciones `/me/webhooks` activas por usuario. |
 | `IMPORT_SPOOL_DIR` | *temp del sistema*`/exchange-rates-imports` | Directorio donde se guardan los uploads de importación mientras corre el job en segundo plano. |
 
 Si `DB_URL` está vacío, o la base de datos no responde al arrancar, la API funciona **sin persistencia**: cada proveedor se consulta en vivo (Binance P2P incluido) y el resultado se cachea (BCV/BCRA/TRM 5 min, Binance 30 min), y el Dólar Promedio se calcula al vuelo con los demás proveedores de VE. Sin histórico, sin comparación con la tasa previa, sin scheduler ni notificaciones; el BCV muestra la última tasa publicada en su página (que puede ser la próxima). La conexión solo se intenta al arrancar: reiniciar cuando la base de datos esté disponible.
@@ -230,6 +232,8 @@ GET|PUT|DELETE /admin/providers/{code}/notification-policy → Override por prov
 GET|PUT /admin/providers/{code}/affects-average → Si el proveedor cuenta para el promedio del país
 GET|POST /admin/webhooks               → Suscripciones de webhooks (POST devuelve el secreto de firma una sola vez)
 GET|DELETE /admin/webhooks/{id}, GET /admin/webhooks/{id}/deliveries, POST /admin/webhooks/{id}/test
+GET|POST /me/webhooks                  → Suscripciones propias del usuario (mismo contrato; solo destinos públicos)
+GET|DELETE /me/webhooks/{id}, GET /me/webhooks/{id}/deliveries, POST /me/webhooks/{id}/test
 ```
 
 OpenAPI / Swagger UI completo se servirá en `/docs` cuando se integre `utoipa` (Fase 4+).

@@ -18,19 +18,14 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use chrono::Utc;
-use serde::Deserialize;
 use serde_json::{json, Value as JsonValue};
-use uuid::Uuid;
 
 use crate::app_state::AppState;
 use crate::error::AppError;
-use crate::notifications::webhook::{self, WebhookBody};
-use crate::notifications::{
-	resolve, PolicyDocument, CHANNEL_WEBHOOK, EVENT_WEBHOOK_TEST, KNOWN_CHANNELS, KNOWN_EVENTS,
-};
+use crate::notifications::subscriptions::{self, CreateWebhook};
+use crate::notifications::{resolve, PolicyDocument, KNOWN_CHANNELS, KNOWN_EVENTS};
 use crate::repository::notification_policy_repo;
-use crate::repository::webhooks_repo::{self, NewSubscription};
+use crate::repository::webhooks_repo;
 
 fn pool(state: &AppState) -> Result<&sqlx::PgPool, AppError> {
 	state
@@ -137,36 +132,6 @@ pub async fn delete_provider_policy(
 // Webhook subscriptions
 // =====================================================================
 
-#[derive(Debug, Deserialize)]
-pub struct CreateWebhook {
-	name:       String,
-	url:        String,
-	#[serde(default)]
-	events:     Vec<String>,
-	#[serde(default)]
-	providers:  Vec<String>,
-	#[serde(default)]
-	currencies: Vec<String>,
-}
-
-fn signing_key(state: &AppState) -> Result<&str, AppError> {
-	state.notifications.signing_key.as_deref().ok_or_else(|| {
-		AppError::bad_request(
-			"webhooks-unavailable",
-			"the webhook channel is disabled: set WEBHOOK_SIGNING_KEY (>= 32 chars)",
-		)
-	})
-}
-
-fn validate_url(raw: &str, allow_http: bool) -> Result<(), AppError> {
-	let url = reqwest::Url::parse(raw).map_err(|error| invalid(format!("invalid `url`: {error}")))?;
-	match url.scheme() {
-		"https" => Ok(()),
-		"http" if allow_http => Ok(()),
-		other => Err(invalid(format!("`url` must be https (got `{other}`)"))),
-	}
-}
-
 fn subscription_id(raw: &str) -> Result<i64, AppError> {
 	raw.parse().map_err(|_| AppError::NotFound(format!("webhook `{raw}` not found")))
 }
@@ -179,37 +144,10 @@ pub async fn create_webhook(
 	State(state): State<AppState>,
 	Json(body): Json<CreateWebhook>,
 ) -> Result<(StatusCode, Json<JsonValue>), AppError> {
-	let pool = pool(&state)?;
-	let key = signing_key(&state)?;
-	if body.name.trim().is_empty() {
-		return Err(invalid("`name` is required"));
-	}
-	validate_url(&body.url, state.notifications.allow_http)?;
-	if let Some(unknown) = body.events.iter().find(|event| !KNOWN_EVENTS.contains(&event.as_str())) {
-		return Err(invalid(format!("unknown event `{unknown}`; known: {KNOWN_EVENTS:?}")));
-	}
-	let currencies: Vec<String> = body.currencies.iter().map(|code| code.to_uppercase()).collect();
-	let providers: Vec<String> = body.providers.iter().map(|code| code.to_lowercase()).collect();
-
-	let row = webhooks_repo::create(
-		pool,
-		NewSubscription {
-			name:       body.name.trim(),
-			url:        &body.url,
-			events:     &body.events,
-			providers:  &providers,
-			currencies: &currencies,
-		},
-	)
-	.await?;
-	let secret = webhook::subscription_secret(key, row.uuid);
+	let (row, secret) = subscriptions::create(pool(&state)?, &state.notifications, body, None).await?;
 	Ok((
 		StatusCode::CREATED,
-		Json(json!({
-			"data": row,
-			"secret": secret,
-			"meta": {"note": "Store the secret now: it is not shown again. Verify X-Signature = sha256=HMAC_SHA256(secret, \"{X-Timestamp}.{body}\")."}
-		})),
+		Json(json!({ "data": row, "secret": secret, "meta": {"note": subscriptions::SECRET_NOTE} })),
 	))
 }
 
@@ -240,36 +178,8 @@ pub async fn list_deliveries(State(state): State<AppState>, Path(id): Path<Strin
 /// Send a signed `webhook.test` right away and report the receiver's answer.
 pub async fn test_webhook(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<JsonValue>, AppError> {
 	let id = subscription_id(&id)?;
-	let key = signing_key(&state)?;
 	let row = webhooks_repo::find(pool(&state)?, id)
 		.await?
 		.ok_or_else(|| AppError::NotFound(format!("webhook `{id}` not found")))?;
-
-	let data = json!({ "message": "Test event from exchange-rates-api", "webhook_id": row.webhook_subscriptions_id });
-	let event_id = Uuid::new_v4();
-	let body = WebhookBody { id: event_id, event_type: EVENT_WEBHOOK_TEST, created_at: Utc::now().to_rfc3339(), data: &data };
-	let bytes = serde_json::to_vec(&body).map_err(|error| AppError::Internal(error.to_string()))?;
-	let client = webhook::build_client(state.notifications.http_timeout);
-	let outcome = webhook::send(
-		&client,
-		&row.url,
-		&webhook::subscription_secret(key, row.uuid),
-		event_id,
-		EVENT_WEBHOOK_TEST,
-		1,
-		&bytes,
-		Utc::now().timestamp(),
-	)
-	.await;
-
-	Ok(Json(json!({
-		"data": {
-			"event_id": event_id,
-			"channel": CHANNEL_WEBHOOK,
-			"success": outcome.success,
-			"response_code": outcome.status,
-			"response_body": outcome.body,
-			"error": outcome.error,
-		}
-	})))
+	Ok(Json(json!({ "data": subscriptions::send_test(&state.notifications, &row).await? })))
 }

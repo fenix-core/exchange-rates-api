@@ -57,7 +57,12 @@ async fn receiver(statuses: Vec<StatusCode>) -> (String, Arc<Mutex<Vec<Received>
 }
 
 fn config() -> NotificationsConfig {
-	NotificationsConfig { signing_key: Some(Arc::from(SIGNING_KEY)), allow_http: true, ..NotificationsConfig::default() }
+	NotificationsConfig {
+		signing_key: Some(Arc::from(SIGNING_KEY)),
+		allow_http: true,
+		allow_private_targets: true,
+		..NotificationsConfig::default()
+	}
 }
 
 fn notifying_state(pool: PgPool) -> AppState {
@@ -88,7 +93,7 @@ async fn subscribe(state: &AppState, url: &str, extra: JsonValue) -> (i64, Strin
 }
 
 async fn tick(pool: &PgPool) -> TickReport {
-	dispatcher::tick(pool, &config(), &webhook::build_client(config().http_timeout)).await.unwrap()
+	dispatcher::tick(pool, &config(), &webhook::Clients::new(&config())).await.unwrap()
 }
 
 async fn count(pool: &PgPool, sql: &str) -> i64 {
@@ -389,4 +394,169 @@ async fn webhook_admin_validation_and_test_endpoint(pool: PgPool) {
 	assert_eq!(status, StatusCode::NO_CONTENT);
 	let (_, listed) = admin(&state, "GET", "/admin/webhooks", None).await;
 	assert_eq!(listed["data"][0]["is_active"], false);
+}
+
+
+
+// =====================================================================
+// Self-service webhooks (`/me/webhooks`)
+// =====================================================================
+
+const PASSWORD: &str = "correct horse battery";
+
+fn self_service_state(pool: PgPool, notifications: NotificationsConfig) -> AppState {
+	state_with(pool, vec![])
+		.with_admin_token(Some(Arc::from(ADMIN_TOKEN)))
+		.with_auth(Some(crate::auth::AuthConfig::for_tests()))
+		.with_notifications(notifications)
+}
+
+/// Register `email` and return its access token.
+async fn user_token(state: &AppState, email: &str) -> String {
+	let request = Request::builder()
+		.method("POST")
+		.uri("/auth/register")
+		.header("content-type", "application/json")
+		.body(Body::from(json!({"email": email, "password": PASSWORD}).to_string()))
+		.unwrap();
+	let (status, _, body) = send(state.clone(), request).await;
+	assert_eq!(status, StatusCode::CREATED, "{body}");
+	body["tokens"]["access_token"].as_str().unwrap().to_string()
+}
+
+async fn me(state: &AppState, token: &str, method: &str, uri: &str, body: Option<JsonValue>) -> (StatusCode, JsonValue) {
+	let mut builder = Request::builder().method(method).uri(uri).header("authorization", format!("Bearer {token}"));
+	let body = match body {
+		Some(value) => {
+			builder = builder.header("content-type", "application/json");
+			Body::from(value.to_string())
+		}
+		None => Body::empty(),
+	};
+	let (status, _, json) = send(state.clone(), builder.body(body).unwrap()).await;
+	(status, json)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn me_webhooks_are_private_capped_and_delivered(pool: PgPool) {
+	let state = self_service_state(pool.clone(), NotificationsConfig { max_per_user: 2, ..config() });
+	let ana = user_token(&state, "ana@example.com").await;
+	let bob = user_token(&state, "bob@example.com").await;
+	let (url, received) = receiver(vec![]).await;
+
+	let (status, created) =
+		me(&state, &ana, "POST", "/me/webhooks", Some(json!({"name": "erp", "url": url, "currencies": ["usd"]}))).await;
+	assert_eq!(status, StatusCode::CREATED, "{created}");
+	let id = created["data"]["id"].as_str().unwrap().to_string();
+	let secret = created["secret"].as_str().unwrap().to_string();
+	assert!(id.parse::<uuid::Uuid>().is_ok(), "public id is the uuid");
+	assert_eq!(created["data"]["currencies"], json!(["USD"]));
+	assert!(created["data"].get("users_id").is_none(), "owner not exposed");
+
+	// Another user sees none of it.
+	let (_, listed) = me(&state, &bob, "GET", "/me/webhooks", None).await;
+	assert_eq!(listed["data"], json!([]));
+	for (method, uri) in [
+		("GET", format!("/me/webhooks/{id}")),
+		("DELETE", format!("/me/webhooks/{id}")),
+		("GET", format!("/me/webhooks/{id}/deliveries")),
+		("POST", format!("/me/webhooks/{id}/test")),
+	] {
+		let (status, _) = me(&state, &bob, method, &uri, None).await;
+		assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri} for a foreign subscription");
+	}
+	let (status, _) = me(&state, "not-a-token", "GET", "/me/webhooks", None).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+	// Per-user cap.
+	let (status, _) = me(&state, &ana, "POST", "/me/webhooks", Some(json!({"name": "two", "url": url}))).await;
+	assert_eq!(status, StatusCode::CREATED);
+	let (status, _) = me(&state, &ana, "POST", "/me/webhooks", Some(json!({"name": "three", "url": url}))).await;
+	assert_eq!(status, StatusCode::CONFLICT);
+	let (_, listed) = me(&state, &ana, "GET", "/me/webhooks", None).await;
+	assert_eq!(listed["data"].as_array().unwrap().len(), 2);
+	assert_eq!(listed["meta"]["limit"], 2);
+
+	// Test endpoint: signed with the secret returned on creation.
+	let (status, test) = me(&state, &ana, "POST", &format!("/me/webhooks/{id}/test"), None).await;
+	assert_eq!(status, StatusCode::OK, "{test}");
+	assert_eq!(test["data"]["success"], true);
+	let request = received.lock().unwrap().pop().unwrap();
+	let timestamp: i64 = request.headers["x-timestamp"].to_str().unwrap().parse().unwrap();
+	assert_eq!(request.headers["x-signature"].to_str().unwrap(), webhook::signature(&secret, timestamp, &request.body));
+	received.lock().unwrap().clear();
+
+	// Real events reach user subscriptions through the dispatcher.
+	publish_usd(&pool, "36.42", "2026-10-02T20:00:00Z").await;
+	let report = tick(&pool).await;
+	assert_eq!(report.delivered, 4, "2 events × 2 subscriptions");
+	let (_, deliveries) = me(&state, &ana, "GET", &format!("/me/webhooks/{id}/deliveries"), None).await;
+	assert_eq!(deliveries["data"].as_array().unwrap().len(), 2);
+
+	// A suspended owner stops receiving webhooks.
+	sqlx::query("UPDATE users SET status = 'suspended' WHERE email = 'ana@example.com'").execute(&pool).await.unwrap();
+	publish_usd(&pool, "36.50", "2026-10-03T20:00:00Z").await;
+	assert_eq!(tick(&pool).await.deliveries_created, 0);
+
+	// Delete = deactivate; frees a slot.
+	sqlx::query("UPDATE users SET status = 'active' WHERE email = 'ana@example.com'").execute(&pool).await.unwrap();
+	let (status, _) = me(&state, &ana, "DELETE", &format!("/me/webhooks/{id}"), None).await;
+	assert_eq!(status, StatusCode::NO_CONTENT);
+	let (status, _) = me(&state, &ana, "DELETE", &format!("/me/webhooks/{id}"), None).await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	let (status, _) = me(&state, &ana, "POST", &format!("/me/webhooks/{id}/test"), None).await;
+	assert_eq!(status, StatusCode::CONFLICT, "inactive subscriptions cannot be tested");
+	let (status, _) = me(&state, &ana, "POST", "/me/webhooks", Some(json!({"name": "three", "url": url}))).await;
+	assert_eq!(status, StatusCode::CREATED);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn me_webhooks_refuse_internal_targets(pool: PgPool) {
+	let guarded = NotificationsConfig { allow_private_targets: false, ..config() };
+	let state = self_service_state(pool.clone(), guarded.clone());
+	let ana = user_token(&state, "ana@example.com").await;
+
+	for url in [
+		"http://127.0.0.1:8181/hook",
+		"http://localhost:8181/hook",
+		"http://10.0.0.5/hook",
+		"http://192.168.1.10/hook",
+		"http://169.254.169.254/latest/meta-data",
+		"http://[::1]/hook",
+		"http://[::ffff:127.0.0.1]/hook",
+		"https://user:pass@example.com/hook",
+	] {
+		let (status, response) = me(&state, &ana, "POST", "/me/webhooks", Some(json!({"name": "x", "url": url}))).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{url} → {response}");
+	}
+
+	// Staff subscriptions may target internal hosts (an ERP on the LAN).
+	let (url, received) = receiver(vec![]).await;
+	let (status, _) = admin(&state, "POST", "/admin/webhooks", Some(json!({"name": "lan", "url": url}))).await;
+	assert_eq!(status, StatusCode::CREATED);
+
+	// Rows that point inside anyway (created before the guard, or by hand)
+	// are refused at send time, by literal IP and by resolver.
+	let localhost_url = url.replace("127.0.0.1", "localhost");
+	for target in [&url, &localhost_url] {
+		sqlx::query(
+			"INSERT INTO webhook_subscriptions (name, url, users_id)
+			 SELECT 'sneaky', $1, users_id FROM users WHERE email = 'ana@example.com'",
+		)
+		.bind(target)
+		.execute(&pool)
+		.await
+		.unwrap();
+	}
+	publish_usd(&pool, "36.42", "2026-10-02T20:00:00Z").await;
+	let report = dispatcher::tick(&pool, &guarded, &webhook::Clients::new(&guarded)).await.unwrap();
+	assert_eq!(report.deliveries_created, 6, "2 events × (staff + 2 user rows)");
+	assert_eq!(report.delivered, 2, "only the staff subscription");
+	assert_eq!(report.retrying, 4);
+	assert_eq!(received.lock().unwrap().len(), 2);
+	let errors: Vec<Option<String>> =
+		sqlx::query_scalar("SELECT last_error FROM webhook_deliveries WHERE result = 'retrying'").fetch_all(&pool).await.unwrap();
+	assert!(errors.iter().all(Option::is_some));
 }

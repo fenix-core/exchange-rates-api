@@ -117,6 +117,8 @@ ENV \
 	WEBHOOK_SIGNING_KEY="" \
 	WEBHOOK_TIMEOUT_S="10" \
 	WEBHOOK_ALLOW_HTTP="N" \
+	WEBHOOK_ALLOW_PRIVATE_TARGETS="N" \
+	WEBHOOKS_MAX_PER_USER="5" \
 	# Accounts + API keys (Fase 4). JWT_SECRET >= 32 bytes; empty = /auth, /me off.
 	JWT_SECRET="" \
 	JWT_ACCESS_TTL_S="900" \

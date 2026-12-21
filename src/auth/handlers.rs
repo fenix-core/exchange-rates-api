@@ -12,6 +12,7 @@
 //   POST   /me/keys         {name, expires_in_days?, allowed_countries?, allowed_providers?}
 //                                                       → 201, full key shown once
 //   DELETE /me/keys/{id}                                → 204
+//   /me/webhooks…                                       → see `super::webhooks`
 //
 // Every response is `Cache-Control: no-store`. Login failures are a single
 // generic 401 with equal cost for unknown emails (no account enumeration
@@ -30,7 +31,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::extract::{auth_dependencies, evict_api_key, UserAuth};
-use super::{api_key, jwt, password, quota, rate_limit, tokens, AuthConfig};
+use super::{api_key, jwt, password, quota, rate_limit, tokens, webhooks, AuthConfig};
 use crate::app_state::AppState;
 use crate::error::AppError;
 use crate::repository::refresh_tokens_repo::{self, Rotation};
@@ -56,6 +57,10 @@ pub fn router(state: AppState) -> Router<AppState> {
 		.route("/me/usage", get(usage))
 		.route("/me/keys", get(list_keys).post(create_key))
 		.route("/me/keys/{id}", delete(revoke_key))
+		.route("/me/webhooks", get(webhooks::list).post(webhooks::create))
+		.route("/me/webhooks/{id}", get(webhooks::get_one).delete(webhooks::delete_one))
+		.route("/me/webhooks/{id}/deliveries", get(webhooks::deliveries))
+		.route("/me/webhooks/{id}/test", post(webhooks::test))
 		.layer(middleware::map_response(no_store))
 }
 

@@ -71,6 +71,8 @@ Loaded from `.env`. Minimum required to run locally:
 | `WEBHOOK_SIGNING_KEY` | *(empty)* | Master key (≥ 32 chars) from which each webhook subscription's signing secret is derived. Empty → webhook channel disabled. |
 | `WEBHOOK_TIMEOUT_S` | `10` | Timeout of each webhook POST. |
 | `WEBHOOK_ALLOW_HTTP` | `N` | Accept `http://` webhook URLs (development only). |
+| `WEBHOOK_ALLOW_PRIVATE_TARGETS` | `N` | Let `/me/webhooks` target loopback/private addresses — disables the SSRF guard (development only). |
+| `WEBHOOKS_MAX_PER_USER` | `5` | Active `/me/webhooks` subscriptions per user. |
 | `JWT_SECRET` | *(empty)* | HS256 secret (≥ 32 bytes) for access tokens. Empty or shorter, or no database → `/auth/*` and `/me/*` are not mounted. |
 | `JWT_ACCESS_TTL_S` | `900` | Access token lifetime (seconds). |
 | `JWT_REFRESH_TTL_DAYS` | `30` | Refresh token lifetime (days); refresh tokens rotate on every use. |
@@ -235,6 +237,8 @@ POST /auth/register | /auth/login     → Account + tokens ({access_token (15 mi
 POST /auth/refresh | /auth/logout     → Rotate the refresh token / end the session
 GET  /me                              → Profile (Authorization: Bearer <access_token>)
 GET|POST /me/keys, DELETE /me/keys/{id} → API keys `xrk_live_…` (POST shows the full key once)
+GET|POST /me/webhooks                  → Your webhook subscriptions (POST returns the signing secret once; public targets only)
+GET|DELETE /me/webhooks/{id}, GET /me/webhooks/{id}/deliveries, POST /me/webhooks/{id}/test
 GET  /me/usage                        → Plan, trial, today/month usage vs limits, per-key history
      Any /v1 route + `X-Api-Key: xrk_…` → counted against the plan quotas (429 + Retry-After past them;
                                          X-RateLimit-Limit/Remaining/Reset headers). Without a key: per-IP limit.
