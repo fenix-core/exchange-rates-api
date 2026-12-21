@@ -102,6 +102,58 @@ pub fn build_client(timeout: Duration) -> Client {
 		.expect("webhook client with static configuration")
 }
 
+/// Delivery client for subscriptions a user owns (`/me/webhooks`): no
+/// redirects and, unless `allow_private_targets`, DNS answers filtered to
+/// public addresses (see [`super::target_guard`]).
+pub fn build_guarded_client(timeout: Duration, allow_private_targets: bool) -> Client {
+	let builder = Client::builder().user_agent(USER_AGENT).timeout(timeout).redirect(redirect::Policy::none());
+	let builder = if allow_private_targets {
+		builder
+	} else {
+		builder.dns_resolver(std::sync::Arc::new(super::target_guard::PublicOnlyResolver))
+	};
+	builder.build().expect("guarded webhook client with static configuration")
+}
+
+/// The two delivery clients: staff subscriptions and user-owned ones.
+#[derive(Debug, Clone)]
+pub struct Clients {
+	pub staff: Client,
+	pub user:  Client,
+	/// Whether user-owned targets are restricted to public addresses.
+	pub guard_user_targets: bool,
+}
+
+impl Clients {
+	pub fn new(config: &super::NotificationsConfig) -> Self {
+		Self {
+			staff: build_client(config.http_timeout),
+			user:  build_guarded_client(config.http_timeout, config.allow_private_targets),
+			guard_user_targets: !config.allow_private_targets,
+		}
+	}
+
+	/// Why a user-owned delivery to `url` must not be sent, if it must not.
+	/// Hostnames are filtered by the guarded resolver; this catches literal
+	/// IP hosts, which never reach it.
+	pub fn refusal(&self, user_owned: bool, url: &str) -> Option<String> {
+		if !(user_owned && self.guard_user_targets) {
+			return None;
+		}
+		super::target_guard::non_public_literal(url).map(|address| format!("target {address} is not a public address"))
+	}
+
+	/// Client for a subscription with (`true`) or without an owner.
+	pub fn for_owner(&self, user_owned: bool) -> &Client {
+		if user_owned { &self.user } else { &self.staff }
+	}
+}
+
+/// Outcome recorded when a delivery is refused before sending.
+pub fn refused(reason: String) -> SendOutcome {
+	SendOutcome { success: false, status: None, body: None, error: Some(reason), retry_after: None }
+}
+
 /// POST one delivery. Any 2xx is success; everything else (network error,
 /// 3xx beyond the redirect limit, 4xx, 5xx) is a retryable failure.
 /// One argument per signed header / body part, on purpose.

@@ -19,12 +19,11 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::Utc;
-use reqwest::Client;
 use sqlx::PgPool;
 use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
-use super::webhook::{self, WebhookBody, MAX_ATTEMPTS};
+use super::webhook::{self, Clients, WebhookBody, MAX_ATTEMPTS};
 use super::{resolve, NotificationsConfig, PolicyDocument, CHANNEL_WEBHOOK};
 use crate::repository::webhooks_repo::{self, AttemptResult, ClaimedDelivery};
 use crate::repository::{events_repo, notification_policy_repo};
@@ -45,19 +44,19 @@ pub struct TickReport {
 }
 
 /// Run one full tick (fan-out + deliveries).
-pub async fn tick(pool: &PgPool, config: &NotificationsConfig, client: &Client) -> Result<TickReport, sqlx::Error> {
+pub async fn tick(pool: &PgPool, config: &NotificationsConfig, clients: &Clients) -> Result<TickReport, sqlx::Error> {
 	let mut report = TickReport::default();
 	let (events, deliveries) = fan_out(pool, config).await?;
 	report.events_dispatched = events;
 	report.deliveries_created = deliveries;
-	deliver_due(pool, config, client, &mut report).await?;
+	deliver_due(pool, config, clients, &mut report).await?;
 	Ok(report)
 }
 
 /// Spawn the worker for the lifetime of the process.
 pub fn spawn(pool: PgPool, config: NotificationsConfig) -> tokio::task::JoinHandle<()> {
 	tokio::spawn(async move {
-		let client = webhook::build_client(config.http_timeout);
+		let clients = Clients::new(&config);
 		let mut ticker = tokio::time::interval(config.poll_interval);
 		ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 		info!(
@@ -67,7 +66,7 @@ pub fn spawn(pool: PgPool, config: NotificationsConfig) -> tokio::task::JoinHand
 		);
 		loop {
 			ticker.tick().await;
-			match tick(&pool, &config, &client).await {
+			match tick(&pool, &config, &clients).await {
 				Ok(report) if report != TickReport::default() => info!(?report, "Notifications dispatched."),
 				Ok(_) => {}
 				Err(error) => warn!(%error, "Notification dispatcher tick failed; retrying next tick."),
@@ -131,7 +130,7 @@ pub async fn fan_out(pool: &PgPool, config: &NotificationsConfig) -> Result<(usi
 pub async fn deliver_due(
 	pool:   &PgPool,
 	config: &NotificationsConfig,
-	client: &Client,
+	clients: &Clients,
 	report: &mut TickReport,
 ) -> Result<(), sqlx::Error> {
 	let Some(signing_key) = config.signing_key.clone() else {
@@ -141,8 +140,8 @@ pub async fn deliver_due(
 
 	let mut tasks = JoinSet::new();
 	for delivery in claimed {
-		let (pool, client, signing_key) = (pool.clone(), client.clone(), signing_key.clone());
-		tasks.spawn(async move { deliver_one(&pool, &client, &signing_key, delivery).await });
+		let (pool, clients, signing_key) = (pool.clone(), clients.clone(), signing_key.clone());
+		tasks.spawn(async move { deliver_one(&pool, &clients, &signing_key, delivery).await });
 	}
 	while let Some(joined) = tasks.join_next().await {
 		match joined {
@@ -158,7 +157,7 @@ pub async fn deliver_due(
 
 async fn deliver_one(
 	pool:        &PgPool,
-	client:      &Client,
+	clients:     &Clients,
 	signing_key: &str,
 	delivery:    ClaimedDelivery,
 ) -> Result<AttemptResult, sqlx::Error> {
@@ -187,17 +186,22 @@ async fn deliver_one(
 	};
 	let bytes = serde_json::to_vec(&body).unwrap_or_default();
 	let secret = webhook::subscription_secret(signing_key, delivery.subscription_uuid);
-	let outcome = webhook::send(
-		client,
-		&delivery.url,
-		&secret,
-		delivery.event_uuid,
-		&delivery.event_type,
-		attempt,
-		&bytes,
-		Utc::now().timestamp(),
-	)
-	.await;
+	let outcome = match clients.refusal(delivery.user_owned, &delivery.url) {
+		Some(reason) => webhook::refused(reason),
+		None => {
+			webhook::send(
+				clients.for_owner(delivery.user_owned),
+				&delivery.url,
+				&secret,
+				delivery.event_uuid,
+				&delivery.event_type,
+				attempt,
+				&bytes,
+				Utc::now().timestamp(),
+			)
+			.await
+		}
+	};
 
 	let result = if outcome.success {
 		AttemptResult::Success

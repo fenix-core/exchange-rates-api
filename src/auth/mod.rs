@@ -29,6 +29,7 @@ pub mod quota;
 pub mod rate_limit;
 pub mod tokens;
 pub mod usage;
+pub mod webhooks;
 
 #[cfg(test)]
 mod integration_tests;
