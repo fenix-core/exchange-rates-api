@@ -122,6 +122,16 @@ async fn run_serve() -> anyhow::Result<()> {
 	shutdown.listen_for_signals();
 	let grace_period = shutdown::grace_period_from_env();
 
+	// Before anything records: macros called earlier would be dropped.
+	match exchange_rate_api::metrics::port_from_env() {
+		Some(port) => {
+			if let Some(handle) = exchange_rate_api::metrics::install() {
+				shutdown.spawn(exchange_rate_api::metrics::serve(handle, port, shutdown.clone()));
+			}
+		}
+		None => info!("`METRICS_PORT` not set — Prometheus metrics off."),
+	}
+
 	let db_pool: Option<sqlx::PgPool> = match db::resolve_database_url() {
 		Some(database_url) => match db::connect(&database_url).await {
 			Ok(pool) => {
