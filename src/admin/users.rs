@@ -55,7 +55,7 @@ fn pool(state: &AppState) -> Result<&sqlx::PgPool, AppError> {
 	state
 		.pool
 		.as_ref()
-		.ok_or_else(|| AppError::Internal("requires persistence, which is not configured".to_string()))
+		.ok_or_else(|| AppError::internal("requires persistence, which is not configured"))
 }
 
 async fn user_by_uuid(pool: &sqlx::PgPool, id: Uuid) -> Result<users_repo::UserRow, AppError> {

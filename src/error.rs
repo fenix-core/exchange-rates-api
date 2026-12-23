@@ -57,11 +57,30 @@ pub enum AppError {
 	#[error("too many requests: {detail}")]
 	TooManyRequests { detail: String, retry_after: u64 },
 
-	#[error("internal error: {0}")]
-	Internal(String),
+	/// 500. `context` says what was being done and `source` keeps the
+	/// original error, so the log carries the whole cause chain. Neither
+	/// reaches the client.
+	#[error("internal error: {context}")]
+	Internal {
+		context: String,
+		#[source]
+		source:  Option<BoxError>,
+	},
 }
 
+pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
+
 impl AppError {
+	/// 500 without an underlying error (an invariant or missing setting).
+	pub fn internal(context: impl Into<String>) -> Self {
+		Self::Internal { context: context.into(), source: None }
+	}
+
+	/// 500 caused by `source`, kept for the log.
+	pub fn internal_from(context: impl Into<String>, source: impl Into<BoxError>) -> Self {
+		Self::Internal { context: context.into(), source: Some(source.into()) }
+	}
+
 	pub fn bad_request(problem_type: &'static str, detail: impl Into<String>) -> Self {
 		Self::BadRequest { problem_type, detail: detail.into(), extensions: None }
 	}
@@ -95,9 +114,10 @@ impl IntoResponse for AppError {
 				retry_after_header = Some(retry_after);
 				(StatusCode::TOO_MANY_REQUESTS, "too-many-requests", "Too Many Requests", detail, None)
 			}
-			AppError::Internal(detail) => {
-				// Log the cause, never leak it to the client.
-				tracing::error!(%detail, "Internal error");
+			AppError::Internal { context, source } => {
+				// Log the whole cause chain, never leak it to the client.
+				let causes = cause_chain(source.as_deref());
+				tracing::error!(%context, %causes, "Internal error");
 				(
 					StatusCode::INTERNAL_SERVER_ERROR,
 					"internal-error",
@@ -135,6 +155,60 @@ impl IntoResponse for AppError {
 
 impl From<sqlx::Error> for AppError {
 	fn from(error: sqlx::Error) -> Self {
-		AppError::Internal(format!("database error: {error}"))
+		AppError::internal_from("database error", error)
+	}
+}
+
+/// `source: cause: cause…`, or empty without a source.
+fn cause_chain(source: Option<&(dyn std::error::Error + Send + Sync + 'static)>) -> String {
+	let mut causes = Vec::new();
+	let mut current: Option<&(dyn std::error::Error + 'static)> = source.map(|error| error as _);
+	while let Some(error) = current {
+		causes.push(error.to_string());
+		current = error.source();
+	}
+	causes.join(": ")
+}
+
+/// `result.internal("what was being done")` → `AppError::Internal` keeping
+/// the error as its source.
+pub trait InternalContext<T> {
+	fn internal(self, context: &str) -> Result<T, AppError>;
+}
+
+impl<T, E> InternalContext<T> for Result<T, E>
+where
+	E: Into<BoxError>,
+{
+	fn internal(self, context: &str) -> Result<T, AppError> {
+		self.map_err(|error| AppError::internal_from(context, error))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[derive(Debug, thiserror::Error)]
+	#[error("outer")]
+	struct Outer(#[source] std::io::Error);
+
+	#[test]
+	fn internal_keeps_the_cause_chain() {
+		let result: Result<(), Outer> = Err(Outer(std::io::Error::other("disk full")));
+		let error = result.internal("write spool file").unwrap_err();
+		assert_eq!(error.to_string(), "internal error: write spool file");
+		let AppError::Internal { source, .. } = &error else { panic!("not internal") };
+		assert_eq!(cause_chain(source.as_deref()), "outer: disk full");
+		assert!(std::error::Error::source(&error).is_some());
+	}
+
+	#[tokio::test]
+	async fn internal_response_hides_the_cause() {
+		let response = AppError::internal_from("database error", std::io::Error::other("password=secret")).into_response();
+		assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+		let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+		let text = String::from_utf8(body.to_vec()).unwrap();
+		assert!(!text.contains("secret") && !text.contains("database"), "{text}");
 	}
 }

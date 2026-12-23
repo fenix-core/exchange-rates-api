@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::webhook::{self, WebhookBody};
 use super::{target_guard, NotificationsConfig, CHANNEL_WEBHOOK, EVENT_WEBHOOK_TEST, KNOWN_EVENTS};
-use crate::error::AppError;
+use crate::error::{AppError, InternalContext};
 use crate::repository::webhooks_repo::{self, NewSubscription, WebhookSubscriptionRow};
 
 const MAX_NAME_LEN: usize = 100;
@@ -121,7 +121,7 @@ pub async fn send_test(config: &NotificationsConfig, row: &WebhookSubscriptionRo
 	let data = json!({ "message": "Test event from exchange-rates-api", "webhook_id": row.uuid });
 	let event_id = Uuid::new_v4();
 	let body = WebhookBody { id: event_id, event_type: EVENT_WEBHOOK_TEST, created_at: Utc::now().to_rfc3339(), data: &data };
-	let bytes = serde_json::to_vec(&body).map_err(|error| AppError::Internal(error.to_string()))?;
+	let bytes = serde_json::to_vec(&body).internal("encode webhook test body")?;
 	let clients = webhook::Clients::new(config);
 	let user_owned = row.users_id.is_some();
 	let outcome = match clients.refusal(user_owned, &row.url) {
