@@ -12,6 +12,7 @@ use tokio::io::AsyncRead;
 
 pub mod ar;
 pub mod calendar;
+pub mod catalog;
 pub mod co;
 pub mod holidays;
 pub mod http;
@@ -27,6 +28,9 @@ pub type CurrencyCode = String;
 /// Per-provider settings.
 #[derive(Clone)]
 pub struct ProvidersConfig {
+	/// `PROVIDERS_ENABLED`: codes to register. `None` (unset, empty or `all`)
+	/// = every provider in [`catalog::KNOWN_PROVIDERS`] whose settings exist.
+	pub enabled:              Option<Vec<String>>,
 	/// `BANXICO_TOKEN[_FILE]` (free SIE registration). `None` = the MX
 	/// provider is not registered.
 	pub banxico_token:        Option<String>,
@@ -44,14 +48,48 @@ impl ProvidersConfig {
 				ve::binance_p2p::DEFAULT_TRANS_AMOUNT.to_string()
 			}
 		};
-		Self { banxico_token: reader.secret("BANXICO_TOKEN"), binance_trans_amount }
+		let config = Self {
+			enabled: read_enabled(reader),
+			banxico_token: reader.secret("BANXICO_TOKEN"),
+			binance_trans_amount,
+		};
+		for (code, setting) in catalog::unmet_requirements(&config) {
+			reader.error("PROVIDERS_ENABLED", format!("`{code}` is enabled but `{setting}` is not set"));
+		}
+		config
 	}
+}
+
+/// `PROVIDERS_ENABLED`: comma-separated codes, case-insensitive, duplicates
+/// collapsed. Unknown codes are errors (a typo must not drop a source).
+fn read_enabled(reader: &mut crate::config::Reader) -> Option<Vec<String>> {
+	let raw = reader.string("PROVIDERS_ENABLED")?;
+	if raw.eq_ignore_ascii_case("all") {
+		return None;
+	}
+	let mut enabled: Vec<String> = Vec::new();
+	for code in raw.split(',').map(|code| code.trim().to_ascii_lowercase()).filter(|code| !code.is_empty()) {
+		if !catalog::KNOWN_PROVIDERS.contains(&code.as_str()) {
+			reader.error(
+				"PROVIDERS_ENABLED",
+				format!("unknown provider `{code}`; known: {}", catalog::KNOWN_PROVIDERS.join(", ")),
+			);
+		} else if !enabled.contains(&code) {
+			enabled.push(code);
+		}
+	}
+	if enabled.is_empty() {
+		reader.error("PROVIDERS_ENABLED", "names no provider (unset it or use `all` for every provider)");
+		return None;
+	}
+	Some(enabled)
 }
 
 impl std::fmt::Debug for ProvidersConfig {
 	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		formatter
 			.debug_struct("ProvidersConfig")
+			.field("enabled", &self.enabled)
 			.field("banxico_token", &self.banxico_token.as_ref().map(|_| "<redacted>"))
 			.field("binance_trans_amount", &self.binance_trans_amount)
 			.finish()

@@ -34,7 +34,7 @@ use crate::providers::{
 	ProviderMetadata, RawRate, ScheduleHint, TradeSide, ValidityWindow,
 };
 
-const CODE: &str = "ve_bcv";
+pub const CODE: &str = "ve_bcv";
 const NAME: &str = "Banco Central de Venezuela";
 const COUNTRY_CODE: &str = "VE";
 const BASE_URL: &str = "https://www.bcv.org.ve/";

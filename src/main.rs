@@ -1,7 +1,6 @@
 // src/main.rs
 
 use std::env;
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::{HeaderName, HeaderValue, Method};
@@ -20,7 +19,6 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 use exchange_rate_api::app_state::AppState;
 use exchange_rate_api::config::{AllowedOrigins, AppConfig, AppMode, Loaded};
 use exchange_rate_api::db::DatabaseConfig;
-use exchange_rate_api::providers::ProvidersConfig;
 use exchange_rate_api::shutdown::Shutdown;
 use exchange_rate_api::{cache, db, providers, routes, scheduler};
 
@@ -135,7 +133,7 @@ async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 		}
 	};
 
-	let provider_registry = build_provider_registry(&config.providers);
+	let provider_registry = providers::catalog::build_registry(&config.providers);
 
 	// Scheduler bootstrap. The executor runs for the lifetime of the binary;
 	// provider fetch jobs are registered once `AppState` exists.
@@ -274,23 +272,6 @@ async fn connect_database(config: &DatabaseConfig, strict: bool) -> anyhow::Resu
 }
 
 /// Every provider this binary can serve; Banxico only with its token.
-fn build_provider_registry(config: &ProvidersConfig) -> providers::ProviderRegistry {
-	let mut provider_list: Vec<Arc<dyn providers::ExchangeProvider>> = vec![
-		Arc::new(providers::ve::bcv::BcvProvider::new()),
-		Arc::new(providers::ve::binance_p2p::BinanceP2pProvider::with_trans_amount(config.binance_trans_amount.clone())),
-		Arc::new(providers::ve::dolar_promedio::DolarPromedioProvider),
-		Arc::new(providers::ar::bcra::BcraProvider::new()),
-		Arc::new(providers::co::banrep::BanrepProvider::new()),
-	];
-	match config.banxico_token.as_deref() {
-		Some(token) => provider_list.push(Arc::new(providers::mx::banxico::BanxicoProvider::new(token))),
-		None => info!("`BANXICO_TOKEN` not set — Banxico (MX) provider disabled."),
-	}
-	let registry = providers::ProviderRegistry::from_providers(provider_list);
-	info!("Provider registry initialized with {} provider(s): {:?}", registry.len(), registry.list_codes());
-	registry
-}
-
 /// Stop the cron executor, wait for the background loops, then write the
 /// API key usage left in memory (after the HTTP drain, so no request
 /// records usage afterwards).

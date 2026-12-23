@@ -56,6 +56,7 @@ services:
       # Admin API (bulk imports). Empty token = `/admin/*` not mounted.
       ADMIN_API_TOKEN: ${REST_API_ADMIN_API_TOKEN:-}
       # Banxico SIE token (free registration). Empty = MX provider disabled.
+      PROVIDERS_ENABLED: ${REST_API_PROVIDERS_ENABLED:-}
       BANXICO_TOKEN: ${REST_API_BANXICO_TOKEN:-}
       BINANCE_P2P_TRANS_AMOUNT: ${REST_API_BINANCE_P2P_TRANS_AMOUNT:-10000}
       # Notifications (ADR 0013): outbox dispatcher + webhooks.
