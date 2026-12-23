@@ -122,6 +122,16 @@ async fn run_serve() -> anyhow::Result<()> {
 	shutdown.listen_for_signals();
 	let grace_period = shutdown::grace_period_from_env();
 
+	// Before anything records: macros called earlier would be dropped.
+	match exchange_rate_api::metrics::port_from_env() {
+		Some(port) => {
+			if let Some(handle) = exchange_rate_api::metrics::install() {
+				shutdown.spawn(exchange_rate_api::metrics::serve(handle, port, shutdown.clone()));
+			}
+		}
+		None => info!("`METRICS_PORT` not set — Prometheus metrics off."),
+	}
+
 	let db_pool: Option<sqlx::PgPool> = match db::resolve_database_url() {
 		Some(database_url) => match db::connect(&database_url).await {
 			Ok(pool) => {
@@ -227,7 +237,8 @@ async fn run_serve() -> anyhow::Result<()> {
 		.with_auth(auth)
 		.with_rate_limits(rate_limits)
 		.with_notifications(notifications.clone())
-		.with_event_hub(event_hub.clone());
+		.with_event_hub(event_hub.clone())
+		.with_shutdown(shutdown.clone());
 
 	// Outbox dispatcher (ADR 0013 stage 2). Runs on every replica; row
 	// locks and leases keep deliveries exactly-once-per-attempt.
@@ -257,6 +268,8 @@ async fn run_serve() -> anyhow::Result<()> {
 
 	info!("Available paths:");
 	info!("  ├── GET /");
+	info!("  ├── GET /health/live");
+	info!("  ├── GET /health/ready");
 	for route in app_state.get_api_routes() {
 		info!("  ├── GET {}", route);
 	}

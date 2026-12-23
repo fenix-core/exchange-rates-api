@@ -79,6 +79,7 @@ Loaded from `.env`. Minimum required to run locally:
 | `SSE_MAX_CONNECTIONS_PER_IP` | `5` | Open event streams per client IP and replica (429 past it). |
 | `SSE_REPLAY_HOURS` | `24` | How far back a reconnect with `Last-Event-ID` may resume. |
 | `SHUTDOWN_GRACE_PERIOD_S` | `8` | On SIGTERM/SIGINT: stop accepting connections, end open event streams, finish in-flight requests and background ticks, flush API key usage — within this many seconds. Keep it below the orchestrator's stop timeout (Docker default 10 s; the bundled compose sets `stop_grace_period: 15s`). |
+| `METRICS_PORT` | *(empty)* | Serve Prometheus `GET /metrics` on this port (e.g. `9464`), separate from `PORT` so the edge proxy never exposes it. Empty → metrics off. Series: `http_requests_total` / `http_request_duration_seconds` (by method, route template, status), `rates_cache_lookups_total`, `provider_fetches_total` / `provider_fetch_duration_seconds`, `notification_events_dispatched_total`, `webhook_deliveries_total`, `sse_connections`. |
 | `JWT_SECRET` | *(empty)* | HS256 secret (≥ 32 bytes) for access tokens. Empty or shorter, or no database → `/auth/*` and `/me/*` are not mounted. |
 | `JWT_ACCESS_TTL_S` | `900` | Access token lifetime (seconds). |
 | `JWT_REFRESH_TTL_DAYS` | `30` | Refresh token lifetime (days); refresh tokens rotate on every use. |
@@ -223,6 +224,9 @@ docker compose --profile database --profile cache up -d   # everything
 
 ```
 GET /                                  → "Currency Rates API RESTful"
+GET /health/live                       → 200 while the process serves HTTP (no dependency checked)
+GET /health/ready                      → 200 when database + cache answer and the replica is not draining;
+                                         503 otherwise, with per-check status. No API key / rate limit.
 GET /v1                                → API metadata + route catalog
 GET /v1/{country}                      → Providers available for a country (ve, ar, co, mx)
 GET /v1/{country}/{provider}           → All current rates of a provider (/v1/ve/bcv, /v1/ar/bcra, /v1/co/banrep, /v1/mx/banxico)

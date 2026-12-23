@@ -243,11 +243,32 @@ pub enum FetchRunOutcome {
 	SkippedNonBusinessDay,
 }
 
+impl FetchRunOutcome {
+	/// Low-cardinality name for metrics and logs.
+	pub fn label(&self) -> &'static str {
+		match self {
+			Self::Success { .. } => "success",
+			Self::NoChange => "no_change",
+			Self::FailedAfterRetries { .. } => "failed",
+			Self::SkippedNoPool => "skipped_no_pool",
+			Self::SkippedProviderNotRegistered => "skipped_not_registered",
+			Self::SkippedProviderNotInCatalog => "skipped_not_in_catalog",
+			Self::SkippedLocked => "skipped_locked",
+			Self::SkippedNonBusinessDay => "skipped_non_business_day",
+		}
+	}
+}
+
 /// Entry point of a scheduled cron tick: honour the provider's publication
 /// calendar (ADR 0013), then run [`run_fetch_with_retry`]. Calendar lookup
 /// failures fail open — a DB hiccup must not silence a publication day.
 pub async fn run_scheduled_tick(state: &AppState, provider_code: &str) -> FetchRunOutcome {
-	run_scheduled_tick_at(state, provider_code, Utc::now()).await
+	let started = std::time::Instant::now();
+	let outcome = run_scheduled_tick_at(state, provider_code, Utc::now()).await;
+	let labels = [("provider", provider_code.to_owned()), ("outcome", outcome.label().to_owned())];
+	metrics::counter!(crate::metrics::PROVIDER_FETCHES, &labels).increment(1);
+	metrics::histogram!(crate::metrics::PROVIDER_FETCH_DURATION, &labels).record(started.elapsed().as_secs_f64());
+	outcome
 }
 
 /// [`run_scheduled_tick`] with an explicit clock (tests).

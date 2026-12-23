@@ -298,6 +298,7 @@ impl EventHub {
 		}
 		*from_ip += 1;
 		connections.total += 1;
+		metrics::gauge!(crate::metrics::SSE_CONNECTIONS).set(connections.total as f64);
 		Ok(ConnectionGuard { hub: self.clone(), ip })
 	}
 
@@ -403,6 +404,7 @@ impl Drop for ConnectionGuard {
 	fn drop(&mut self) {
 		let mut connections = self.hub.inner.connections.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 		connections.total = connections.total.saturating_sub(1);
+		metrics::gauge!(crate::metrics::SSE_CONNECTIONS).set(connections.total as f64);
 		if let Some(from_ip) = connections.per_ip.get_mut(&self.ip) {
 			*from_ip -= 1;
 			if *from_ip == 0 {

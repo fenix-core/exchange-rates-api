@@ -31,6 +31,13 @@ impl RedisCache {
 		Ok(Self { connection })
 	}
 
+	/// Round-trip `PING` (readiness probe).
+	pub async fn ping(&self) -> Result<(), CacheError> {
+		let mut conn = self.connection.clone();
+		let _: String = redis::cmd("PING").query_async(&mut conn).await?;
+		Ok(())
+	}
+
 	pub async fn get(&self, key: &str) -> Result<Option<String>, CacheError> {
 		let mut conn = self.connection.clone();
 		let value: Option<String> = conn.get(key).await?;
@@ -255,6 +262,12 @@ mod integration_tests {
 	#[ignore = "requires running Redis"]
 	async fn connect_succeeds() {
 		let _cache = connect_cache().await;
+	}
+
+	#[tokio::test]
+	#[ignore = "requires running Redis"]
+	async fn ping_answers() {
+		connect_cache().await.ping().await.unwrap();
 	}
 
 	#[tokio::test]

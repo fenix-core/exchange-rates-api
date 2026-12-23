@@ -11,6 +11,8 @@ use axum::{routing::get, Router};
 use crate::admin;
 use crate::app_state::AppState;
 use crate::auth;
+use crate::health;
+use crate::metrics;
 use crate::v1;
 
 pub fn build_router(app_state: AppState) -> Router {
@@ -42,6 +44,9 @@ pub fn build_router(app_state: AppState) -> Router {
 
 	let mut router = Router::new()
 		.route("/", get(|| async { "Currency Rates API RESTful" }))
+		// Probes: outside `/v1`, so no API key, rate limit or quota.
+		.route("/health/live", get(health::live_handler))
+		.route("/health/ready", get(health::ready_handler))
 		.merge(v1);
 
 	// Accounts need both the auth settings and persistence.
@@ -54,5 +59,7 @@ pub fn build_router(app_state: AppState) -> Router {
 		router = router.merge(admin::router(app_state.clone()));
 	}
 
-	router.with_state(app_state)
+	// Innermost of the router layers so the matched route template is
+	// known; a no-op unless `METRICS_PORT` installed a recorder.
+	router.layer(middleware::from_fn(metrics::track_http)).with_state(app_state)
 }

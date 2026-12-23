@@ -107,6 +107,8 @@ ENV \
 	SSE_REPLAY_HOURS="24" \
 	# Max seconds to drain on SIGTERM; keep below the stop timeout (Docker: 10 s).
 	SHUTDOWN_GRACE_PERIOD_S="8" \
+	# Internal port for Prometheus GET /metrics. Empty = metrics off. Never publish it.
+	METRICS_PORT="" \
 	# Accounts + API keys (Fase 4). JWT_SECRET >= 32 bytes; empty = /auth, /me off.
 	JWT_SECRET="" \
 	JWT_ACCESS_TTL_S="900" \

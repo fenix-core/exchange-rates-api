@@ -26,6 +26,12 @@ tower-http = { version = "0.6", features = ["trace", "cors", "request-id", "comp
 tokio = { version = "1", features = ["full"] }
 # Graceful shutdown: CancellationToken + TaskTracker for background tasks.
 tokio-util = { version = "0.7", features = ["rt"] }
+
+# Prometheus metrics (served on an internal port, see src/metrics.rs). No
+# default features: the exporter's own HTTP listener and push gateway (with
+# aws-lc) are not used — Axum renders the handle.
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 async-trait = "0.1"
 
 # Serialization
