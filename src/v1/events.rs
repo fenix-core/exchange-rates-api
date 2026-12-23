@@ -80,8 +80,12 @@ pub async fn stream_events_handler(State(state): State<AppState>, request: Reque
 				format!("at most {} open event streams per client", hub.config().max_per_ip)
 			}
 			ConnectionRefused::ReplicaFull => "event stream capacity reached; retry shortly".to_string(),
+			ConnectionRefused::Closing => "this replica is shutting down; retry shortly".to_string(),
 		},
-		retry_after: 30,
+		retry_after: match refused {
+			ConnectionRefused::Closing => 1,
+			_ => 30,
+		},
 	})?;
 
 	let stream = hub.open(pool, filter, last_event_id, guard);

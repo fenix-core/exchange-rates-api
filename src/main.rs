@@ -18,6 +18,7 @@ use tracing::{info, warn};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use exchange_rate_api::app_state::AppState;
+use exchange_rate_api::shutdown::{self, Shutdown};
 use exchange_rate_api::{admin, cache, db, providers, routes, scheduler};
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
@@ -117,6 +118,10 @@ async fn run_migrate() -> anyhow::Result<()> {
 }
 
 async fn run_serve() -> anyhow::Result<()> {
+	let shutdown = Shutdown::new();
+	shutdown.listen_for_signals();
+	let grace_period = shutdown::grace_period_from_env();
+
 	let db_pool: Option<sqlx::PgPool> = match db::resolve_database_url() {
 		Some(database_url) => match db::connect(&database_url).await {
 			Ok(pool) => {
@@ -180,7 +185,7 @@ async fn run_serve() -> anyhow::Result<()> {
 	// Scheduler bootstrap. The executor runs for the lifetime of the binary;
 	// the binding keeps it alive while `axum::serve` blocks below. Provider
 	// fetch jobs are registered once `AppState` exists.
-	let _scheduler = scheduler::build_scheduler().await;
+	let job_scheduler = scheduler::build_scheduler().await;
 
 	let server_port: u16 = env::var("PORT")
 		.ok()
@@ -228,26 +233,26 @@ async fn run_serve() -> anyhow::Result<()> {
 	// locks and leases keep deliveries exactly-once-per-attempt.
 	if let Some(pool) = app_state.pool.clone() {
 		if notifications_enabled() {
-			exchange_rate_api::notifications::dispatcher::spawn(pool, notifications);
+			shutdown.spawn(exchange_rate_api::notifications::dispatcher::run(pool, notifications, shutdown.token()));
 		} else {
 			info!("Notifications disabled (`NOTIFICATIONS_ENABLED` not truthy).");
 		}
 	}
 
 	if let (Some(pool), Some(hub)) = (app_state.pool.clone(), event_hub.as_ref()) {
-		hub.spawn_poller(pool);
+		shutdown.spawn(hub.clone().run_poller(pool, shutdown.token()));
 		info!("Event stream enabled: GET /v1/events.");
 	}
 
 	// API key usage history: batched flush of per-key deltas.
 	if let (Some(pool), Some(_)) = (app_state.pool.clone(), app_state.auth.as_ref()) {
-		app_state.usage.clone().spawn_flusher(pool);
+		shutdown.spawn(app_state.usage.clone().run_flusher(pool, shutdown.token()));
 	}
 
-	if let Some(scheduler) = _scheduler.as_ref() {
+	if let Some(scheduler) = job_scheduler.as_ref() {
 		let registered = scheduler::register_provider_jobs(scheduler, &app_state).await;
 		info!("Scheduler: {} provider fetch job(s) registered.", registered);
-		scheduler::spawn_reload_loop(scheduler.clone(), app_state.clone());
+		shutdown.spawn(scheduler::run_reload_loop(scheduler.clone(), app_state.clone(), shutdown.token()));
 	}
 
 	info!("Available paths:");
@@ -266,12 +271,71 @@ async fn run_serve() -> anyhow::Result<()> {
 		.layer(TimeoutLayer::new(Duration::from_secs(30)))
 		.layer(build_cors_layer());
 
-	let app = routes::build_router(app_state).layer(middleware);
+	let app = routes::build_router(app_state.clone()).layer(middleware);
 
 	let listener = tokio::net::TcpListener::bind((server_ip, server_port)).await?;
 	// Connect info gives the rate limiter the peer address (see
 	// `TRUSTED_PROXY_HOPS` for deployments behind reverse proxies).
-	axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
+	let server_shutdown = shutdown.clone();
+	let mut server = tokio::spawn(async move {
+		axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+			.with_graceful_shutdown(async move { server_shutdown.started().await })
+			.await
+	});
 
+	// Run until a signal (or the server failing on its own).
+	tokio::select! {
+		result = &mut server => {
+			shutdown.trigger();
+			drain_background(&shutdown, &app_state, job_scheduler, grace_period).await;
+			return result?.map_err(Into::into);
+		}
+		() = shutdown.started() => {}
+	}
+
+	// Open SSE streams would hold the HTTP drain open forever: end them.
+	if let Some(hub) = app_state.events.as_ref() {
+		hub.close();
+	}
+	let deadline = tokio::time::Instant::now() + grace_period;
+	match tokio::time::timeout_at(deadline, &mut server).await {
+		Ok(result) => result??,
+		Err(_) => {
+			warn!(?grace_period, "HTTP connections still open at the shutdown deadline — closing them.");
+			server.abort();
+		}
+	}
+	info!("HTTP server stopped.");
+
+	drain_background(&shutdown, &app_state, job_scheduler, deadline.saturating_duration_since(tokio::time::Instant::now())).await;
+	info!("Shutdown complete.");
 	Ok(())
+}
+
+/// Stop the cron executor, wait for the background loops, then write the
+/// API key usage left in memory (after the HTTP drain, so no request
+/// records usage afterwards).
+async fn drain_background(
+	shutdown: &Shutdown,
+	app_state: &AppState,
+	job_scheduler: Option<scheduler::Scheduler>,
+	remaining: Duration,
+) {
+	// First, so no fetch starts while the rest drains.
+	if let Some(job_scheduler) = job_scheduler {
+		if let Err(error) = job_scheduler.shutdown().await {
+			warn!(%error, "Scheduler did not shut down cleanly.");
+		}
+	}
+
+	shutdown.wait_for_tasks(remaining).await;
+
+	if let (Some(pool), Some(_)) = (app_state.pool.as_ref(), app_state.auth.as_ref()) {
+		// Bounded on its own: losing these counts is what shutdown is for.
+		match tokio::time::timeout(Duration::from_secs(3), app_state.usage.flush(pool)).await {
+			Ok(Ok(written)) => info!(written, "API key usage flushed."),
+			Ok(Err(error)) => warn!(%error, "Final API key usage flush failed."),
+			Err(_) => warn!("Final API key usage flush timed out."),
+		}
+	}
 }

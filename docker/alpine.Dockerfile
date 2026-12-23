@@ -125,6 +125,8 @@ ENV \
 	SSE_MAX_CONNECTIONS="1000" \
 	SSE_MAX_CONNECTIONS_PER_IP="5" \
 	SSE_REPLAY_HOURS="24" \
+	# Max seconds to drain on SIGTERM; keep below the stop timeout (Docker: 10 s).
+	SHUTDOWN_GRACE_PERIOD_S="8" \
 	# Accounts + API keys (Fase 4). JWT_SECRET >= 32 bytes; empty = /auth, /me off.
 	JWT_SECRET="" \
 	JWT_ACCESS_TTL_S="900" \

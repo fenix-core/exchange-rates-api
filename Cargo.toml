@@ -24,6 +24,8 @@ tower-http = { version = "0.6", features = ["trace", "cors", "request-id", "comp
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
+# Graceful shutdown: CancellationToken + TaskTracker for background tasks.
+tokio-util = { version = "0.7", features = ["rt"] }
 async-trait = "0.1"
 
 # Serialization

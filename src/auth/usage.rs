@@ -4,8 +4,9 @@
 // request in Postgres would put a write on the hot path, so each replica
 // accumulates deltas in memory and flushes them in one batched UPSERT
 // (`count = count + delta`) every `USAGE_FLUSH_INTERVAL`. Deltas are
-// additive, so replicas never overwrite each other; a crash loses at most
-// one interval of history (quotas are enforced by the cache counters, not
+// additive, so replicas never overwrite each other. A graceful shutdown
+// flushes what is left (see `src/shutdown.rs`); a crash loses at most one
+// interval of history (quotas are enforced by the cache counters, not
 // by this table).
 
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
+use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use super::quota::{day_bucket, month_bucket};
@@ -54,16 +56,20 @@ impl UsageRecorder {
 		Ok(drained.len())
 	}
 
-	pub fn spawn_flusher(self, pool: PgPool) {
-		tokio::spawn(async move {
-			let mut ticker = tokio::time::interval(USAGE_FLUSH_INTERVAL);
-			ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-			loop {
-				ticker.tick().await;
-				if let Err(error) = self.flush(&pool).await {
-					warn!(%error, "Could not flush API key usage — retrying next interval.");
-				}
+	/// Flush every `USAGE_FLUSH_INTERVAL` until `shutdown` is cancelled.
+	/// The last flush is the caller's job, once HTTP traffic has drained
+	/// (requests still in flight keep recording usage until then).
+	pub async fn run_flusher(self, pool: PgPool, shutdown: CancellationToken) {
+		let mut ticker = tokio::time::interval(USAGE_FLUSH_INTERVAL);
+		ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+		loop {
+			tokio::select! {
+				() = shutdown.cancelled() => return,
+				_ = ticker.tick() => {}
 			}
-		});
+			if let Err(error) = self.flush(&pool).await {
+				warn!(%error, "Could not flush API key usage — retrying next interval.");
+			}
+		}
 	}
 }
