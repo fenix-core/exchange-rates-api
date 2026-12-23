@@ -82,6 +82,14 @@ impl Cache {
 		}
 	}
 
+	/// Check the backend answers. The in-process cache always does.
+	pub async fn ping(&self) -> Result<(), CacheError> {
+		match self {
+			Self::InMemory(_) => Ok(()),
+			Self::Redis(backend) => backend.ping().await,
+		}
+	}
+
 	pub fn kind(&self) -> &'static str {
 		match self {
 			Self::InMemory(_) => "in-memory",

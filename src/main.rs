@@ -227,7 +227,8 @@ async fn run_serve() -> anyhow::Result<()> {
 		.with_auth(auth)
 		.with_rate_limits(rate_limits)
 		.with_notifications(notifications.clone())
-		.with_event_hub(event_hub.clone());
+		.with_event_hub(event_hub.clone())
+		.with_shutdown(shutdown.clone());
 
 	// Outbox dispatcher (ADR 0013 stage 2). Runs on every replica; row
 	// locks and leases keep deliveries exactly-once-per-attempt.
@@ -257,6 +258,8 @@ async fn run_serve() -> anyhow::Result<()> {
 
 	info!("Available paths:");
 	info!("  ├── GET /");
+	info!("  ├── GET /health/live");
+	info!("  ├── GET /health/ready");
 	for route in app_state.get_api_routes() {
 		info!("  ├── GET {}", route);
 	}

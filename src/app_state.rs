@@ -11,6 +11,7 @@ use crate::cache::Cache;
 use crate::notifications::stream::EventHub;
 use crate::notifications::NotificationsConfig;
 use crate::providers::ProviderRegistry;
+use crate::shutdown::Shutdown;
 
 // Application state shared across all Axum handlers and the scheduler job runner.
 //
@@ -31,6 +32,8 @@ use crate::providers::ProviderRegistry;
 //   * `usage` — in-memory per-key usage deltas, flushed to `usage_counters`.
 //   * `events` — this replica's SSE fan-out (`GET /v1/events`). `None` =
 //     stream not mounted.
+//   * `shutdown` — process lifecycle; `GET /health/ready` answers 503 once
+//     shutdown has started.
 //
 // `PgPool`, `Cache`, `ProviderRegistry`, and `Arc` are all cheap to clone —
 // under the hood they share state via reference counting, so `AppState: Clone`
@@ -46,6 +49,7 @@ pub struct AppState {
 	pub rate_limits:       RateLimitConfig,
 	pub usage:             UsageRecorder,
 	pub events:            Option<EventHub>,
+	pub shutdown:          Shutdown,
 }
 
 impl AppState {
@@ -61,6 +65,7 @@ impl AppState {
 			rate_limits: RateLimitConfig::default(),
 			usage: UsageRecorder::default(),
 			events: None,
+			shutdown: Shutdown::new(),
 		}
 	}
 
@@ -91,6 +96,12 @@ impl AppState {
 	/// Enable `GET /v1/events` through this hub.
 	pub fn with_event_hub(mut self, events: Option<EventHub>) -> Self {
 		self.events = events;
+		self
+	}
+
+	/// Share the process lifecycle (readiness reports draining).
+	pub fn with_shutdown(mut self, shutdown: Shutdown) -> Self {
+		self.shutdown = shutdown;
 		self
 	}
 
@@ -134,6 +145,7 @@ impl std::fmt::Debug for AppState {
 			.field("auth", &self.auth)
 			.field("rate_limits", &self.rate_limits)
 			.field("events", &self.events)
+			.field("shutdown", &self.shutdown)
 			.finish()
 	}
 }

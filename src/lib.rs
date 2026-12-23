@@ -13,6 +13,7 @@ pub mod auth;
 pub mod cache;
 pub mod db;
 pub mod error;
+pub mod health;
 pub mod importer;
 pub mod models;
 pub mod notifications;

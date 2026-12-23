@@ -223,6 +223,9 @@ docker compose --profile database --profile cache up -d   # everything
 
 ```
 GET /                                  → "Currency Rates API RESTful"
+GET /health/live                       → 200 while the process serves HTTP (no dependency checked)
+GET /health/ready                      → 200 when database + cache answer and the replica is not draining;
+                                         503 otherwise, with per-check status. No API key / rate limit.
 GET /v1                                → API metadata + route catalog
 GET /v1/{country}                      → Providers available for a country (ve, ar, co, mx)
 GET /v1/{country}/{provider}           → All current rates of a provider (/v1/ve/bcv, /v1/ar/bcra, /v1/co/banrep, /v1/mx/banxico)
