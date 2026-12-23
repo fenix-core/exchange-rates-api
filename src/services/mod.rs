@@ -6,6 +6,7 @@
 
 pub mod rate_query;
 pub mod rate_service;
+pub mod rate_store;
 
 #[cfg(test)]
 mod integration_tests;

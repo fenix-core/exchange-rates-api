@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sqlx::PgPool;
 
+use crate::services::rate_store::{NullRateStore, PgRateStore, RateStore};
 use crate::auth::rate_limit::RateLimitConfig;
 use crate::auth::usage::UsageRecorder;
 use crate::auth::AuthConfig;
@@ -44,6 +45,10 @@ use crate::shutdown::Shutdown;
 #[derive(Clone)]
 pub struct AppState {
 	pub pool:              Option<PgPool>,
+	/// Storage of the rate read path: Postgres, or the null store without
+	/// persistence. Decided here once so the read path never branches on
+	/// `pool`.
+	pub rate_store:        Arc<dyn RateStore>,
 	pub cache:             Cache,
 	pub provider_registry: ProviderRegistry,
 	pub admin_token:       Option<Arc<str>>,
@@ -59,8 +64,13 @@ pub struct AppState {
 impl AppState {
 	// Build the application state from the runtime dependencies wired in `main`.
 	pub fn new(pool: Option<PgPool>, cache: Cache, provider_registry: ProviderRegistry) -> Self {
+		let rate_store: Arc<dyn RateStore> = match pool.clone() {
+			Some(pool) => Arc::new(PgRateStore::new(pool)),
+			None => Arc::new(NullRateStore),
+		};
 		AppState {
 			pool,
+			rate_store,
 			cache,
 			provider_registry,
 			admin_token: None,
