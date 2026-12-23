@@ -54,8 +54,8 @@ Esqueleto (ver [`../specs/06-providers.md`](../specs/06-providers.md) para tipos
 ```rust
 use async_trait::async_trait;
 use crate::providers::{
-    ExchangeProvider, ProviderMetadata, ProviderKind, ScheduleHint,
-    FetchContext, RawRate, BulkSource, ProviderError, CurrencyCode,
+    ProviderDescriptor, RateFetcher, ProviderMetadata, ProviderKind, ScheduleHint,
+    FetchContext, RawRate, ProviderError, CurrencyCode,
 };
 
 pub struct {ProviderName}Provider {
@@ -74,8 +74,8 @@ impl {ProviderName}Provider {
     }
 }
 
-#[async_trait]
-impl ExchangeProvider for {ProviderName}Provider {
+// Hechos estáticos (sin I/O).
+impl ProviderDescriptor for {ProviderName}Provider {
     fn metadata(&self) -> ProviderMetadata {
         ProviderMetadata {
             code: "{provider_code}".into(),          // {country}_{short}, igual que providers.code
@@ -100,7 +100,11 @@ impl ExchangeProvider for {ProviderName}Provider {
             timezone: "America/...".into(),
         }
     }
+}
 
+// La única operación con I/O.
+#[async_trait]
+impl RateFetcher for {ProviderName}Provider {
     async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
         // 1. HTTP — cliente de `providers::http::build_client` (UA de navegador)
         let response = self.client.get(&self.endpoint)
@@ -125,13 +129,9 @@ impl ExchangeProvider for {ProviderName}Provider {
 
         Ok(rates)
     }
-
-    fn parse_bulk(&self, raw: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-        // El histórico oficial se describe como formato nativo declarativo en
-        // `bulk_format_versions` (spec 08) — no se implementa aquí.
-        Err(ProviderError::InvalidBulkFormat("use the native importer".into()))
-    }
 }
+// El histórico oficial se describe como formato nativo declarativo en
+// `bulk_format_versions` (spec 08) — no lo parsea el provider.
 ```
 
 ### 4. Registrar en `ProviderRegistry`
@@ -200,10 +200,6 @@ fn validity_window_uses_rule_from_db() {
     // Si tiene validity_rule especial, testear con casos reales
 }
 
-#[test]
-fn parse_bulk_csv_sample() {
-    // Si soporta bulk, parsear un CSV de muestra y verificar conteo + primer/último row
-}
 ```
 
 ### 8. Documentar en `current-state.md`
@@ -232,13 +228,13 @@ Resultado esperado: tasa con `previous_rate`, `change.direction`, `valid_from`, 
 ## Checklist final
 
 - [ ] Módulo `src/providers/{country}/{provider_short}.rs` creado.
-- [ ] Trait `ExchangeProvider` implementado completo (metadata, supported_currencies, schedule_hint, fetch, parse_bulk si aplica).
+- [ ] `ProviderDescriptor` (metadata, supported_currencies, schedule_hint, …) y `RateFetcher` (fetch) implementados.
 - [ ] Registrado en `provider_list` (`src/main.rs`).
 - [ ] Migración con INSERT en `providers` (+ `currencies` si nueva moneda).
 - [ ] País agregado en `countries` si es nuevo.
 - [ ] `validity_rule` definida (o omitida si `immediate`).
 - [ ] Holidays cargados en `holidays` si el país es nuevo.
-- [ ] Tests de fetch + (opcional) parse_bulk + (opcional) validity.
+- [ ] Tests de fetch + (opcional) validity.
 - [ ] Documentado en `current-state.md`.
 - [ ] Verificado end-to-end con curl.
 

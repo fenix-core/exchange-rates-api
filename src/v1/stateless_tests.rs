@@ -17,7 +17,7 @@ use crate::providers::ve::bcv::BcvProvider;
 use crate::providers::ve::binance_p2p::BinanceP2pProvider;
 use crate::providers::ve::dolar_promedio::DolarPromedioProvider;
 use crate::providers::{
-	BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderMetadata, ProviderRegistry, RawRate,
+	CurrencyCode, ExchangeProvider, FetchContext, ProviderDescriptor, RateFetcher, ProviderError, ProviderMetadata, ProviderRegistry, RawRate,
 	ScheduleHint, ValidityWindow,
 };
 use crate::test_support::*;
@@ -113,8 +113,7 @@ struct ValueDatedBcv {
 	real:     BcvProvider,
 }
 
-#[async_trait::async_trait]
-impl ExchangeProvider for ValueDatedBcv {
+impl ProviderDescriptor for ValueDatedBcv {
 	fn metadata(&self) -> ProviderMetadata {
 		self.scripted.metadata()
 	}
@@ -127,17 +126,16 @@ impl ExchangeProvider for ValueDatedBcv {
 		self.scripted.schedule_hint()
 	}
 
-	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
-		assert!(ctx.include_history, "stateless fetches ask for history");
-		self.scripted.fetch(ctx).await
-	}
-
 	fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow {
 		self.real.validity_window(published_at)
 	}
+}
 
-	fn parse_bulk(&self, source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-		self.scripted.parse_bulk(source)
+#[async_trait::async_trait]
+impl RateFetcher for ValueDatedBcv {
+	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
+		assert!(ctx.include_history, "stateless fetches ask for history");
+		self.scripted.fetch(ctx).await
 	}
 }
 

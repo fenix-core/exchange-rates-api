@@ -26,7 +26,7 @@ use chrono::{DateTime, Utc};
 use tracing::{info, warn};
 
 use super::{
-	BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderMetadata, RawRate, ScheduleHint,
+	CurrencyCode, ExchangeProvider, ProviderDescriptor, RateFetcher, FetchContext, ProviderError, ProviderMetadata, RawRate, ScheduleHint,
 	TradeSide, ValidityWindow,
 };
 use crate::config::Reader;
@@ -174,7 +174,7 @@ impl ResilientProvider {
 // `async_trait` marks the boxed futures `#[must_use]`, which they already are.
 #[allow(clippy::double_must_use)]
 #[async_trait]
-impl ExchangeProvider for ResilientProvider {
+impl RateFetcher for ResilientProvider {
 	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
 		if let Some(retry_after_s) = self.breaker.admit(Instant::now()) {
 			metrics::counter!(crate::metrics::PROVIDER_CALLS, "provider" => self.code.clone(), "outcome" => "circuit_open")
@@ -200,7 +200,9 @@ impl ExchangeProvider for ResilientProvider {
 		}
 		result
 	}
+}
 
+impl ProviderDescriptor for ResilientProvider {
 	fn metadata(&self) -> ProviderMetadata {
 		self.inner.metadata()
 	}
@@ -211,10 +213,6 @@ impl ExchangeProvider for ResilientProvider {
 
 	fn schedule_hint(&self) -> ScheduleHint {
 		self.inner.schedule_hint()
-	}
-
-	fn parse_bulk(&self, source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-		self.inner.parse_bulk(source)
 	}
 
 	fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow {

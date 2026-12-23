@@ -1,6 +1,4 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,7 +6,6 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use thiserror::Error;
-use tokio::io::AsyncRead;
 
 pub mod ar;
 pub mod calendar;
@@ -122,9 +119,6 @@ pub enum ProviderError {
 
 	#[error("source schema changed unexpectedly: {0}")]
 	SchemaChanged(String),
-
-	#[error("invalid bulk file format: {0}")]
-	InvalidBulkFormat(String),
 
 	/// The circuit breaker is open: the source failed repeatedly (or
 	/// rate-limited us) and is not called until the cooldown ends.
@@ -311,13 +305,6 @@ pub fn latest_rates_unchanged(rates: &[RawRate], previous_hashes: &HashMap<Curre
 		.all(|(key, rate)| previous_hashes.get(key) == Some(&rate.source_hash))
 }
 
-/// Input variants for bulk historical imports. See spec 08-importer.
-pub enum BulkSource {
-	File(PathBuf),
-	Stream(Pin<Box<dyn AsyncRead + Send + Unpin>>),
-	InMemory(Vec<u8>),
-}
-
 #[derive(Debug, Clone)]
 pub struct ValidityWindow {
 	pub valid_from: DateTime<Utc>,
@@ -343,20 +330,28 @@ impl ValidityWindow {
 // Trait
 // ====================================================================
 
-/// Contract every rate source must satisfy. The HTTP layer, scheduler and
-/// importer interact with providers exclusively through this trait, so adding
-/// a new source is a matter of:
+/// A rate source, as seen by the HTTP layer and the scheduler. Split by role
+/// (interface segregation):
 ///
-///   1. Implementing this trait in `src/providers/{country}/{name}.rs`.
-///   2. Registering the implementation in [`ProviderRegistry::from_providers`].
-///   3. Seeding a row in the `providers` table with the same `code`.
+///   * [`ProviderDescriptor`] — static facts (no I/O): identity, currencies,
+///     schedule, validity rules, book sides, cache and routing hints.
+///   * [`RateFetcher`] — the one I/O operation: fetch fresh rates.
+///
+/// Implement both for a new source, then:
+///
+///   1. Put it in `src/providers/{country}/{name}.rs`.
+///   2. Register it at bootstrap (`main.rs`).
+///   3. Seed a row in the `providers` table with the same `code`.
 ///
 /// Providers are pure — they MUST NOT persist, cache, or decide when to fetch.
-/// Those concerns live in the service layer.
-// `async_trait` marks the boxed futures `#[must_use]`, which they already are.
-#[allow(clippy::double_must_use)]
-#[async_trait]
-pub trait ExchangeProvider: Send + Sync {
+/// Those concerns live in the service layer. Bulk historical files are
+/// parsed by the spec-driven native importer (spec 08), not by providers.
+pub trait ExchangeProvider: ProviderDescriptor + RateFetcher {}
+
+impl<T: ProviderDescriptor + RateFetcher + ?Sized> ExchangeProvider for T {}
+
+/// Static description of a provider. Every method is cheap and side-effect free.
+pub trait ProviderDescriptor: Send + Sync {
 	/// Static metadata (no I/O).
 	fn metadata(&self) -> ProviderMetadata;
 
@@ -365,17 +360,6 @@ pub trait ExchangeProvider: Send + Sync {
 
 	/// Default cron + timezone. Can be overridden per-provider in the DB row.
 	fn schedule_hint(&self) -> ScheduleHint;
-
-	/// Fetch fresh rates from the source. The scheduler wraps this with the
-	/// configured retry policy and distributed lock.
-	///
-	/// Implementations SHOULD return [`ProviderError::NoChange`] when the
-	/// `source_hash` matches one in `ctx.previous_hashes` — this lets the
-	/// scheduler skip re-persisting unchanged data.
-	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError>;
-
-	/// Parse a bulk historical file (format is provider-specific — see spec 08).
-	fn parse_bulk(&self, source: BulkSource) -> Result<Vec<RawRate>, ProviderError>;
 
 	/// Compute the validity window of a freshly-published rate. Default is
 	/// `immediate(published_at)`; providers with declared rules (e.g. BCV's
@@ -419,6 +403,20 @@ pub trait ExchangeProvider: Send + Sync {
 	fn average_currency(&self, currency: &str) -> String {
 		currency.to_string()
 	}
+}
+
+/// Fetches fresh rates from the source.
+// `async_trait` marks the boxed futures `#[must_use]`, which they already are.
+#[allow(clippy::double_must_use)]
+#[async_trait]
+pub trait RateFetcher: Send + Sync {
+	/// Fetch fresh rates from the source. The scheduler wraps this with the
+	/// configured retry policy and distributed lock.
+	///
+	/// Implementations SHOULD return [`ProviderError::NoChange`] when the
+	/// `source_hash` matches one in `ctx.previous_hashes` — this lets the
+	/// scheduler skip re-persisting unchanged data.
+	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError>;
 }
 
 

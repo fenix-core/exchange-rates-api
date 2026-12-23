@@ -448,7 +448,7 @@ async fn bcra_com3500_imports_and_lines_up_with_the_live_provider(pool: PgPool) 
 	let live = r#"{"results":[{"idVariable":5,"detalle":[{"fecha":"2026-10-02","valor":1523.08680000000}]}]}"#;
 	let (url, _) = crate::providers::mock_http::serve(StatusCode::OK, live, vec![]).await;
 	let provider = crate::providers::ar::bcra::BcraProvider::with_endpoint(url);
-	let fetched = crate::providers::ExchangeProvider::fetch(&provider, &crate::scheduler::job::build_fetch_context(Default::default()))
+	let fetched = crate::providers::RateFetcher::fetch(&provider, &crate::scheduler::job::build_fetch_context(Default::default()))
 		.await
 		.unwrap();
 	let providers_id = providers_repo::find_id_by_code(&pool, "ar_bcra").await.unwrap().unwrap();
