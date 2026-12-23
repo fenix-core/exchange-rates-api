@@ -4,6 +4,7 @@
 // orchestrate repositories and pure domain logic; they never deal with
 // Axum extractors or HTTP status codes.
 
+pub mod rate_query;
 pub mod rate_service;
 
 #[cfg(test)]
