@@ -160,7 +160,7 @@ La política global/por proveedor (sección anterior) lista estos canales con lo
 |---|---|---|
 | **1 (ahora, Fase 1.5)** | `calendar_policy` + skip de feriados/fechas en el scheduler; `published_at` real del BCV + `value_date` en la respuesta; `GET /v1/{country}/holidays`; ETag / `Cache-Control` / 304 | ERP propio, todos los consumidores |
 | **2** | Outbox `domain_events` + `rate.published` / `rate.effective` / `provider.fetch_failed` + **política de canales global/por proveedor** + **webhooks** (suscripciones dadas de alta por admin, firma HMAC, reintentos, log) — spec 11 sin la parte self-service | ERP propio (deja de depender del cron de las 17:30) |
-| **3 (Fase 2 web)** | **SSE** `GET /v1/stream?providers=ve_bcv,ve_binance_p2p` con fan-out por Redis | Web con calculadoras |
+| **3 (Fase 2 web)** | **SSE** `GET /v1/events?provider=ve_bcv,ve_binance_p2p` — implementado con fan-out leyendo el outbox desde cada réplica, sin Redis pub/sub | Web con calculadoras |
 | **4 (Fase 3 app)** | **Push FCM/APNs** por topic de proveedor | App móvil |
 | **5 (Fase 4+)** | Webhooks self-service por API key (spec 11 completo); plugins e-commerce y ERPs de terceros con REST condicional + webhooks opcionales; OpenAPI + SDKs | Plugins y ERPs de terceros |
 | **2b** | **Telegram, Discord, Slack** (destinos admin, plantillas, anti-ruido) + **email** para alertas a admins (`provider.fetch_failed`) y resumen diario; **feed RSS/Atom** | Comunidad VE, admins, equipos de clientes |
@@ -195,4 +195,6 @@ La política global/por proveedor (sección anterior) lista estos canales con lo
 - [x] Etapa 2 (2026-10-03): outbox `domain_events`; despachador; política de canales (`notification_settings` global + `providers.notification_policy` con herencia y sobrescritura, endpoints admin y vista efectiva); webhooks admin (spec 11 reducido).
 - [ ] ERP optibienestar-360: consumir `published_at` / `valid_from` y retirar el `BusinessDayCalculator` del flujo de tasas; suscribirse a webhooks cuando estén.
 - [ ] Etapa 2b: `notification_destinations` + plantillas + anti-ruido; Telegram, Discord, Slack; email (alertas + resumen); feed RSS/Atom.
-- [ ] Etapas 3-5 según el roadmap (Web Push con la web; FCM con la app).
+- [x] Etapa 5, parte self-service (2026-12-20, #76): `/me/webhooks` por usuario autenticado, con tope por usuario y protección SSRF (spec 11).
+- [x] Etapa 3 (2026-12-22, #77): SSE `GET /v1/events` con filtros, replay por `Last-Event-ID` y límites de conexiones (spec 11). En vez del fan-out por Redis pub/sub, cada réplica lee del outbox los eventos marcados `streamable`: sin infraestructura nueva, funciona con caché en memoria y el replay usa la misma consulta.
+- [ ] Etapas 3-5 restantes: Web Push con la web; FCM con la app; plugins, OpenAPI y SDKs.
