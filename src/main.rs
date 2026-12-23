@@ -133,7 +133,7 @@ async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 		}
 	};
 
-	let provider_registry = providers::catalog::build_registry(&config.providers);
+	let provider_registry = providers::catalog::build_registry(&config.providers).with_resilience(config.provider_resilience);
 
 	// Scheduler bootstrap. The executor runs for the lifetime of the binary;
 	// provider fetch jobs are registered once `AppState` exists.

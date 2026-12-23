@@ -68,7 +68,7 @@ impl BinanceP2pProvider {
 	}
 
 	pub fn with_endpoint(endpoint: impl Into<String>, trans_amount: impl Into<String>) -> Self {
-		Self { client: http::build_client(TIMEOUT), endpoint: endpoint.into(), trans_amount: trans_amount.into() }
+		Self { client: http::shared_client(), endpoint: endpoint.into(), trans_amount: trans_amount.into() }
 	}
 
 	async fn fetch_side(&self, side: TradeSide, ctx: &FetchContext) -> Result<RawRate, ProviderError> {

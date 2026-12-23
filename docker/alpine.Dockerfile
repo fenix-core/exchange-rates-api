@@ -108,6 +108,9 @@ ENV \
 	IMPORT_SPOOL_DIR="/tmp/exchange-rates-imports" \
 	# Provider codes to register (comma-separated). Empty/all = every provider.
 	PROVIDERS_ENABLED="" \
+	# Provider circuit breaker: failures to open (0 = off) and cooldown.
+	PROVIDER_CIRCUIT_THRESHOLD="5" \
+	PROVIDER_CIRCUIT_COOLDOWN_S="60" \
 	# Banxico SIE API token (free). Empty = MX/Banxico provider disabled.
 	BANXICO_TOKEN="" \
 	# Binance P2P reference trade size in VES (spec 15). Raise as VES devalues.

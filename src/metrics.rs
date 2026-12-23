@@ -31,6 +31,11 @@ pub const HTTP_DURATION: &str = "http_request_duration_seconds";
 pub const CACHE_LOOKUPS: &str = "rates_cache_lookups_total";
 pub const PROVIDER_FETCHES: &str = "provider_fetches_total";
 pub const PROVIDER_FETCH_DURATION: &str = "provider_fetch_duration_seconds";
+/// One upstream call (no retries), scheduled or live.
+pub const PROVIDER_CALLS: &str = "provider_calls_total";
+pub const PROVIDER_CALL_DURATION: &str = "provider_call_duration_seconds";
+/// `1` while a provider's circuit breaker rejects calls.
+pub const PROVIDER_CIRCUIT_OPEN: &str = "provider_circuit_open";
 pub const EVENTS_DISPATCHED: &str = "notification_events_dispatched_total";
 pub const WEBHOOK_DELIVERIES: &str = "webhook_deliveries_total";
 pub const SSE_CONNECTIONS: &str = "sse_connections";
@@ -52,7 +57,8 @@ pub fn read_port(reader: &mut Reader) -> Option<u16> {
 pub fn install() -> Option<PrometheusHandle> {
 	let builder = PrometheusBuilder::new()
 		.set_buckets_for_metric(Matcher::Full(HTTP_DURATION.to_string()), HTTP_BUCKETS)
-		.and_then(|builder| builder.set_buckets_for_metric(Matcher::Full(PROVIDER_FETCH_DURATION.to_string()), FETCH_BUCKETS));
+		.and_then(|builder| builder.set_buckets_for_metric(Matcher::Full(PROVIDER_FETCH_DURATION.to_string()), FETCH_BUCKETS))
+		.and_then(|builder| builder.set_buckets_for_metric(Matcher::Full(PROVIDER_CALL_DURATION.to_string()), HTTP_BUCKETS));
 	let handle = match builder.map(PrometheusBuilder::install_recorder) {
 		Ok(Ok(handle)) => handle,
 		Ok(Err(error)) => {

@@ -15,6 +15,7 @@ use crate::cache::CacheConfig;
 use crate::db::DatabaseConfig;
 use crate::notifications::stream::StreamConfig;
 use crate::notifications::NotificationsConfig;
+use crate::providers::resilience::ResilienceConfig;
 use crate::providers::ProvidersConfig;
 use crate::scheduler::SchedulerConfig;
 
@@ -104,6 +105,8 @@ pub struct AppConfig {
 	pub notifications:         NotificationsConfig,
 	pub stream:                StreamConfig,
 	pub providers:             ProvidersConfig,
+	/// `PROVIDER_CIRCUIT_*`: circuit breaker around every provider.
+	pub provider_resilience:   ResilienceConfig,
 	/// `SHUTDOWN_GRACE_PERIOD_S`.
 	pub shutdown_grace:        Duration,
 	/// `METRICS_PORT`; `None` = metrics off.
@@ -129,6 +132,7 @@ impl std::fmt::Debug for AppConfig {
 			.field("notifications", &self.notifications)
 			.field("stream", &self.stream)
 			.field("providers", &self.providers)
+			.field("provider_resilience", &self.provider_resilience)
 			.field("shutdown_grace", &self.shutdown_grace)
 			.field("metrics_port", &self.metrics_port)
 			.field("settings", &self.settings)
@@ -172,6 +176,7 @@ impl AppConfig {
 		let notifications = NotificationsConfig::read(&mut reader);
 		let stream = StreamConfig::read(&mut reader);
 		let providers = ProvidersConfig::read(&mut reader);
+		let provider_resilience = ResilienceConfig::read(&mut reader);
 		let shutdown_grace = crate::shutdown::read_grace_period(&mut reader);
 		let metrics_port = crate::metrics::read_port(&mut reader);
 		let defaults = Settings::default();
@@ -214,6 +219,7 @@ impl AppConfig {
 			notifications,
 			stream,
 			providers,
+			provider_resilience,
 			shutdown_grace,
 			metrics_port,
 			settings,
