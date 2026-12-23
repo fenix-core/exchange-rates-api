@@ -37,6 +37,41 @@ pub enum AppMode {
 	Stateless,
 }
 
+/// Which workloads this process runs (`APP_ROLE`). Lets the HTTP tier and
+/// the background jobs scale (and fail) independently: N `api` replicas +
+/// one `worker`, or `all` in a single process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppRole {
+	/// Default. HTTP API and background jobs in one process.
+	All,
+	/// HTTP API only: rates, accounts, admin, SSE stream, API key usage
+	/// flush. No scheduler and no webhook dispatcher.
+	Api,
+	/// Background jobs only: scheduled fetches and the webhook dispatcher.
+	/// Its HTTP listener serves `/health/*` alone, for orchestrator probes.
+	Worker,
+}
+
+impl AppRole {
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::All => "all",
+			Self::Api => "api",
+			Self::Worker => "worker",
+		}
+	}
+
+	/// Serves the public HTTP API.
+	pub fn serves_api(&self) -> bool {
+		matches!(self, Self::All | Self::Api)
+	}
+
+	/// Runs scheduled fetches and the outbox (webhook) dispatcher.
+	pub fn runs_jobs(&self) -> bool {
+		matches!(self, Self::All | Self::Worker)
+	}
+}
+
 impl AppMode {
 	pub fn as_str(&self) -> &'static str {
 		match self {
@@ -90,6 +125,7 @@ impl Default for Settings {
 #[derive(Clone)]
 pub struct AppConfig {
 	pub mode:                  AppMode,
+	pub role:                  AppRole,
 	pub server:                ServerConfig,
 	pub database:              DatabaseConfig,
 	pub cache:                 CacheConfig,
@@ -118,6 +154,7 @@ impl std::fmt::Debug for AppConfig {
 		formatter
 			.debug_struct("AppConfig")
 			.field("mode", &self.mode)
+			.field("role", &self.role)
 			.field("server", &self.server)
 			.field("database", &self.database)
 			.field("cache", &self.cache)
@@ -151,6 +188,11 @@ impl AppConfig {
 
 	pub fn load(source: &dyn EnvSource) -> Result<Loaded, ConfigErrors> {
 		let mut reader = Reader::new(source);
+		let role = match reader.one_of("APP_ROLE", &["all", "api", "worker"], "all") {
+			"api" => AppRole::Api,
+			"worker" => AppRole::Worker,
+			_ => AppRole::All,
+		};
 		let mode = match reader.one_of("APP_MODE", &["auto", "persistent", "stateless"], "auto") {
 			"persistent" => AppMode::Persistent,
 			"stateless" => AppMode::Stateless,
@@ -194,6 +236,12 @@ impl AppConfig {
 			}
 			_ => {}
 		}
+		if role == AppRole::Worker && database.url.is_none() {
+			reader.error("APP_ROLE", "`worker` runs the scheduler and the webhook dispatcher, which need a database");
+		}
+		if role == AppRole::Worker && !scheduler.enabled && !notifications_enabled {
+			reader.warn("`APP_ROLE=worker` with `SCHEDULER_ENABLED=N` and `NOTIFICATIONS_ENABLED=N` has nothing to run.");
+		}
 		if database.url.is_none() && auth.is_some() {
 			reader.warn("`JWT_SECRET` is set but there is no database — accounts and API keys are off.");
 		}
@@ -203,6 +251,7 @@ impl AppConfig {
 
 		let config = Self {
 			mode,
+			role,
 			server,
 			database,
 			cache,
@@ -225,7 +274,13 @@ impl AppConfig {
 	pub fn summary(&self) -> Vec<String> {
 		let on_off = |value: bool| if value { "on" } else { "off" };
 		vec![
-			format!("mode={} port={} metrics_port={:?}", self.mode.as_str(), self.server.port, self.metrics_port),
+			format!(
+				"mode={} role={} port={} metrics_port={:?}",
+				self.mode.as_str(),
+				self.role.as_str(),
+				self.server.port,
+				self.metrics_port
+			),
 			format!(
 				"database={} migrations_on_start={} pool_max={}",
 				if self.database.url.is_some() { "configured" } else { "none" },
@@ -333,6 +388,18 @@ mod tests {
 		assert_eq!(errors.0[0].key, "APP_MODE");
 		let loaded = load(&[("APP_MODE", "persistent"), ("DB_URL", "postgres://u:p@h/db")]).unwrap();
 		assert_eq!(loaded.config.mode, AppMode::Persistent);
+	}
+
+	#[test]
+	fn roles() {
+		assert_eq!(load(&[]).unwrap().config.role, AppRole::All);
+		let api = load(&[("APP_ROLE", "API")]).unwrap().config.role;
+		assert!(api.serves_api() && !api.runs_jobs());
+		let errors = load(&[("APP_ROLE", "worker")]).unwrap_err();
+		assert_eq!(errors.0[0].key, "APP_ROLE", "worker needs a database");
+		let worker = load(&[("APP_ROLE", "worker"), ("DB_URL", "postgres://u:p@h/db")]).unwrap().config.role;
+		assert!(!worker.serves_api() && worker.runs_jobs());
+		assert_eq!(load(&[("APP_ROLE", "cron")]).unwrap_err().0[0].key, "APP_ROLE");
 	}
 
 	#[test]

@@ -33,6 +33,7 @@ Cargadas desde `.env` y validadas una vez al arrancar ([ADR 0015](.ai/decisions/
 | Variable | Default | Descripción |
 |---|---|---|
 | `APP_MODE` | `auto` | `auto`: usa la base de datos / caché externa si están configuradas y sigue degradado si no responden. `persistent` (producción): la base de datos es obligatoria y base, migraciones y caché externa deben responder al arrancar, o el proceso termina. `stateless`: ignora cualquier base de datos. |
+| `APP_ROLE` | `all` | Cargas de este proceso. `all`: API HTTP + tareas de fondo. `api`: API HTTP, stream SSE y guardado del uso de API keys — sin scheduler ni dispatcher de webhooks (escalar a N réplicas). `worker`: fetches programados + dispatcher de webhooks; el HTTP sirve solo `/health/*` (uno solo; requiere base de datos). |
 | `PORT` | `8181` | Puerto de escucha |
 | `ALLOWED_ORIGINS` | `*` | Orígenes CORS permitidos (orígenes completos separados por coma, p. ej. `https://example.com`; sin definir o `*` = allow-all, solo dev) |
 | `PROBLEM_TYPE_BASE_URL` | `https://api.dolaraldia.com/errors` | Prefijo del URI `type` RFC 7807 en las respuestas de error |

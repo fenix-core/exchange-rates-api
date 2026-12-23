@@ -33,6 +33,7 @@ Loaded from `.env` and validated once at startup ([ADR 0015](.ai/decisions/0015-
 | Variable | Default | Description |
 |---|---|---|
 | `APP_MODE` | `auto` | `auto`: use the database / external cache when configured, keep serving degraded if unreachable. `persistent` (production): the database is required and database, migrations and external cache must be up at startup, or the process exits. `stateless`: ignore any database. |
+| `APP_ROLE` | `all` | Workloads of this process. `all`: HTTP API + background jobs. `api`: HTTP API, SSE stream and API key usage flush — no scheduler, no webhook dispatcher (scale it to N replicas). `worker`: scheduled fetches + webhook dispatcher, HTTP serves `/health/*` only (run one; requires a database). |
 | `PORT` | `8181` | Listen port |
 | `ALLOWED_ORIGINS` | `*` | CORS allowed origins (comma-separated full origins such as `https://example.com`; unset or `*` = allow-all, dev only) |
 | `PROBLEM_TYPE_BASE_URL` | `https://api.dolaraldia.com/errors` | Prefix of the RFC 7807 `type` URI in error responses |

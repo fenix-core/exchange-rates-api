@@ -109,6 +109,8 @@ ENV \
 	SHUTDOWN_GRACE_PERIOD_S="8" \
 	# auto | persistent (production: DB + cache must be up at startup) | stateless.
 	APP_MODE="auto" \
+	# all | api (HTTP only) | worker (scheduler + webhook dispatcher, /health only).
+	APP_ROLE="all" \
 	# Internal port for Prometheus GET /metrics. Empty = metrics off. Never publish it.
 	METRICS_PORT="" \
 	# Accounts + API keys (Fase 4). JWT_SECRET >= 32 bytes; empty = /auth, /me off.

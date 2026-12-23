@@ -15,6 +15,16 @@ use crate::health;
 use crate::metrics;
 use crate::v1;
 
+/// Router of an `APP_ROLE=worker` process: the probes only, so the
+/// orchestrator health check works the same way on every role.
+pub fn build_health_router(app_state: AppState) -> Router {
+	Router::new()
+		.route("/health/live", get(health::live_handler))
+		.route("/health/ready", get(health::ready_handler))
+		.layer(middleware::from_fn(metrics::track_http))
+		.with_state(app_state)
+}
+
 pub fn build_router(app_state: AppState) -> Router {
 	// Everything under /v1 goes through the access policy (API key quotas
 	// or per-IP limit — see `auth::access`).
