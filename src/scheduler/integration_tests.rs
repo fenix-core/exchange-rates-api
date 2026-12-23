@@ -134,7 +134,7 @@ async fn invalid_cron_is_skipped_without_failing_registration(pool: PgPool) {
 #[ignore = "requires Postgres (DATABASE_URL)"]
 async fn held_lock_skips_the_tick_and_success_releases_it(pool: PgPool) {
 	let providers_id = providers_repo::find_id_by_code(&pool, BCV).await.unwrap().unwrap();
-	let lock_key = format!("lock:fetch:{providers_id}");
+	let lock_key = crate::cache::CacheKey::fetch_lock(providers_id);
 	let state = state_with(pool.clone(), vec![Arc::new(StableProvider)]);
 
 	state.cache.set_nx(&lock_key, "other-replica", Duration::from_secs(60)).await.unwrap();

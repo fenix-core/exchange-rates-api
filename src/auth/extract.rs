@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use super::{api_key, jwt, tokens, AuthConfig};
 use crate::app_state::AppState;
-use crate::cache::Cache;
+use crate::cache::{Cache, CacheKey};
 use crate::error::AppError;
 use crate::repository::{api_keys_repo, users_repo};
 
@@ -161,17 +161,13 @@ pub async fn authenticate_api_key(state: &AppState, raw_key: &str) -> Result<Api
 
 /// Drop a key from the auth cache (revocation, owner banned).
 pub async fn evict_api_key(cache: &Cache, prefix: &str) {
-	if let Err(error) = cache.del(&cache_key(prefix)).await {
+	if let Err(error) = cache.del(&CacheKey::api_key(prefix)).await {
 		warn!(prefix, %error, "Could not evict API key from cache — it expires within the TTL.");
 	}
 }
 
-fn cache_key(prefix: &str) -> String {
-	format!("auth:key:{prefix}")
-}
-
 async fn cached_context(cache: &Cache, prefix: &str) -> Option<ApiKeyContext> {
-	let raw = cache.get(&cache_key(prefix)).await.ok()??;
+	let raw = cache.get(&CacheKey::api_key(prefix)).await.ok()??;
 	serde_json::from_str(&raw).ok()
 }
 
@@ -179,7 +175,7 @@ async fn cache_context(cache: &Cache, context: &ApiKeyContext) {
 	let Ok(serialized) = serde_json::to_string(context) else {
 		return;
 	};
-	if let Err(error) = cache.set_ex(&cache_key(&context.prefix), &serialized, API_KEY_CACHE_TTL).await {
+	if let Err(error) = cache.set_ex(&CacheKey::api_key(&context.prefix), &serialized, API_KEY_CACHE_TTL).await {
 		warn!(%error, "Could not cache API key context.");
 	}
 }

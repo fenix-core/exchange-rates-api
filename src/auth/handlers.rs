@@ -278,16 +278,16 @@ async fn usage(State(state): State<AppState>, auth: UserAuth) -> Result<Json<Usa
 	let limits = users_repo::limits_for_user(pool, auth.users_id).await?.ok_or(AppError::Unauthorized)?;
 	let in_trial = limits.trial_ends_at.is_some_and(|ends_at| ends_at > now);
 	let effective = |limit: Option<i32>| if in_trial { None } else { limit.map(i64::from) };
-	let (day, month) = (quota::day_bucket(now), quota::month_bucket(now));
+	let (day, month) = (quota::day_period(now), quota::month_period(now));
 	let today = PeriodUsage {
-		used:  quota::peek(&state.cache, &quota::user_counter_key(auth.users_id, &day)).await,
+		used:  quota::peek(&state.cache, &quota::user_counter_key(auth.users_id, day)).await,
 		limit: effective(limits.daily_quota),
 	};
 	let month_usage = PeriodUsage {
-		used:  quota::peek(&state.cache, &quota::user_counter_key(auth.users_id, &month)).await,
+		used:  quota::peek(&state.cache, &quota::user_counter_key(auth.users_id, month)).await,
 		limit: effective(limits.monthly_quota),
 	};
-	let keys = api_keys_repo::usage_for_user(pool, auth.users_id, &[day, month]).await?;
+	let keys = api_keys_repo::usage_for_user(pool, auth.users_id, &[day.to_string(), month.to_string()]).await?;
 	Ok(Json(UsageResponse {
 		plan: limits.plan_code,
 		plan_name: limits.plan_name,

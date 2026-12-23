@@ -25,6 +25,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::extract::{auth_dependencies, UserAuth};
+use crate::cache::CacheKey;
 use crate::app_state::AppState;
 use crate::error::AppError;
 use crate::notifications::subscriptions::{self, CreateWebhook};
@@ -130,7 +131,7 @@ pub async fn test(State(state): State<AppState>, auth: UserAuth, Path(id): Path<
 /// user so it cannot be used to hammer a third party.
 async fn throttle_tests(state: &AppState, auth: &UserAuth) -> Result<(), AppError> {
 	let now = Utc::now().timestamp();
-	let key = format!("rl:webhook-test:{}:{}", auth.uuid, now.div_euclid(60));
+	let key = CacheKey::webhook_test_limit(auth.uuid, now.div_euclid(60));
 	match state.cache.incr_with_expire(&key, std::time::Duration::from_secs(120)).await {
 		Ok(count) if count > TESTS_PER_MINUTE => Err(AppError::TooManyRequests {
 			detail:      format!("at most {TESTS_PER_MINUTE} webhook tests per minute"),

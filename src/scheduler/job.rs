@@ -53,7 +53,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::app_state::AppState;
-use crate::cache::Cache;
+use crate::cache::{Cache, CacheKey};
 use crate::providers::{CurrencyCode, ExchangeProvider, FetchContext, ProviderError};
 use crate::providers::calendar::CalendarPolicy;
 use crate::providers::holidays::HolidayCalendar;
@@ -373,7 +373,7 @@ pub async fn run_fetch_with_retry(state: &AppState, provider_code: &str) -> Fetc
 		}
 	};
 
-	let lock_key = format!("lock:fetch:{providers_id}");
+	let lock_key = CacheKey::fetch_lock(providers_id);
 	let lock_token = Uuid::new_v4().to_string();
 	match state.cache.set_nx(&lock_key, &lock_token, state.settings.fetch_lock_ttl).await {
 		Ok(true) => {}
@@ -615,15 +615,15 @@ pub fn build_fetch_context(previous_hashes: HashMap<CurrencyCode, String>) -> Fe
 /// atomic: if our TTL expired and another run took the lock between both
 /// calls we could drop theirs. The window is tiny (TTL ≫ run time) and the
 /// worst case is one duplicate, idempotent fetch.
-async fn release_lock(cache: &Cache, lock_key: &str, lock_token: &str) {
+async fn release_lock(cache: &Cache, lock_key: &CacheKey, lock_token: &str) {
 	match cache.get(lock_key).await {
 		Ok(Some(current)) if current == lock_token => {
 			if let Err(error) = cache.del(lock_key).await {
-				warn!(lock_key, %error, "Failed to release fetch lock; it will expire on its own.");
+				warn!(%lock_key, %error, "Failed to release fetch lock; it will expire on its own.");
 			}
 		}
-		Ok(_) => debug!(lock_key, "Fetch lock no longer ours (expired or taken over)."),
-		Err(error) => warn!(lock_key, %error, "Cache error releasing fetch lock; it will expire on its own."),
+		Ok(_) => debug!(%lock_key, "Fetch lock no longer ours (expired or taken over)."),
+		Err(error) => warn!(%lock_key, %error, "Cache error releasing fetch lock; it will expire on its own."),
 	}
 }
 
