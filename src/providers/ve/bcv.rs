@@ -30,7 +30,7 @@ use tracing::{error, info, warn};
 
 use crate::importer::native_parser::{load_table, parse_sheets, NativeSpec, ParseContext};
 use crate::providers::{
-	http, BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind,
+	http, CurrencyCode, ProviderDescriptor, RateFetcher, FetchContext, ProviderError, ProviderKind,
 	ProviderMetadata, RawRate, ScheduleHint, TradeSide, ValidityWindow,
 };
 
@@ -220,8 +220,7 @@ fn build_client() -> Client {
 
 
 
-#[async_trait]
-impl ExchangeProvider for BcvProvider {
+impl ProviderDescriptor for BcvProvider {
 	fn metadata(&self) -> ProviderMetadata {
 		ProviderMetadata {
 			code: CODE.to_string(),
@@ -250,6 +249,24 @@ impl ExchangeProvider for BcvProvider {
 		}
 	}
 
+	/// Valid from 08:00 Caracas on the value date carried in `published_at`
+	/// (mirrors the seeded `value_date` rule; used when there is no DB).
+	fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow {
+		let valid_from = caracas()
+			.from_local_datetime(&value_date(published_at).and_time(VALID_FROM_TIME))
+			.earliest()
+			.map(|local| local.with_timezone(&Utc))
+			.unwrap_or(published_at);
+		ValidityWindow { valid_from, valid_until: None }
+	}
+
+	fn cache_ttl_hint(&self) -> Option<Duration> {
+		Some(CACHE_TTL)
+	}
+}
+
+#[async_trait]
+impl RateFetcher for BcvProvider {
 	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
 		info!("Fetching BCV rates from: {}", self.home_url);
 		let body = self.download(&self.home_url, ctx).await?.text().await?;
@@ -284,27 +301,6 @@ impl ExchangeProvider for BcvProvider {
 			merged.insert((rate.currency.clone(), rate.published_at), rate);
 		}
 		Ok(merged.into_values().collect())
-	}
-
-	/// Valid from 08:00 Caracas on the value date carried in `published_at`
-	/// (mirrors the seeded `value_date` rule; used when there is no DB).
-	fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow {
-		let valid_from = caracas()
-			.from_local_datetime(&value_date(published_at).and_time(VALID_FROM_TIME))
-			.earliest()
-			.map(|local| local.with_timezone(&Utc))
-			.unwrap_or(published_at);
-		ValidityWindow { valid_from, valid_until: None }
-	}
-
-	fn cache_ttl_hint(&self) -> Option<Duration> {
-		Some(CACHE_TTL)
-	}
-
-	fn parse_bulk(&self, _source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-		Err(ProviderError::InvalidBulkFormat(
-			"use the native importer (`format=native`, version `v1` = quarterly XLS)".to_string(),
-		))
 	}
 }
 

@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::{json, value::RawValue};
 
 use crate::providers::{TradeSide, 
-	http, latest_rates_unchanged, rate_source_hash, BulkSource, CurrencyCode, ExchangeProvider, FetchContext,
+	http, latest_rates_unchanged, rate_source_hash, CurrencyCode, ProviderDescriptor, RateFetcher, FetchContext,
 	ProviderError, ProviderKind, ProviderMetadata, RawRate, ScheduleHint,
 };
 
@@ -114,8 +114,7 @@ fn local_midnight(date: NaiveDate) -> DateTime<Utc> {
 		.with_timezone(&Utc)
 }
 
-#[async_trait]
-impl ExchangeProvider for BcraProvider {
+impl ProviderDescriptor for BcraProvider {
 	fn metadata(&self) -> ProviderMetadata {
 		ProviderMetadata {
 			code:          CODE.to_string(),
@@ -138,7 +137,10 @@ impl ExchangeProvider for BcraProvider {
 	fn schedule_hint(&self) -> ScheduleHint {
 		ScheduleHint { cron: "0 0 18 * * MON-FRI".to_string(), timezone: TIMEZONE.name().to_string() }
 	}
+}
 
+#[async_trait]
+impl RateFetcher for BcraProvider {
 	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
 		let today = ctx.now.with_timezone(&TIMEZONE).date_naive();
 		let since = today - ChronoDuration::days(LOOKBACK_DAYS);
@@ -160,12 +162,6 @@ impl ExchangeProvider for BcraProvider {
 			return Err(ProviderError::NoChange);
 		}
 		Ok(rates)
-	}
-
-	fn parse_bulk(&self, _source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-		Err(ProviderError::InvalidBulkFormat(
-			"use the native importer (`format=native`, version `v1` = com3500.xls)".to_string(),
-		))
 	}
 }
 

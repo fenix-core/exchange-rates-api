@@ -30,37 +30,34 @@ src/providers/
 
 ## Trait
 
+Separado por rol (segregación de interfaces): lo estático por un lado y la única operación con I/O por otro. `ExchangeProvider` es la unión de ambos, con impl blanket, así que `Arc<dyn ExchangeProvider>` sirve para todo (registry, scheduler, ruta HTTP).
+
 ```rust
-use async_trait::async_trait;
-use chrono::{DateTime, Utc};
-use rust_decimal::Decimal;
-
-#[async_trait]
-pub trait ExchangeProvider: Send + Sync {
-    /// Metadata estática (NO hace I/O).
+/// Hechos estáticos, sin I/O.
+pub trait ProviderDescriptor: Send + Sync {
     fn metadata(&self) -> ProviderMetadata;
-
-    /// Lista de monedas que este provider expone.
-    fn supported_currencies(&self) -> &[CurrencyCode];
-
-    /// Cron por defecto + timezone. Puede ser sobrescrito por DB.
+    fn supported_currencies(&self) -> Vec<CurrencyCode>;
     fn schedule_hint(&self) -> ScheduleHint;
-
-    /// Obtiene tasas de la fuente (HTTP scrape, API, etc).
-    /// El scheduler envuelve esto con retry policy y locking.
-    async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError>;
-
-    /// Parsea un archivo en bulk (CSV/TSV/PSV/TXT) específico de la fuente.
-    /// Distintos providers pueden tener formatos distintos.
-    fn parse_bulk(&self, raw: BulkSource) -> Result<Vec<RawRate>, ProviderError>;
-
-    /// Calcula la ventana de validez de una tasa publicada.
-    /// La implementación default lee `validity_rule` de DB y aplica el motor genérico.
-    fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow {
-        ValidityWindow::immediate(published_at)
-    }
+    fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow { ValidityWindow::immediate(published_at) }
+    fn allow_live_fetch(&self) -> bool { true }
+    fn trade_sides(&self) -> Vec<TradeSide> { vec![TradeSide::Mid] }
+    fn default_trade_side(&self) -> TradeSide { /* el primero de trade_sides */ }
+    fn cache_ttl_hint(&self) -> Option<Duration> { None }
+    fn route_aliases(&self) -> Vec<String> { Vec::new() }
+    fn average_currency(&self, currency: &str) -> String { currency.to_string() }
 }
+
+/// La única operación con I/O. El scheduler la envuelve con retry policy y lock.
+#[async_trait]
+pub trait RateFetcher: Send + Sync {
+    async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError>;
+}
+
+pub trait ExchangeProvider: ProviderDescriptor + RateFetcher {}
+impl<T: ProviderDescriptor + RateFetcher + ?Sized> ExchangeProvider for T {}
 ```
+
+Los archivos históricos en bulk **no** los parsea el provider: los procesa el importador nativo guiado por spec (spec 08). El antiguo `parse_bulk` / `BulkSource` se eliminó porque ninguna fuente lo implementaba.
 
 ## Tipos
 
@@ -95,11 +92,6 @@ pub struct RawRate {
     pub raw: serde_json::Value,        // payload original (HTML snippet, JSON crudo)
 }
 
-pub enum BulkSource {
-    File(PathBuf),
-    Stream(Box<dyn AsyncRead + Send + Unpin>),
-    InMemory(Vec<u8>),
-}
 
 pub struct ValidityWindow {
     pub valid_from: DateTime<Utc>,
@@ -120,8 +112,6 @@ pub enum ProviderError {
     RateLimited { retry_after_s: u64 },
     #[error("source schema changed unexpectedly")]
     SchemaChanged(String),
-    #[error("invalid bulk file format: {0}")]
-    InvalidBulkFormat(String),
 }
 ```
 
@@ -224,11 +214,6 @@ impl ExchangeProvider for BcvProvider {
             .text().await?;
         let doc = scraper::Html::parse_document(&html);
         // ... parser CSS selectors ... → Vec<RawRate>
-    }
-
-    fn parse_bulk(&self, raw: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-        // formato esperado: CSV con columnas: date,currency,rate
-        // ver spec 08-importer.md
     }
 }
 ```

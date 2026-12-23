@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::providers::{TradeSide, 
-	http, latest_rates_unchanged, rate_source_hash, BulkSource, CurrencyCode, ExchangeProvider, FetchContext,
+	http, latest_rates_unchanged, rate_source_hash, CurrencyCode, ProviderDescriptor, RateFetcher, FetchContext,
 	ProviderError, ProviderKind, ProviderMetadata, RawRate, ScheduleHint,
 };
 
@@ -122,8 +122,7 @@ fn parse_response(body: &str) -> Result<Vec<RawRate>, ProviderError> {
 	Ok(rates)
 }
 
-#[async_trait]
-impl ExchangeProvider for BanxicoProvider {
+impl ProviderDescriptor for BanxicoProvider {
 	fn metadata(&self) -> ProviderMetadata {
 		ProviderMetadata {
 			code:          CODE.to_string(),
@@ -145,7 +144,10 @@ impl ExchangeProvider for BanxicoProvider {
 	fn schedule_hint(&self) -> ScheduleHint {
 		ScheduleHint { cron: "0 30 12 * * MON-FRI".to_string(), timezone: TIMEZONE.name().to_string() }
 	}
+}
 
+#[async_trait]
+impl RateFetcher for BanxicoProvider {
 	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
 		if self.token.is_empty() {
 			return Err(ProviderError::NotConfigured(format!("{TOKEN_ENV} is empty")));
@@ -181,12 +183,6 @@ impl ExchangeProvider for BanxicoProvider {
 			return Err(ProviderError::NoChange);
 		}
 		Ok(rates)
-	}
-
-	fn parse_bulk(&self, _source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-		Err(ProviderError::InvalidBulkFormat(
-			"no native bulk format yet for Banxico — use the generic CSV importer".to_string(),
-		))
 	}
 }
 

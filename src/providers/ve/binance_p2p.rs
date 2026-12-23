@@ -30,7 +30,7 @@ use serde::Deserialize;
 use serde_json::{json, Value as JsonValue};
 
 use crate::providers::{
-	http, source_hash_key, BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError,
+	http, source_hash_key, CurrencyCode, ProviderDescriptor, RateFetcher, FetchContext, ProviderError,
 	ProviderKind, ProviderMetadata, RawRate, ScheduleHint, TradeSide,
 };
 
@@ -224,8 +224,7 @@ fn summarise(side: TradeSide, prices: Vec<Decimal>, ctx: &FetchContext, trans_am
 	})
 }
 
-#[async_trait]
-impl ExchangeProvider for BinanceP2pProvider {
+impl ProviderDescriptor for BinanceP2pProvider {
 	fn metadata(&self) -> ProviderMetadata {
 		ProviderMetadata {
 			code:          CODE.to_string(),
@@ -249,27 +248,6 @@ impl ExchangeProvider for BinanceP2pProvider {
 		ScheduleHint { cron: "0 */30 * * * *".to_string(), timezone: "America/Caracas".to_string() }
 	}
 
-	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
-		let buy = self.fetch_side(TradeSide::Buy, ctx).await?;
-		let sell = self.fetch_side(TradeSide::Sell, ctx).await?;
-
-		// Publish only the sides whose book changed.
-		let changed: Vec<RawRate> = [buy, sell]
-			.into_iter()
-			.filter(|rate| {
-				ctx.previous_hashes.get(&source_hash_key(&rate.currency, rate.trade_side)) != Some(&rate.source_hash)
-			})
-			.collect();
-		if changed.is_empty() {
-			return Err(ProviderError::NoChange);
-		}
-		Ok(changed)
-	}
-
-	fn parse_bulk(&self, _source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-		Err(ProviderError::InvalidBulkFormat("Binance P2P has no historical export".to_string()))
-	}
-
 	fn allow_live_fetch(&self) -> bool {
 		false
 	}
@@ -288,6 +266,26 @@ impl ExchangeProvider for BinanceP2pProvider {
 		} else {
 			currency.to_string()
 		}
+	}
+}
+
+#[async_trait]
+impl RateFetcher for BinanceP2pProvider {
+	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
+		let buy = self.fetch_side(TradeSide::Buy, ctx).await?;
+		let sell = self.fetch_side(TradeSide::Sell, ctx).await?;
+
+		// Publish only the sides whose book changed.
+		let changed: Vec<RawRate> = [buy, sell]
+			.into_iter()
+			.filter(|rate| {
+				ctx.previous_hashes.get(&source_hash_key(&rate.currency, rate.trade_side)) != Some(&rate.source_hash)
+			})
+			.collect();
+		if changed.is_empty() {
+			return Err(ProviderError::NoChange);
+		}
+		Ok(changed)
 	}
 }
 

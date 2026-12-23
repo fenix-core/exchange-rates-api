@@ -47,15 +47,16 @@ Cualquier dependencia/servicio nuevo se evalúa contra esta regla **antes** de a
 Toda fuente nueva (banco central, casa de cambio, exchange) implementa este trait. Detalle completo en [`specs/06-providers.md`](specs/06-providers.md).
 
 ```rust
+// Estático, sin I/O: metadata, monedas, cron, validez, lados, TTL, alias.
+pub trait ProviderDescriptor: Send + Sync { /* … */ }
+
 #[async_trait]
-pub trait ExchangeProvider: Send + Sync {
-    fn metadata(&self) -> ProviderMetadata;
-    fn supported_currencies(&self) -> &[CurrencyCode];
-    fn schedule_hint(&self) -> ScheduleHint;
+pub trait RateFetcher: Send + Sync {
     async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError>;
-    fn parse_bulk(&self, raw: BulkSource) -> Result<Vec<RawRate>, ProviderError>;
-    fn validity_window(&self, published_at: DateTime<Utc>) -> ValidityWindow;
 }
+
+/// Unión de ambos (impl blanket): lo que guarda el registry.
+pub trait ExchangeProvider: ProviderDescriptor + RateFetcher {}
 ```
 
 `ProviderRegistry` (`Arc<HashMap<String, Arc<dyn ExchangeProvider>>>`) compartido vía `AppState`. **Toda tasa monetaria usa `rust_decimal::Decimal`**, nunca `f64` — ver [`decisions/0002-decimal-precision.md`](decisions/0002-decimal-precision.md).

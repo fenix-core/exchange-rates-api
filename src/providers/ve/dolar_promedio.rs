@@ -13,15 +13,14 @@
 use async_trait::async_trait;
 
 use crate::providers::{
-	BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind, ProviderMetadata,
+	CurrencyCode, ProviderDescriptor, RateFetcher, FetchContext, ProviderError, ProviderKind, ProviderMetadata,
 	RawRate, ScheduleHint,
 };
 use crate::services::rate_service::DOLAR_PROMEDIO;
 
 pub struct DolarPromedioProvider;
 
-#[async_trait]
-impl ExchangeProvider for DolarPromedioProvider {
+impl ProviderDescriptor for DolarPromedioProvider {
 	fn metadata(&self) -> ProviderMetadata {
 		ProviderMetadata {
 			code:          DOLAR_PROMEDIO.to_string(),
@@ -45,21 +44,20 @@ impl ExchangeProvider for DolarPromedioProvider {
 		ScheduleHint { cron: String::new(), timezone: "America/Caracas".to_string() }
 	}
 
-	async fn fetch(&self, _ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
-		Err(ProviderError::NotConfigured(
-			"Dólar Promedio is computed from ve_bcv + ve_binance_p2p, not fetched".to_string(),
-		))
-	}
-
-	fn parse_bulk(&self, _source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-		Err(ProviderError::InvalidBulkFormat("aggregates are derived, not imported".to_string()))
-	}
-
 	fn allow_live_fetch(&self) -> bool {
 		false
 	}
 
 	fn route_aliases(&self) -> Vec<String> {
 		vec!["average".to_string()]
+	}
+}
+
+#[async_trait]
+impl RateFetcher for DolarPromedioProvider {
+	async fn fetch(&self, _ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
+		Err(ProviderError::NotConfigured(
+			"Dólar Promedio is computed from ve_bcv + ve_binance_p2p, not fetched".to_string(),
+		))
 	}
 }

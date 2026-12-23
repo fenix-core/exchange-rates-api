@@ -17,7 +17,7 @@ Cargar histórico masivo de tasas (años de datos) sin saturar memoria, validand
 
 ## Schema esperado del archivo
 
-Por defecto (cada provider puede sobrescribir vía `parse_bulk`):
+Por defecto (cada formato de proveedor se declara como spec nativa versionada, no en código del provider):
 
 ```
 date,currency,rate,inverted_rate

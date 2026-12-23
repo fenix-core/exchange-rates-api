@@ -14,7 +14,7 @@ use sqlx::PgPool;
 use super::job::{run_fetch_with_retry, FetchRunOutcome};
 use super::{register_provider_jobs, sync_provider_jobs, Scheduler, SchedulerConfig, SyncReport};
 use crate::providers::{
-	BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind,
+	CurrencyCode, FetchContext, ProviderDescriptor, ProviderError, ProviderKind, RateFetcher,
 	ProviderMetadata, RawRate, ScheduleHint,
 };
 use crate::repository::providers_repo;
@@ -25,8 +25,7 @@ use crate::test_support::*;
 /// real providers follow.
 struct StableProvider;
 
-#[async_trait]
-impl ExchangeProvider for StableProvider {
+impl ProviderDescriptor for StableProvider {
 	fn metadata(&self) -> ProviderMetadata {
 		ProviderMetadata {
 			code:          BCV.to_string(),
@@ -48,7 +47,10 @@ impl ExchangeProvider for StableProvider {
 	fn schedule_hint(&self) -> ScheduleHint {
 		ScheduleHint { cron: "* * * * * *".to_string(), timezone: "UTC".to_string() }
 	}
+}
 
+#[async_trait]
+impl RateFetcher for StableProvider {
 	async fn fetch(&self, ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
 		let rates = bcv_publication("36", at("2026-05-04T20:00:00Z"));
 		let unchanged = rates
@@ -59,10 +61,6 @@ impl ExchangeProvider for StableProvider {
 		} else {
 			Ok(rates)
 		}
-	}
-
-	fn parse_bulk(&self, _source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-		Err(ProviderError::InvalidBulkFormat("not supported".to_string()))
 	}
 }
 

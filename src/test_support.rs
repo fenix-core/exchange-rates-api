@@ -20,8 +20,8 @@ use tower::ServiceExt;
 
 use crate::app_state::AppState;
 use crate::cache::{Cache, InMemoryCache};
-use crate::providers::{TradeSide, 
-	BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError, ProviderKind,
+use crate::providers::{
+	CurrencyCode, ExchangeProvider, FetchContext, ProviderDescriptor, RateFetcher, TradeSide, ProviderError, ProviderKind,
 	ProviderMetadata, ProviderRegistry, RawRate, ScheduleHint,
 };
 use crate::repository::{currencies_repo, providers_repo};
@@ -44,8 +44,7 @@ impl ScriptedProvider {
 	}
 }
 
-#[async_trait]
-impl ExchangeProvider for ScriptedProvider {
+impl ProviderDescriptor for ScriptedProvider {
 	fn metadata(&self) -> ProviderMetadata {
 		ProviderMetadata {
 			code:          self.code.to_string(),
@@ -67,17 +66,16 @@ impl ExchangeProvider for ScriptedProvider {
 	fn schedule_hint(&self) -> ScheduleHint {
 		ScheduleHint { cron: "0 0 16 * * MON-FRI".to_string(), timezone: "America/Caracas".to_string() }
 	}
+}
 
+#[async_trait]
+impl RateFetcher for ScriptedProvider {
 	async fn fetch(&self, _ctx: &FetchContext) -> Result<Vec<RawRate>, ProviderError> {
 		self.responses
 			.lock()
 			.unwrap()
 			.pop_front()
 			.unwrap_or(Err(ProviderError::NotFound))
-	}
-
-	fn parse_bulk(&self, _source: BulkSource) -> Result<Vec<RawRate>, ProviderError> {
-		Err(ProviderError::InvalidBulkFormat("not supported".to_string()))
 	}
 }
 
