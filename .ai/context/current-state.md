@@ -2,13 +2,13 @@
 
 > Snapshot del estado actual del código. Útil para que la IA distinga lo planeado (en `ROADMAP.md`) de lo construido. **Mantener actualizado al final de cada fase.**
 
-Última actualización: **2026-10-03** (cierre de la Fase 1, PRs #53–#59 + ADR 0013 etapas 1 y 2).
+Última actualización: **2026-12-22** (webhooks self-service #76 y stream SSE #77, ADR 0013 etapa 3). Anterior: 2026-10-03, cierre de la Fase 1, PRs #53–#59 + ADR 0013 etapas 1 y 2.
 
 ## Resumen ejecutivo
 
 API REST en Rust + **Axum 0.8** con persistencia en **PostgreSQL 16** (sqlx), cache in-memory o Redis-compatible, **scheduler** cron por provider con retries, lock distribuido y auditoría, **importador masivo** (CSV genérico + formatos nativos declarativos de cada banco central) y **6 providers en 4 países**. La Fase 1 (API libre funcional) está al 98 %: quedan 2 tareas que dependen de recursos externos (ver al final).
 
-Fase 4 en curso: cuentas de usuario (`/auth/*`, JWT + refresh rotativo), API keys (`/me/keys`) con cuotas por plan/usuario/key sobre `/v1/*` (que sigue abierto sin key), rate limit por IP y `/me/usage`. RBAC normalizado en `/admin/*` (roles de staff con permisos; `ADMIN_API_TOKEN` como break-glass) y `/admin/users`. Faltan los flujos de email (verificación, recuperar contraseña). No hay planes, billing ni OpenAPI; el frontend web vive en `exchange-rates-web` (sin desplegar); los webhooks existen solo administrados por admin.
+Fase 4 en curso: cuentas de usuario (`/auth/*`, JWT + refresh rotativo), API keys (`/me/keys`) con cuotas por plan/usuario/key sobre `/v1/*` (que sigue abierto sin key), rate limit por IP y `/me/usage`. RBAC normalizado en `/admin/*` (roles de staff con permisos; `ADMIN_API_TOKEN` como break-glass) y `/admin/users`. Faltan los flujos de email (verificación, recuperar contraseña). No hay planes, billing ni OpenAPI; el frontend web vive en `exchange-rates-web` (sin desplegar); hay webhooks de admin y self-service (`/me/webhooks`) y un stream SSE de eventos (`/v1/events`).
 
 ## Stack (`Cargo.toml`)
 
@@ -68,9 +68,11 @@ src/
 | `GET /v1/{country}/holidays` | feriados nacionales del año (`?year=`) |
 | `GET /v1/public/widget/{country}/{provider}` | widget: JSON compacto o tarjeta HTML para `<iframe>` (`?format=html`, `?currencies=`, `theme`, `lang`); `max-age=300` + `stale-while-revalidate` |
 | `GET /v1/{country}/{provider}/{currency}/history` | `from`/`to`, `granularity` raw/daily/weekly/monthly, `skip`/`limit` + `total` |
+| `GET /v1/events` | stream SSE de `rate.published` / `rate.effective` / `provider.fetch_failed`; filtros `provider`, `country`, `currency`, `events`; replay con `Last-Event-ID` |
 | `POST /auth/register\|login\|refresh\|logout` | cuentas (requiere `JWT_SECRET` + DB); access token 15 min + refresh rotativo |
 | `GET /me`, `GET\|POST /me/keys`, `DELETE /me/keys/{id}` | perfil y API keys `xrk_{env}_{prefix}_{secret}` (la key completa se muestra una vez) |
 | `GET /me/usage` | plan, trial, uso hoy/mes vs límites, historial por key |
+| `GET\|POST /me/webhooks`, `GET\|DELETE /me/webhooks/{id}`, `GET /me/webhooks/{id}/deliveries`, `POST /me/webhooks/{id}/test` | webhooks propios (uuid, tope por usuario, protección SSRF) |
 | `GET /admin/plans`, `PUT /admin/plans/{code}`, `PUT /admin/users/{id}/limits`, `PUT /admin/api-keys/{id}/limits` | límites configurables |
 | `GET /admin/me`, `GET /admin/roles`, `GET /admin/users[/{id}]`, `PUT /admin/users/{id}/status\|role`, `GET\|PUT /admin/users/{id}/staff-roles` | administración de cuentas y RBAC |
 | `POST /admin/providers/{code}/import` | multipart; CSV/TSV/PSV/TXT o `native` (versionado); 202 + job en background |
@@ -88,7 +90,7 @@ Un job cron por provider activo con `schedule_cron` (hora local del país) y con
 
 ## Notificaciones (ADR 0013)
 
-Outbox `domain_events` (`rate.published`, `rate.effective` diferido a `valid_from`, `provider.fetch_failed`) escrito en la misma transacción que la tasa. Un despachador (cada `NOTIFICATIONS_POLL_INTERVAL_S`, seguro con varias réplicas) aplica la política de canales — global (`notification_settings`) con override por proveedor (`providers.notification_policy`) e intersección con los canales disponibles — y entrega **webhooks** firmados (HMAC spec 11, secreto derivado de `WEBHOOK_SIGNING_KEY`, reintentos hasta `dead_letter`). Administración en `/admin/notification-policy`, `/admin/providers/{code}/notification-policy` y `/admin/webhooks`. SSE, push y canales de difusión (Telegram, Discord, Slack, email): etapas siguientes.
+Outbox `domain_events` (`rate.published`, `rate.effective` diferido a `valid_from`, `provider.fetch_failed`) escrito en la misma transacción que la tasa. Un despachador (cada `NOTIFICATIONS_POLL_INTERVAL_S`, seguro con varias réplicas) aplica la política de canales — global (`notification_settings`) con override por proveedor (`providers.notification_policy`) e intersección con los canales disponibles — y entrega **webhooks** firmados (HMAC spec 11, secreto derivado de `WEBHOOK_SIGNING_KEY`, reintentos hasta `dead_letter`). Administración en `/admin/notification-policy`, `/admin/providers/{code}/notification-policy` y `/admin/webhooks`. Los usuarios gestionan sus propios webhooks en `/me/webhooks` (tope `WEBHOOKS_MAX_PER_USER`; protección SSRF al crear y al entregar, sin redirecciones). Los eventos que la política envía a `sse` quedan `streamable` y cada réplica los reparte en `GET /v1/events` leyendo el outbox cada `SSE_POLL_INTERVAL_S`, sin broker. Push y canales de difusión (Telegram, Discord, Slack, email): etapas siguientes.
 
 ## Tests y CI
 

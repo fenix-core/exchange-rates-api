@@ -6,7 +6,7 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 0 | 0 | 0 | 0% | 🔲 |
+| 8 | 5 | 3 | 63% | 🟡 En progreso |
 <!-- resumen-totales:end -->
 
 ## Alcance
@@ -24,7 +24,8 @@ Permite a clientes Pro reaccionar a movimientos del mercado sin hacer polling �
 
 ## Hitos (links a tareas canónicas)
 
-- **[Sub-tarea 8.3 — Webhooks](fase-8-adfree-plugins-obs.md#sub-tarea-83--webhooks-outgoing-a-clientes)** (Fase 8) — migrations webhooks + webhook_deliveries + alert_rules, `src/webhooks/` con firma HMAC + worker delivery, endpoints `/me/webhooks/*`, 3 tipos de eventos, alert_rules con conditions JSONB.
+- **[Sub-tarea 8.3 — Webhooks](fase-8-adfree-plugins-obs.md#sub-tarea-83--webhooks-outgoing-a-clientes)** (Fase 8, adelantada por ADR 0013) — hecho: outbox, firma HMAC, worker con dead-letter, `/admin/webhooks` y `/me/webhooks` con protección SSRF, eventos `rate.published` / `rate.effective` / `provider.fetch_failed`. Pendiente: `alert_rules` y `rate.threshold_crossed`.
+- **Stream SSE `GET /v1/events`** (ADR 0013 etapa 3, #77) — mismos eventos en vivo, con replay por `Last-Event-ID`. Ver [spec 11](../specs/11-webhooks.md#stream-sse-get-v1events).
 
 ## Specs relevantes
 

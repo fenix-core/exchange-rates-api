@@ -8,7 +8,7 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 22 | 0 | 22 | 0% | 🔲 Por iniciar |
+| 24 | 5 | 19 | 21% | 🟡 En progreso |
 <!-- resumen-totales:end -->
 
 ## Sub-tarea 8.1 — App ad-free (mobile)
@@ -28,11 +28,15 @@
 
 **Spec:** [11-webhooks](../specs/11-webhooks.md).
 
-- [ ] [P2/C2] Migration: webhooks, webhook_deliveries, alert_rules
-- [ ] [P2/C3] Create `src/webhooks/mod.rs` con firma HMAC-SHA256
-- [ ] [P2/C3] Worker delivery con backoff exponencial + dead-letter
-- [ ] [P2/C2] Endpoints `/me/webhooks` (CRUD) + `/me/webhooks/{id}/test`
-- [ ] [P2/C3] Eventos: `rate.updated`, `rate.threshold_crossed`, `provider.fetch_failed`
+> Adelantada por ADR 0013 (etapa 2, 2026-10-03; self-service #76, 2026-12-20). El código vive en `src/notifications/` en vez de `src/webhooks/`.
+
+- [x] [P2/C2] Migration: `webhook_subscriptions` + `webhook_deliveries` (+ dueño `users_id`) — 2026-10-03 (dueño: 2026-12-20)
+- [ ] [P2/C2] Migration: `alert_rules`
+- [x] [P2/C3] Firma HMAC-SHA256 (`src/notifications/webhook.rs`, secreto derivado de `WEBHOOK_SIGNING_KEY`) — 2026-10-03
+- [x] [P2/C3] Worker delivery con backoff + dead-letter (`src/notifications/dispatcher.rs`) — 2026-10-03
+- [x] [P2/C2] Endpoints `/me/webhooks` (crear, listar, ver, desactivar, entregas) + `/me/webhooks/{id}/test`, con protección SSRF — 2026-12-20
+- [x] [P2/C3] Eventos `rate.published`, `rate.effective` (reemplazan a `rate.updated`) y `provider.fetch_failed` — 2026-10-03
+- [ ] [P2/C3] Evento `rate.threshold_crossed`
 - [ ] [P2/C3] Alert rules con condiciones JSONB (`abs_change_pct`, `cross_above`, etc.)
 
 ## Sub-tarea 8.4 — Observability + hardening

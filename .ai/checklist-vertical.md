@@ -35,7 +35,7 @@ todos ────────────────────────�
 | 3 | Auth + Quotas | [`vertical-3-auth-y-quotas`](checklists/vertical-3-auth-y-quotas.md) | 4 | 0 | 0 | 0 | 0% | 🔲 Por iniciar |
 | 4 | Billing + Suscripciones | [`vertical-4-billing-y-suscripciones`](checklists/vertical-4-billing-y-suscripciones.md) | 5, 6 | 0 | 0 | 0 | 0% | 🔲 |
 | 5 | Plugins + Distribuciones | [`vertical-5-plugins-y-distribuciones`](checklists/vertical-5-plugins-y-distribuciones.md) | 7, 8 | 0 | 0 | 0 | 0% | 🔲 |
-| 6 | Webhooks + Alertas | [`vertical-6-webhooks-y-alertas`](checklists/vertical-6-webhooks-y-alertas.md) | 8 | 0 | 0 | 0 | 0% | 🔲 |
+| 6 | Webhooks + Alertas | [`vertical-6-webhooks-y-alertas`](checklists/vertical-6-webhooks-y-alertas.md) | 8 | 8 | 5 | 3 | 63% | 🟡 En progreso |
 | 7 | Clientes Web + Mobile | [`vertical-7-clientes-web-mobile`](checklists/vertical-7-clientes-web-mobile.md) | 2, 3, 8 | 0 | 0 | 0 | 0% | 🔲 |
 | 8 | Observabilidad + Ops | [`vertical-8-observabilidad-y-ops`](checklists/vertical-8-observabilidad-y-ops.md) | 8 + transversal | 0 | 0 | 0 | 0% | 🟡 Parcial |
 
