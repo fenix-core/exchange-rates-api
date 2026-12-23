@@ -393,20 +393,22 @@ pub async fn load_rates(
 }
 
 async fn cache_read(cache: &Cache, cache_key: &str) -> Option<RatesListResponse> {
-	match cache.get(cache_key).await {
+	let (result, response) = match cache.get(cache_key).await {
 		Ok(Some(payload)) => match serde_json::from_str::<RatesListResponse>(&payload) {
-			Ok(response) => Some(response),
+			Ok(response) => ("hit", Some(response)),
 			Err(error) => {
 				warn!(cache_key, %error, "Cached payload failed to parse; ignoring.");
-				None
+				("error", None)
 			}
 		},
-		Ok(None) => None,
+		Ok(None) => ("miss", None),
 		Err(error) => {
 			warn!(cache_key, %error, "Cache GET failed.");
-			None
+			("error", None)
 		}
-	}
+	};
+	metrics::counter!(crate::metrics::CACHE_LOOKUPS, "result" => result).increment(1);
+	response
 }
 
 /// Best-effort: the cache is an optimisation, never a dependency.

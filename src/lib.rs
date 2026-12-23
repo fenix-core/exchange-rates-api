@@ -15,6 +15,7 @@ pub mod db;
 pub mod error;
 pub mod health;
 pub mod importer;
+pub mod metrics;
 pub mod models;
 pub mod notifications;
 pub mod providers;

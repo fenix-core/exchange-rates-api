@@ -45,6 +45,18 @@ pub struct TickReport {
 	pub dead_lettered:      usize,
 }
 
+fn record_metrics(report: &TickReport) {
+	use crate::metrics::{EVENTS_DISPATCHED, WEBHOOK_DELIVERIES};
+	metrics::counter!(EVENTS_DISPATCHED).increment(report.events_dispatched as u64);
+	for (result, count) in
+		[("delivered", report.delivered), ("retrying", report.retrying), ("dead_lettered", report.dead_lettered)]
+	{
+		if count > 0 {
+			metrics::counter!(WEBHOOK_DELIVERIES, "result" => result).increment(count as u64);
+		}
+	}
+}
+
 /// Run one full tick (fan-out + deliveries).
 pub async fn tick(pool: &PgPool, config: &NotificationsConfig, clients: &Clients) -> Result<TickReport, sqlx::Error> {
 	let mut report = TickReport::default();
@@ -73,7 +85,10 @@ pub async fn run(pool: PgPool, config: NotificationsConfig, shutdown: Cancellati
 			_ = ticker.tick() => {}
 		}
 		match tick(&pool, &config, &clients).await {
-			Ok(report) if report != TickReport::default() => info!(?report, "Notifications dispatched."),
+			Ok(report) if report != TickReport::default() => {
+				record_metrics(&report);
+				info!(?report, "Notifications dispatched.");
+			}
 			Ok(_) => {}
 			Err(error) => warn!(%error, "Notification dispatcher tick failed; retrying next tick."),
 		}
