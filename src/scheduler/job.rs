@@ -47,7 +47,6 @@ use serde_json::Value as JsonValue;
 use tracing::{debug, error, info, warn};
 
 use std::collections::HashMap;
-use std::env;
 use std::sync::Arc;
 
 use sqlx::PgPool;
@@ -74,7 +73,7 @@ const DEFAULT_FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 /// Default TTL of the per-provider fetch lock. Overridable through
 /// `SCHEDULER_LOCK_TTL_S`. The TTL is a safety net for crashed holders —
 /// a healthy run releases the lock explicitly when it finishes.
-const DEFAULT_LOCK_TTL: Duration = Duration::from_secs(300);
+pub(super) const DEFAULT_LOCK_TTL: Duration = Duration::from_secs(300);
 
 /// How the wait between attempts grows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -376,7 +375,7 @@ pub async fn run_fetch_with_retry(state: &AppState, provider_code: &str) -> Fetc
 
 	let lock_key = format!("lock:fetch:{providers_id}");
 	let lock_token = Uuid::new_v4().to_string();
-	match state.cache.set_nx(&lock_key, &lock_token, lock_ttl()).await {
+	match state.cache.set_nx(&lock_key, &lock_token, state.settings.fetch_lock_ttl).await {
 		Ok(true) => {}
 		Ok(false) => {
 			info!(provider = provider_code, "Fetch lock held by another run — skipping this tick.");
@@ -610,17 +609,6 @@ pub fn build_fetch_context(previous_hashes: HashMap<CurrencyCode, String>) -> Fe
 		user_agent:       DEFAULT_USER_AGENT.to_string(),
 		include_history:  false,
 	}
-}
-
-/// Lock TTL from `SCHEDULER_LOCK_TTL_S` (positive integer seconds), falling
-/// back to [`DEFAULT_LOCK_TTL`].
-fn lock_ttl() -> Duration {
-	env::var("SCHEDULER_LOCK_TTL_S")
-		.ok()
-		.and_then(|value| value.parse::<u64>().ok())
-		.filter(|secs| *secs > 0)
-		.map(Duration::from_secs)
-		.unwrap_or(DEFAULT_LOCK_TTL)
 }
 
 /// Release the fetch lock only when we still own it. GET + DEL is not

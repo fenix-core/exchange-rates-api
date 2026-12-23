@@ -31,6 +31,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
+use crate::config::Reader;
+
 pub const EVENT_RATE_PUBLISHED: &str = "rate.published";
 pub const EVENT_RATE_EFFECTIVE: &str = "rate.effective";
 pub const EVENT_FETCH_FAILED: &str = "provider.fetch_failed";
@@ -106,54 +108,24 @@ impl Default for NotificationsConfig {
 }
 
 impl NotificationsConfig {
-	/// `WEBHOOK_SIGNING_KEY` (≥ 32 chars), `WEBHOOK_ALLOW_HTTP` (Y/N),
-	/// `WEBHOOK_ALLOW_PRIVATE_TARGETS` (Y/N), `WEBHOOKS_MAX_PER_USER`,
-	/// `NOTIFICATIONS_POLL_INTERVAL_S`, `WEBHOOK_TIMEOUT_S`, `SSE_ENABLED`
-	/// (Y/N, default Y).
-	pub fn from_env() -> Self {
+	/// `WEBHOOK_SIGNING_KEY[_FILE]` (≥ 32 chars; unset = webhooks off),
+	/// `WEBHOOK_ALLOW_HTTP`, `WEBHOOK_ALLOW_PRIVATE_TARGETS`,
+	/// `WEBHOOKS_MAX_PER_USER`, `NOTIFICATIONS_POLL_INTERVAL_S`,
+	/// `WEBHOOK_TIMEOUT_S`, `SSE_ENABLED` (default on).
+	pub fn read(reader: &mut Reader) -> Self {
 		let defaults = Self::default();
-		let signing_key = std::env::var("WEBHOOK_SIGNING_KEY")
-			.ok()
-			.map(|key| key.trim().to_string())
-			.filter(|key| {
-				if !key.is_empty() && key.len() < MIN_SIGNING_KEY_LEN {
-					tracing::warn!("`WEBHOOK_SIGNING_KEY` shorter than {MIN_SIGNING_KEY_LEN} chars — webhooks disabled.");
-				}
-				key.len() >= MIN_SIGNING_KEY_LEN
-			})
-			.map(Arc::from);
-		let flag = |name: &str| {
-			std::env::var(name)
-				.map(|value| matches!(value.trim().to_ascii_uppercase().as_str(), "Y" | "YES" | "TRUE" | "T" | "1"))
-				.unwrap_or(false)
-		};
-		let allow_http = flag("WEBHOOK_ALLOW_HTTP");
-		let sse_enabled = std::env::var("SSE_ENABLED").map_or(true, |value| value.trim().is_empty() || flag("SSE_ENABLED"));
-		let allow_private_targets = flag("WEBHOOK_ALLOW_PRIVATE_TARGETS");
+		let allow_private_targets = reader.flag("WEBHOOK_ALLOW_PRIVATE_TARGETS", false);
 		if allow_private_targets {
-			tracing::warn!("`WEBHOOK_ALLOW_PRIVATE_TARGETS` is on — user webhooks may reach internal hosts (dev only).");
+			reader.warn("`WEBHOOK_ALLOW_PRIVATE_TARGETS` is on — user webhooks may reach internal hosts (dev only).");
 		}
-		let max_per_user = std::env::var("WEBHOOKS_MAX_PER_USER")
-			.ok()
-			.and_then(|value| value.trim().parse::<i64>().ok())
-			.filter(|max| *max > 0)
-			.unwrap_or(defaults.max_per_user);
-		let seconds = |name: &str, default: Duration| {
-			std::env::var(name)
-				.ok()
-				.and_then(|value| value.parse::<u64>().ok())
-				.filter(|secs| *secs > 0)
-				.map(Duration::from_secs)
-				.unwrap_or(default)
-		};
 		Self {
-			signing_key,
-			allow_http,
-			poll_interval: seconds("NOTIFICATIONS_POLL_INTERVAL_S", defaults.poll_interval),
-			http_timeout: seconds("WEBHOOK_TIMEOUT_S", defaults.http_timeout),
+			signing_key: reader.secret_min_len("WEBHOOK_SIGNING_KEY", MIN_SIGNING_KEY_LEN).map(Arc::from),
+			allow_http: reader.flag("WEBHOOK_ALLOW_HTTP", false),
+			poll_interval: reader.seconds("NOTIFICATIONS_POLL_INTERVAL_S", defaults.poll_interval),
+			http_timeout: reader.seconds("WEBHOOK_TIMEOUT_S", defaults.http_timeout),
 			allow_private_targets,
-			max_per_user,
-			sse_enabled,
+			max_per_user: reader.positive("WEBHOOKS_MAX_PER_USER", defaults.max_per_user),
+			sse_enabled: reader.flag("SSE_ENABLED", true),
 		}
 	}
 

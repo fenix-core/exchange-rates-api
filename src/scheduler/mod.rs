@@ -20,7 +20,6 @@ pub mod job;
 #[cfg(test)]
 mod integration_tests;
 
-use std::env;
 use std::time::Duration;
 
 use std::collections::{HashMap, HashSet};
@@ -34,21 +33,23 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::app_state::AppState;
+use crate::config::Reader;
 use crate::repository::providers_repo::{self, ScheduledProvider};
 
 const DEFAULT_RELOAD_INTERVAL_SECS: u64 = 300;
 
-/// Tunables read once at startup from the process environment. Changes
-/// after boot require a full restart — the scheduler does not poll for
-/// config drift.
+/// Tunables read once at startup.
 #[derive(Debug, Clone)]
 pub struct SchedulerConfig {
-	/// When `false` the scheduler is not initialised at all — useful for
-	/// local dev and CI where scraping upstream providers is undesirable.
+	/// `SCHEDULER_ENABLED` (default on). Off = the executor is not started
+	/// at all — dev and CI stacks that must not scrape upstream providers.
 	pub enabled:         bool,
-	/// How often the reload loop re-syncs jobs with the `providers` table
-	/// (added / disabled / cron updated).
+	/// `SCHEDULER_RELOAD_INTERVAL_S`: how often the reload loop re-syncs
+	/// jobs with the `providers` table (added / disabled / cron updated).
 	pub reload_interval: Duration,
+	/// `SCHEDULER_LOCK_TTL_S`: TTL of the per-provider fetch lock
+	/// `lock:fetch:{providers_id}` (one replica fetches per tick).
+	pub lock_ttl:        Duration,
 }
 
 impl Default for SchedulerConfig {
@@ -56,42 +57,19 @@ impl Default for SchedulerConfig {
 		Self {
 			enabled:         true,
 			reload_interval: Duration::from_secs(DEFAULT_RELOAD_INTERVAL_SECS),
+			lock_ttl:        job::DEFAULT_LOCK_TTL,
 		}
 	}
 }
 
 impl SchedulerConfig {
-	/// Read configuration from the standard env vars:
-	///   * `SCHEDULER_ENABLED` — truthy / falsy flag (`Y` / `YES` / `TRUE`
-	///     / `T` / `1` case-insensitive → true; anything else → false).
-	///     Default `true`.
-	///   * `SCHEDULER_RELOAD_INTERVAL_S` — positive integer seconds;
-	///     default [`DEFAULT_RELOAD_INTERVAL_SECS`].
-	pub fn from_env() -> Self {
-		Self::from_values(
-			env::var("SCHEDULER_ENABLED").ok().as_deref(),
-			env::var("SCHEDULER_RELOAD_INTERVAL_S").ok().as_deref(),
-		)
-	}
-
-	/// Pure parser exposed for tests so they don't have to mutate process
-	/// env (which races with concurrent test threads).
-	pub fn from_values(enabled: Option<&str>, reload_interval_s: Option<&str>) -> Self {
-		let enabled = match enabled {
-			Some(value) if !value.is_empty() => matches!(
-				value.to_ascii_uppercase().as_str(),
-				"Y" | "YES" | "TRUE" | "T" | "1"
-			),
-			_ => true,
-		};
-
-		let reload_interval = reload_interval_s
-			.and_then(|value| value.parse::<u64>().ok())
-			.filter(|secs| *secs > 0)
-			.map(Duration::from_secs)
-			.unwrap_or_else(|| Duration::from_secs(DEFAULT_RELOAD_INTERVAL_SECS));
-
-		Self { enabled, reload_interval }
+	pub fn read(reader: &mut Reader) -> Self {
+		let defaults = Self::default();
+		Self {
+			enabled:         reader.flag("SCHEDULER_ENABLED", defaults.enabled),
+			reload_interval: reader.seconds("SCHEDULER_RELOAD_INTERVAL_S", defaults.reload_interval),
+			lock_ttl:        reader.seconds("SCHEDULER_LOCK_TTL_S", defaults.lock_ttl),
+		}
 	}
 }
 
@@ -176,13 +154,11 @@ impl Scheduler {
 	}
 }
 
-/// Bootstrap the scheduler from the process environment. Returns `None`
+/// Bootstrap the scheduler. Returns `None`
 /// when the scheduler is disabled by config or when the underlying runtime
 /// fails to come up — in either case the binary keeps running without
 /// scheduled jobs, matching how the cache and DB degrade gracefully.
-pub async fn build_scheduler() -> Option<Scheduler> {
-	let config = SchedulerConfig::from_env();
-
+pub async fn build_scheduler(config: SchedulerConfig) -> Option<Scheduler> {
 	if !config.enabled {
 		info!("Scheduler disabled (`SCHEDULER_ENABLED` not truthy) — no scheduled jobs will run.");
 		return None;
@@ -354,59 +330,45 @@ fn build_provider_job(provider: &ScheduledProvider, state: AppState) -> Result<J
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::config::MapSource;
+
+	fn read(pairs: &[(&str, &str)]) -> Result<SchedulerConfig, crate::config::ConfigErrors> {
+		let source = MapSource::new(pairs);
+		let mut reader = Reader::new(&source);
+		let config = SchedulerConfig::read(&mut reader);
+		reader.finish().map(|_| config)
+	}
 
 	#[test]
 	fn config_defaults_when_nothing_set() {
-		let config = SchedulerConfig::from_values(None, None);
+		let config = read(&[]).unwrap();
 		assert!(config.enabled, "enabled must default to true");
-		assert_eq!(
-			config.reload_interval,
-			Duration::from_secs(DEFAULT_RELOAD_INTERVAL_SECS)
-		);
+		assert_eq!(config.reload_interval, Duration::from_secs(DEFAULT_RELOAD_INTERVAL_SECS));
+		assert_eq!(config.lock_ttl, job::DEFAULT_LOCK_TTL);
 	}
 
 	#[test]
-	fn config_disabled_with_falsy_strings() {
-		for falsy in &["N", "no", "FALSE", "0", "anything"] {
-			let config = SchedulerConfig::from_values(Some(falsy), None);
-			assert!(
-				!config.enabled,
-				"expected `{}` to parse as enabled=false",
-				falsy
-			);
-		}
-	}
-
-	#[test]
-	fn config_enabled_with_truthy_strings_case_insensitive() {
-		for truthy in &["Y", "y", "YES", "yes", "TRUE", "true", "T", "t", "1"] {
-			let config = SchedulerConfig::from_values(Some(truthy), None);
-			assert!(
-				config.enabled,
-				"expected `{}` to parse as enabled=true",
-				truthy
-			);
-		}
-	}
-
-	#[test]
-	fn reload_interval_parses_positive_integer() {
-		let config = SchedulerConfig::from_values(None, Some("120"));
+	fn config_reads_every_setting() {
+		let config =
+			read(&[("SCHEDULER_ENABLED", "n"), ("SCHEDULER_RELOAD_INTERVAL_S", "120"), ("SCHEDULER_LOCK_TTL_S", "60")])
+				.unwrap();
+		assert!(!config.enabled);
 		assert_eq!(config.reload_interval, Duration::from_secs(120));
+		assert_eq!(config.lock_ttl, Duration::from_secs(60));
 	}
 
 	#[test]
-	fn reload_interval_falls_back_on_invalid_or_non_positive() {
-		// `0` rejected — a zero-interval reload loop would busy-spin.
-		// Non-numeric / fractional / empty all fall back to the default.
-		for invalid in &["", "0", "-5", "abc", "12.5"] {
-			let config = SchedulerConfig::from_values(None, Some(invalid));
-			assert_eq!(
-				config.reload_interval,
-				Duration::from_secs(DEFAULT_RELOAD_INTERVAL_SECS),
-				"expected `{}` to fall back to the default",
-				invalid
-			);
+	fn invalid_values_are_errors() {
+		// `0` would make the reload loop busy-spin; `anything` used to mean "off".
+		for (key, value) in [
+			("SCHEDULER_RELOAD_INTERVAL_S", "0"),
+			("SCHEDULER_RELOAD_INTERVAL_S", "-5"),
+			("SCHEDULER_RELOAD_INTERVAL_S", "12.5"),
+			("SCHEDULER_LOCK_TTL_S", "abc"),
+			("SCHEDULER_ENABLED", "anything"),
+		] {
+			let errors = read(&[(key, value)]).unwrap_err();
+			assert_eq!(errors.0[0].key, key, "`{value}`");
 		}
 	}
 }

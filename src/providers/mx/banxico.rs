@@ -11,7 +11,7 @@
 //
 // `dato` is `"N/E"` on days without a determination; those are skipped.
 // The provider is only registered when `BANXICO_TOKEN` is set (see
-// `BanxicoProvider::from_env`), so a deployment without a token simply
+// `ProvidersConfig::banxico_token`), so a deployment without a token simply
 // does not schedule it.
 
 use std::time::Duration;
@@ -47,12 +47,6 @@ pub struct BanxicoProvider {
 impl BanxicoProvider {
 	pub fn new(token: impl Into<String>) -> Self {
 		Self::with_endpoint(BASE_ENDPOINT, token)
-	}
-
-	/// `Some` when `BANXICO_TOKEN` is set and non-empty.
-	pub fn from_env() -> Option<Self> {
-		let token = std::env::var(TOKEN_ENV).ok()?.trim().to_string();
-		(!token.is_empty()).then(|| Self::new(token))
 	}
 
 	/// Point at another server (tests). `base_endpoint` is the `…/series` prefix.
@@ -260,7 +254,7 @@ mod tests {
 	/// `BANXICO_TOKEN`.
 	#[tokio::test]
 	async fn live_fetch() {
-		let (Ok("1"), Some(provider)) = (std::env::var("LIVE_PROVIDER_TESTS").as_deref(), BanxicoProvider::from_env()) else {
+		let (Ok("1"), Some(provider)) = (std::env::var("LIVE_PROVIDER_TESTS").as_deref(), std::env::var(TOKEN_ENV).ok().filter(|token| !token.trim().is_empty()).map(BanxicoProvider::new)) else {
 			return;
 		};
 		let rates = provider.fetch(&FetchContext::new(Duration::from_secs(20), "test")).await.unwrap();

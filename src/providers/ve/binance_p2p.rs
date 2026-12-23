@@ -28,7 +28,6 @@ use reqwest::Client;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::{json, Value as JsonValue};
-use tracing::warn;
 
 use crate::providers::{
 	http, source_hash_key, BulkSource, CurrencyCode, ExchangeProvider, FetchContext, ProviderError,
@@ -43,12 +42,11 @@ const FIAT: &str = "VES";
 const ROWS: usize = 20;
 const SUCCESS_CODE: &str = "000000";
 const TIMEOUT: Duration = Duration::from_secs(15);
-const TRANS_AMOUNT_ENV: &str = "BINANCE_P2P_TRANS_AMOUNT";
 /// Reference trade size in VES. Filters out ads a regular user cannot take.
 /// Spec 15 proposed `"100"`, but on 2026-10-02 that returned zero ads on
 /// both sides (100 VES ≈ USD 0.10, below every ad's minimum); 10 000 VES
 /// (≈ USD 10) returns a full page. VES devalues, so it is configurable.
-const DEFAULT_TRANS_AMOUNT: &str = "10000";
+pub const DEFAULT_TRANS_AMOUNT: &str = "10000";
 /// Poll cadence — also the cache TTL of served rates.
 const POLL_INTERVAL: Duration = Duration::from_secs(30 * 60);
 
@@ -60,10 +58,15 @@ pub struct BinanceP2pProvider {
 
 impl BinanceP2pProvider {
 	pub fn new() -> Self {
-		Self::with_endpoint(ENDPOINT, trans_amount_from_env())
+		Self::with_trans_amount(DEFAULT_TRANS_AMOUNT)
 	}
 
 	/// Point at another server (tests).
+	/// Reference trade size in VES (`BINANCE_P2P_TRANS_AMOUNT`).
+	pub fn with_trans_amount(trans_amount: impl Into<String>) -> Self {
+		Self::with_endpoint(ENDPOINT, trans_amount)
+	}
+
 	pub fn with_endpoint(endpoint: impl Into<String>, trans_amount: impl Into<String>) -> Self {
 		Self { client: http::build_client(TIMEOUT), endpoint: endpoint.into(), trans_amount: trans_amount.into() }
 	}
@@ -87,18 +90,6 @@ impl BinanceP2pProvider {
 impl Default for BinanceP2pProvider {
 	fn default() -> Self {
 		Self::new()
-	}
-}
-
-/// `BINANCE_P2P_TRANS_AMOUNT` when it is a positive number, else the default.
-fn trans_amount_from_env() -> String {
-	match std::env::var(TRANS_AMOUNT_ENV) {
-		Ok(value) if value.trim().parse::<Decimal>().is_ok_and(|amount| amount > Decimal::ZERO) => value.trim().to_string(),
-		Ok(value) if !value.trim().is_empty() => {
-			warn!(value, "Invalid `{}` — using {}.", TRANS_AMOUNT_ENV, DEFAULT_TRANS_AMOUNT);
-			DEFAULT_TRANS_AMOUNT.to_string()
-		}
-		_ => DEFAULT_TRANS_AMOUNT.to_string(),
 	}
 }
 

@@ -28,12 +28,14 @@ Branch Protection on GitHub is paid-only on private repos (incompatible with [AD
 
 ## Environment variables
 
-Loaded from `.env`. Minimum required to run locally:
+Loaded from `.env` and validated once at startup ([ADR 0015](.ai/decisions/0015-typed-validated-config.md)): unset or empty → the default below; set but invalid (bad number, boolean, enum, origin, too-short secret) → the process exits listing **every** offending variable. Booleans accept `Y/N`, `YES/NO`, `TRUE/FALSE`, `T/F`, `1/0`, `ON/OFF`. Secrets (`DB_URL`, `CACHE_URL`, `*_PASSWORD`, `JWT_SECRET`, `ADMIN_API_TOKEN`, `WEBHOOK_SIGNING_KEY`, `BANXICO_TOKEN`) also accept `*_FILE` (docker secret path), which wins over the plain value. Minimum required to run locally:
 
 | Variable | Default | Description |
 |---|---|---|
+| `APP_MODE` | `auto` | `auto`: use the database / external cache when configured, keep serving degraded if unreachable. `persistent` (production): the database is required and database, migrations and external cache must be up at startup, or the process exits. `stateless`: ignore any database. |
 | `PORT` | `8181` | Listen port |
-| `ALLOWED_ORIGINS` | `*` | CORS allowed origins (comma-separated; `*` = allow-all, dev only) |
+| `ALLOWED_ORIGINS` | `*` | CORS allowed origins (comma-separated full origins such as `https://example.com`; unset or `*` = allow-all, dev only) |
+| `PROBLEM_TYPE_BASE_URL` | `https://api.dolaraldia.com/errors` | Prefix of the RFC 7807 `type` URI in error responses |
 | `RUST_LOG` | `info` | tracing log level filter |
 | `TZ` | `America/Caracas` | Server timezone |
 | `DB_URL` | *(empty)* | Full DSN. Takes priority over the discrete `DB_*` parts. |

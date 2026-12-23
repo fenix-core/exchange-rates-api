@@ -1,119 +1,144 @@
-use std::{env, fs};
+// src/db/url.rs
+//
+// Database settings: connection URLs (runtime CRUD role and migration
+// role), pool sizing and startup migrations.
 
-use tracing::warn;
+use std::time::Duration;
+
+use crate::config::Reader;
 
 const DEFAULT_DB_TYPE: &str = "postgres";
+const DEFAULT_MAX_CONNECTIONS: u32 = 10;
+const DEFAULT_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Resolve the runtime CRUD database URL (used by handlers/repositories).
-///
-/// Priority:
-///   1. `DB_URL` env var if set and non-empty.
-///   2. Compose `{DB_TYPE}://{DB_USER}[:{DB_PASSWORD}]@{DB_HOST}[:{DB_PORT}]/{DB_NAME}`
-///      from discrete env vars. `DB_TYPE` defaults to `"postgres"`; `DB_PORT`
-///      and `DB_PASSWORD` are optional; `DB_HOST`, `DB_NAME` and `DB_USER` are required.
-///      The password is resolved via [`resolve_secret`] — `DB_PASSWORD_FILE`
-///      (docker secret path) takes precedence over `DB_PASSWORD`.
-///
-/// Returns `None` if neither `DB_URL` is set nor the required `DB_*` fields
-/// are present, so callers can decide whether to run without persistence.
-///
-/// Special characters in `DB_USER` / `DB_PASSWORD` are NOT percent-encoded — if
-/// the password contains `:`, `@`, `/`, `?`, `#`, or whitespace, set `DB_URL`
-/// directly with a properly encoded value.
-pub fn resolve_database_url() -> Option<String> {
-	if let Ok(database_url) = env::var("DB_URL") {
-		if !database_url.is_empty() {
-			return Some(database_url);
-		}
-	}
-
-	let user = non_empty_env("DB_USER")?;
-	let password = resolve_secret("DB_PASSWORD");
-	compose_url(&user, password.as_deref())
+#[derive(Clone)]
+pub struct DatabaseConfig {
+	/// Runtime CRUD URL (`exchange_rates_app` role). `None` = not configured.
+	pub url:             Option<String>,
+	/// DDL URL for migrations (`exchange_rates_migration` role); falls back
+	/// to [`Self::url`] (single-role mode for dev / tests).
+	pub migration_url:   Option<String>,
+	/// `DB_MIGRATE` (default on): apply migrations when `serve` starts.
+	pub run_migrations:  bool,
+	pub max_connections: u32,
+	pub acquire_timeout: Duration,
 }
 
-/// Resolve the URL used for DDL operations (migrations).
-///
-/// Priority:
-///   1. `DB_MIGRATE_URL` env var if set and non-empty.
-///   2. Compose from `DB_TYPE`/`DB_HOST`/`DB_PORT`/`DB_NAME` + `DB_MIGRATE_USER`/`DB_MIGRATE_PASSWORD`.
-///      The password is resolved via [`resolve_secret`] — `DB_MIGRATE_PASSWORD_FILE`
-///      (docker secret path) takes precedence over `DB_MIGRATE_PASSWORD`.
-///   3. Fallback: [`resolve_database_url`] (single-role mode for dev / tests where
-///      no separate `exchange_rates_migration` role exists).
-pub fn resolve_migration_url() -> Option<String> {
-	if let Ok(migration_url) = env::var("DB_MIGRATE_URL") {
-		if !migration_url.is_empty() {
-			return Some(migration_url);
+impl DatabaseConfig {
+	/// URLs:
+	///   1. `DB_URL` / `DB_MIGRATE_URL` when set.
+	///   2. Otherwise `{DB_TYPE}://{user}[:{password}]@{DB_HOST}[:{DB_PORT}]/{DB_NAME}`
+	///      with `DB_USER` + `DB_PASSWORD[_FILE]` (runtime) or
+	///      `DB_MIGRATE_USER` + `DB_MIGRATE_PASSWORD[_FILE]` (migrations).
+	///      `DB_HOST`, `DB_NAME` and the user are required to compose.
+	///
+	/// Credentials are NOT percent-encoded: a password containing `:`, `@`,
+	/// `/`, `?`, `#` or whitespace needs a hand-encoded `DB_URL`.
+	pub fn read(reader: &mut Reader) -> Self {
+		let url = reader.secret("DB_URL").or_else(|| {
+			let user = reader.string("DB_USER")?;
+			let password = reader.secret("DB_PASSWORD");
+			compose_url(reader, &user, password.as_deref())
+		});
+		let migration_url = reader
+			.secret("DB_MIGRATE_URL")
+			.or_else(|| {
+				let user = reader.string("DB_MIGRATE_USER")?;
+				let password = reader.secret("DB_MIGRATE_PASSWORD");
+				compose_url(reader, &user, password.as_deref())
+			})
+			.or_else(|| url.clone());
+		Self {
+			url,
+			migration_url,
+			run_migrations: reader.flag("DB_MIGRATE", true),
+			max_connections: reader.positive("DB_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS),
+			acquire_timeout: reader.seconds("DB_ACQUIRE_TIMEOUT_SECS", DEFAULT_ACQUIRE_TIMEOUT),
 		}
-	}
-
-	match non_empty_env("DB_MIGRATE_USER") {
-		Some(user) => {
-			let password = resolve_secret("DB_MIGRATE_PASSWORD");
-			compose_url(&user, password.as_deref())
-		}
-		None => resolve_database_url(),
 	}
 }
 
-/// Shared composer used by both runtime (`DB_USER`) and migrations
-/// (`DB_MIGRATE_USER`). Reads `DB_TYPE`/`DB_HOST`/`DB_PORT`/`DB_NAME` once.
-/// Returns `None` if `DB_HOST` or `DB_NAME` is missing.
-fn compose_url(user: &str, password: Option<&str>) -> Option<String> {
-	let db_type = env::var("DB_TYPE")
-		.ok()
-		.filter(|value| !value.is_empty())
-		.unwrap_or_else(|| DEFAULT_DB_TYPE.to_string());
-
-	let host = non_empty_env("DB_HOST")?;
-	let name = non_empty_env("DB_NAME")?;
-	let port = non_empty_env("DB_PORT");
-
+/// Shared composer for both roles. `None` if `DB_HOST` or `DB_NAME` is missing.
+fn compose_url(reader: &Reader, user: &str, password: Option<&str>) -> Option<String> {
+	let db_type = reader.string("DB_TYPE").unwrap_or_else(|| DEFAULT_DB_TYPE.to_string());
+	let host = reader.string("DB_HOST")?;
+	let name = reader.string("DB_NAME")?;
 	let authority = match password {
-		Some(password_value) => format!("{}:{}", user, password_value),
+		Some(password) => format!("{user}:{password}"),
 		None => user.to_string(),
 	};
-
-	let host_port = match port {
-		Some(port_value) => format!("{}:{}", host, port_value),
+	let host_port = match reader.string("DB_PORT") {
+		Some(port) => format!("{host}:{port}"),
 		None => host,
 	};
-
-	Some(format!("{}://{}@{}/{}", db_type, authority, host_port, name))
+	Some(format!("{db_type}://{authority}@{host_port}/{name}"))
 }
 
-fn non_empty_env(key: &str) -> Option<String> {
-	env::var(key).ok().filter(|value| !value.is_empty())
-}
-
-/// Resolve a secret with docker-secrets-file priority over plain env var.
-///
-/// Priority:
-///   1. `{key}_FILE` env var set and non-empty + file readable → file content
-///      with trailing whitespace trimmed (`generate_secrets.sh` writes a `\n`).
-///   2. `{key}` env var if set and non-empty → that value.
-///   3. `None`.
-///
-/// When `{key}_FILE` is set but the file cannot be read, logs a warning and
-/// falls back to `{key}` rather than failing — keeps dev ergonomics intact when
-/// the docker secret mount is missing.
-fn resolve_secret(key: &str) -> Option<String> {
-	let file_key = format!("{}_FILE", key);
-	if let Ok(path) = env::var(&file_key) {
-		if !path.is_empty() {
-			match fs::read_to_string(&path) {
-				Ok(content) => return Some(content.trim_end().to_string()),
-				Err(err) => warn!(
-					target = "config",
-					env_var = %file_key,
-					path = %path,
-					error = %err,
-					"Could not read secret file; falling back to {} env var",
-					key
-				),
-			}
-		}
+// URLs carry passwords: never print them.
+impl std::fmt::Debug for DatabaseConfig {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("DatabaseConfig")
+			.field("url", &self.url.as_ref().map(|_| "<redacted>"))
+			.field("migration_url", &self.migration_url.as_ref().map(|_| "<redacted>"))
+			.field("run_migrations", &self.run_migrations)
+			.field("max_connections", &self.max_connections)
+			.field("acquire_timeout", &self.acquire_timeout)
+			.finish()
 	}
-	non_empty_env(key)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::config::MapSource;
+
+	fn read(pairs: &[(&str, &str)]) -> DatabaseConfig {
+		let source = MapSource::new(pairs);
+		let mut reader = Reader::new(&source);
+		let config = DatabaseConfig::read(&mut reader);
+		reader.finish().unwrap();
+		config
+	}
+
+	#[test]
+	fn nothing_configured() {
+		let config = read(&[]);
+		assert!(config.url.is_none() && config.migration_url.is_none());
+		assert!(config.run_migrations);
+		assert_eq!(config.max_connections, DEFAULT_MAX_CONNECTIONS);
+	}
+
+	#[test]
+	fn explicit_url_wins_and_migrations_fall_back_to_it() {
+		let config = read(&[("DB_URL", "postgres://a:b@h/db"), ("DB_HOST", "ignored"), ("DB_USER", "x"), ("DB_NAME", "y")]);
+		assert_eq!(config.url.as_deref(), Some("postgres://a:b@h/db"));
+		assert_eq!(config.migration_url, config.url);
+	}
+
+	#[test]
+	fn composed_urls_per_role() {
+		let config = read(&[
+			("DB_HOST", "postgres"),
+			("DB_PORT", "5432"),
+			("DB_NAME", "rates"),
+			("DB_USER", "app"),
+			("DB_PASSWORD", "secret"),
+			("DB_MIGRATE_USER", "owner"),
+			("DB_MIGRATE_PASSWORD", "ddl"),
+		]);
+		assert_eq!(config.url.as_deref(), Some("postgres://app:secret@postgres:5432/rates"));
+		assert_eq!(config.migration_url.as_deref(), Some("postgres://owner:ddl@postgres:5432/rates"));
+	}
+
+	#[test]
+	fn incomplete_parts_mean_not_configured() {
+		assert!(read(&[("DB_USER", "app"), ("DB_NAME", "rates")]).url.is_none(), "no host");
+	}
+
+	#[test]
+	fn debug_redacts_urls() {
+		let config = read(&[("DB_URL", "postgres://a:supersecret@h/db")]);
+		assert!(!format!("{config:?}").contains("supersecret"));
+	}
 }

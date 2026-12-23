@@ -18,16 +18,15 @@ pub mod notifications;
 pub mod providers;
 pub mod users;
 
-use std::env;
 use std::sync::Arc;
 
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::{get, post, put};
 use axum::Router;
-use tracing::warn;
 
 use crate::app_state::AppState;
+use crate::config::Reader;
 
 /// Minimum token length. Short shared secrets are brute-forceable.
 pub const MIN_TOKEN_LEN: usize = 32;
@@ -36,21 +35,10 @@ pub const MIN_TOKEN_LEN: usize = 32;
 /// through the offline CLI.
 pub const MAX_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
 
-/// Read `ADMIN_API_TOKEN`. Returns `None` (admin API disabled) when unset,
-/// empty, or shorter than [`MIN_TOKEN_LEN`].
-pub fn admin_token_from_env() -> Option<Arc<str>> {
-	let token = env::var("ADMIN_API_TOKEN").ok()?.trim().to_string();
-	if token.is_empty() {
-		return None;
-	}
-	if token.len() < MIN_TOKEN_LEN {
-		warn!(
-			"`ADMIN_API_TOKEN` is shorter than {} characters — admin API disabled.",
-			MIN_TOKEN_LEN
-		);
-		return None;
-	}
-	Some(Arc::from(token))
+/// `ADMIN_API_TOKEN[_FILE]`: break-glass token. Unset = no break-glass
+/// access; set, it must be at least [`MIN_TOKEN_LEN`] characters.
+pub fn read_admin_token(reader: &mut Reader) -> Option<Arc<str>> {
+	reader.secret_min_len("ADMIN_API_TOKEN", MIN_TOKEN_LEN).map(Arc::from)
 }
 
 /// Admin routes, all behind [`access::admin_auth`].

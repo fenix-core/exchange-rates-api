@@ -10,6 +10,19 @@ use axum::{
 };
 use serde_json::{json, Value as JsonValue};
 
+const DEFAULT_PROBLEM_BASE_URL: &str = "https://api.dolaraldia.com/errors";
+static PROBLEM_BASE_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Prefix of every problem `type` URI (`PROBLEM_TYPE_BASE_URL`). Set once at
+/// startup; later calls are ignored.
+pub fn set_problem_base_url(url: impl Into<String>) {
+	let _ = PROBLEM_BASE_URL.set(url.into());
+}
+
+fn problem_base_url() -> &'static str {
+	PROBLEM_BASE_URL.get().map_or(DEFAULT_PROBLEM_BASE_URL, String::as_str)
+}
+
 #[derive(thiserror::Error, Debug)]
 pub enum AppError {
 	#[error("not found: {0}")]
@@ -96,7 +109,7 @@ impl IntoResponse for AppError {
 		};
 
 		let mut body = json!({
-			"type": format!("https://api.dolaraldia.com/errors/{type_uri}"),
+			"type": format!("{}/{type_uri}", problem_base_url()),
 			"title": title,
 			"status": status.as_u16(),
 			"detail": detail,

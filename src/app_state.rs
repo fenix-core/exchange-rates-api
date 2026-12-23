@@ -8,6 +8,7 @@ use crate::auth::rate_limit::RateLimitConfig;
 use crate::auth::usage::UsageRecorder;
 use crate::auth::AuthConfig;
 use crate::cache::Cache;
+use crate::config::Settings;
 use crate::notifications::stream::EventHub;
 use crate::notifications::NotificationsConfig;
 use crate::providers::ProviderRegistry;
@@ -34,6 +35,8 @@ use crate::shutdown::Shutdown;
 //     stream not mounted.
 //   * `shutdown` — process lifecycle; `GET /health/ready` answers 503 once
 //     shutdown has started.
+//   * `settings` — runtime values from the startup configuration (version,
+//     import spool directory, fetch lock TTL).
 //
 // `PgPool`, `Cache`, `ProviderRegistry`, and `Arc` are all cheap to clone —
 // under the hood they share state via reference counting, so `AppState: Clone`
@@ -50,6 +53,7 @@ pub struct AppState {
 	pub usage:             UsageRecorder,
 	pub events:            Option<EventHub>,
 	pub shutdown:          Shutdown,
+	pub settings:          Arc<Settings>,
 }
 
 impl AppState {
@@ -66,6 +70,7 @@ impl AppState {
 			usage: UsageRecorder::default(),
 			events: None,
 			shutdown: Shutdown::new(),
+			settings: Arc::new(Settings::default()),
 		}
 	}
 
@@ -102,6 +107,12 @@ impl AppState {
 	/// Share the process lifecycle (readiness reports draining).
 	pub fn with_shutdown(mut self, shutdown: Shutdown) -> Self {
 		self.shutdown = shutdown;
+		self
+	}
+
+	/// Runtime values from the startup configuration.
+	pub fn with_settings(mut self, settings: Settings) -> Self {
+		self.settings = Arc::new(settings);
 		self
 	}
 
@@ -146,6 +157,7 @@ impl std::fmt::Debug for AppState {
 			.field("rate_limits", &self.rate_limits)
 			.field("events", &self.events)
 			.field("shutdown", &self.shutdown)
+			.field("settings", &self.settings)
 			.finish()
 	}
 }

@@ -20,6 +20,7 @@ use std::process::ExitCode;
 use chrono_tz::Tz;
 use dotenv::dotenv;
 
+use exchange_rate_api::config::{ProcessEnv, Reader};
 use exchange_rate_api::db;
 use exchange_rate_api::importer::{self, ImportFormat, ImportJob};
 use exchange_rate_api::repository::bulk_imports_repo::{self, NewBulkImport, SYSTEM_USERS_ID};
@@ -90,9 +91,16 @@ async fn main() -> ExitCode {
 async fn run(raw_args: impl IntoIterator<Item = String>) -> Result<bool, String> {
 	let args = parse_args(raw_args)?;
 
-	let database_url = db::resolve_database_url()
+	// Only the database settings: the importer must not fail on API-only
+	// variables it never uses.
+	let mut reader = Reader::new(&ProcessEnv);
+	let database = db::DatabaseConfig::read(&mut reader);
+	reader.finish().map_err(|errors| errors.to_string())?;
+	let database_url = database
+		.url
+		.clone()
 		.ok_or("database not configured — set `DB_URL` or `DB_HOST`+`DB_USER`+`DB_NAME`")?;
-	let pool = db::connect(&database_url)
+	let pool = db::connect(&database, &database_url)
 		.await
 		.map_err(|error| format!("cannot connect to the database: {error}"))?;
 

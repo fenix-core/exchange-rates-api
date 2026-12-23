@@ -16,7 +16,6 @@
 // nginx-proxy-manager alone that is 1; NPM + Traefik (ADR 0010) is 2.
 // Running behind a proxy with 0 makes every client share the proxy's IP.
 
-use std::env;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
@@ -28,6 +27,7 @@ use tracing::warn;
 
 use crate::app_state::AppState;
 use crate::cache::Cache;
+use crate::config::Reader;
 use crate::error::AppError;
 
 const WINDOW: Duration = Duration::from_secs(60);
@@ -40,22 +40,14 @@ pub struct RateLimitConfig {
 }
 
 impl RateLimitConfig {
-	pub fn from_env() -> Self {
+	/// `0` turns a limit off; `TRUSTED_PROXY_HOPS` `0` = use the socket peer.
+	pub fn read(reader: &mut Reader) -> Self {
 		Self {
-			anonymous_per_minute: env_number("RATE_LIMIT_ANON_PER_MIN").unwrap_or(0),
-			auth_per_minute:      env_number("RATE_LIMIT_AUTH_PER_MIN").unwrap_or(20),
-			trusted_proxy_hops:   env_number("TRUSTED_PROXY_HOPS").unwrap_or(0),
+			anonymous_per_minute: reader.parse("RATE_LIMIT_ANON_PER_MIN", 0),
+			auth_per_minute:      reader.parse("RATE_LIMIT_AUTH_PER_MIN", 20),
+			trusted_proxy_hops:   reader.parse("TRUSTED_PROXY_HOPS", 0),
 		}
 	}
-}
-
-fn env_number<T: std::str::FromStr>(name: &str) -> Option<T> {
-	let raw = env::var(name).ok()?;
-	let parsed = raw.trim().parse().ok();
-	if parsed.is_none() {
-		warn!(variable = name, value = raw, "Invalid number — using the default.");
-	}
-	parsed
 }
 
 /// Client IP of `request` per [`RateLimitConfig::trusted_proxy_hops`].

@@ -22,13 +22,14 @@
 // must stay below the orchestrator's stop timeout (Docker: 10 s default,
 // `stop_grace_period` in compose).
 
-use std::env;
 use std::future::Future;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::{info, warn};
+
+use crate::config::Reader;
 
 const DEFAULT_GRACE_PERIOD: Duration = Duration::from_secs(8);
 
@@ -120,15 +121,8 @@ async fn wait_for_signal() -> &'static str {
 }
 
 /// `SHUTDOWN_GRACE_PERIOD_S`: how long the drain may take, in seconds.
-pub fn grace_period_from_env() -> Duration {
-	grace_period_from_value(env::var("SHUTDOWN_GRACE_PERIOD_S").ok().as_deref())
-}
-
-pub fn grace_period_from_value(value: Option<&str>) -> Duration {
-	value
-		.and_then(|value| value.trim().parse::<u64>().ok())
-		.filter(|seconds| *seconds > 0)
-		.map_or(DEFAULT_GRACE_PERIOD, Duration::from_secs)
+pub fn read_grace_period(reader: &mut Reader) -> Duration {
+	reader.seconds("SHUTDOWN_GRACE_PERIOD_S", DEFAULT_GRACE_PERIOD)
 }
 
 #[cfg(test)]
@@ -140,11 +134,17 @@ mod tests {
 
 	#[test]
 	fn grace_period_parsing() {
-		assert_eq!(grace_period_from_value(None), DEFAULT_GRACE_PERIOD);
-		assert_eq!(grace_period_from_value(Some("")), DEFAULT_GRACE_PERIOD);
-		assert_eq!(grace_period_from_value(Some("0")), DEFAULT_GRACE_PERIOD);
-		assert_eq!(grace_period_from_value(Some("abc")), DEFAULT_GRACE_PERIOD);
-		assert_eq!(grace_period_from_value(Some(" 20 ")), Duration::from_secs(20));
+		use crate::config::MapSource;
+		let read = |pairs: &[(&str, &str)]| {
+			let source = MapSource::new(pairs);
+			let mut reader = Reader::new(&source);
+			let value = read_grace_period(&mut reader);
+			reader.finish().map(|_| value)
+		};
+		assert_eq!(read(&[]).unwrap(), DEFAULT_GRACE_PERIOD);
+		assert_eq!(read(&[("SHUTDOWN_GRACE_PERIOD_S", " 20 ")]).unwrap(), Duration::from_secs(20));
+		assert!(read(&[("SHUTDOWN_GRACE_PERIOD_S", "0")]).is_err());
+		assert!(read(&[("SHUTDOWN_GRACE_PERIOD_S", "abc")]).is_err());
 	}
 
 	#[tokio::test]

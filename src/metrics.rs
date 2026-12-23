@@ -12,7 +12,6 @@
 // (`/v1/{country}/{provider}`), never the raw path; providers and outcomes
 // are bounded sets.
 
-use std::env;
 use std::time::Instant;
 
 use axum::extract::{MatchedPath, Request};
@@ -24,6 +23,7 @@ use metrics::{counter, describe_counter, describe_gauge, describe_histogram, his
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder, PrometheusHandle};
 use tracing::{info, warn};
 
+use crate::config::Reader;
 use crate::shutdown::Shutdown;
 
 pub const HTTP_REQUESTS: &str = "http_requests_total";
@@ -41,14 +41,10 @@ const HTTP_BUCKETS: &[f64] = &[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.
 /// Provider fetches include retries and back-off.
 const FETCH_BUCKETS: &[f64] = &[0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0];
 
-/// `METRICS_PORT`: port of the internal `/metrics` listener. Empty, `0` or
-/// invalid = metrics off.
-pub fn port_from_env() -> Option<u16> {
-	port_from_value(env::var("METRICS_PORT").ok().as_deref())
-}
-
-pub fn port_from_value(value: Option<&str>) -> Option<u16> {
-	value.and_then(|value| value.trim().parse::<u16>().ok()).filter(|port| *port > 0)
+/// `METRICS_PORT`: port of the internal `/metrics` listener. Unset = off.
+pub fn read_port(reader: &mut Reader) -> Option<u16> {
+	reader.string("METRICS_PORT")?;
+	Some(reader.positive("METRICS_PORT", 9464))
 }
 
 /// Install the global recorder. Returns `None` (metrics stay off) when a
@@ -153,11 +149,18 @@ mod tests {
 
 	#[test]
 	fn port_parsing() {
-		assert_eq!(port_from_value(None), None);
-		assert_eq!(port_from_value(Some("")), None);
-		assert_eq!(port_from_value(Some("0")), None);
-		assert_eq!(port_from_value(Some("abc")), None);
-		assert_eq!(port_from_value(Some("70000")), None);
-		assert_eq!(port_from_value(Some(" 9464 ")), Some(9464));
+		use crate::config::MapSource;
+		let read = |pairs: &[(&str, &str)]| {
+			let source = MapSource::new(pairs);
+			let mut reader = Reader::new(&source);
+			let port = read_port(&mut reader);
+			reader.finish().map(|_| port)
+		};
+		assert_eq!(read(&[]).unwrap(), None);
+		assert_eq!(read(&[("METRICS_PORT", "")]).unwrap(), None);
+		assert_eq!(read(&[("METRICS_PORT", " 9464 ")]).unwrap(), Some(9464));
+		for invalid in ["0", "abc", "70000"] {
+			assert!(read(&[("METRICS_PORT", invalid)]).is_err(), "`{invalid}`");
+		}
 	}
 }

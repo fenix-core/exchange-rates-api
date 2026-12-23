@@ -28,12 +28,14 @@ Branch Protection en GitHub es paid-only en repos privados (incompatible con [AD
 
 ## Variables de entorno
 
-Cargadas desde `.env`. Mínimas para correr local:
+Cargadas desde `.env` y validadas una vez al arrancar ([ADR 0015](.ai/decisions/0015-typed-validated-config.md)): sin definir o vacía → el default de abajo; definida pero inválida (número, booleano, enum, origen o secreto demasiado corto) → el proceso termina listando **todas** las variables con problemas. Los booleanos aceptan `Y/N`, `YES/NO`, `TRUE/FALSE`, `T/F`, `1/0`, `ON/OFF`. Los secretos (`DB_URL`, `CACHE_URL`, `*_PASSWORD`, `JWT_SECRET`, `ADMIN_API_TOKEN`, `WEBHOOK_SIGNING_KEY`, `BANXICO_TOKEN`) también aceptan `*_FILE` (ruta de docker secret), que tiene prioridad sobre el valor plano. Mínimas para correr local:
 
 | Variable | Default | Descripción |
 |---|---|---|
+| `APP_MODE` | `auto` | `auto`: usa la base de datos / caché externa si están configuradas y sigue degradado si no responden. `persistent` (producción): la base de datos es obligatoria y base, migraciones y caché externa deben responder al arrancar, o el proceso termina. `stateless`: ignora cualquier base de datos. |
 | `PORT` | `8181` | Puerto de escucha |
-| `ALLOWED_ORIGINS` | `*` | Orígenes CORS permitidos (separados por coma; `*` = allow-all, solo dev) |
+| `ALLOWED_ORIGINS` | `*` | Orígenes CORS permitidos (orígenes completos separados por coma, p. ej. `https://example.com`; sin definir o `*` = allow-all, solo dev) |
+| `PROBLEM_TYPE_BASE_URL` | `https://api.dolaraldia.com/errors` | Prefijo del URI `type` RFC 7807 en las respuestas de error |
 | `RUST_LOG` | `info` | Filtro de log de tracing |
 | `TZ` | `America/Caracas` | Timezone del servidor |
 | `DB_URL` | *(vacío)* | DSN completo. Tiene prioridad sobre las partes discretas `DB_*`. |

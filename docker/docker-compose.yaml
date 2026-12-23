@@ -69,6 +69,8 @@ services:
       # Graceful shutdown on SIGTERM (drain HTTP + SSE, flush usage). Must stay
       # below `stop_grace_period`, or Docker SIGKILLs mid-drain.
       SHUTDOWN_GRACE_PERIOD_S: ${REST_API_SHUTDOWN_GRACE_PERIOD_S:-8}
+      # Startup strictness (ADR 0015): `persistent` for production.
+      APP_MODE: ${REST_API_APP_MODE:-auto}
       # Prometheus `GET /metrics` on an internal port; empty = off. Not
       # mapped in `ports:` on purpose — scrape it over `exchange_network`.
       METRICS_PORT: ${REST_API_METRICS_PORT:-}

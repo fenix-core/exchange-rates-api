@@ -1,101 +1,115 @@
-use std::{env, fs};
+// src/cache/url.rs
+//
+// Cache settings: in-process (default) or an external Redis-protocol server
+// (Redis, Valkey, DragonflyDB, KeyDB).
 
-use tracing::warn;
+use std::time::Duration;
+
+use crate::config::Reader;
 
 const DEFAULT_CACHE_TYPE: &str = "redis";
 const DEFAULT_CACHE_PORT: &str = "6379";
+pub(super) const DEFAULT_CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Whether the app should connect to an external cache backend.
-///
-/// Controlled by `CACHE_IS_EXTERNAL`. Defaults to `false` — the app falls back
-/// to an in-process in-memory cache. Set `Y`/`YES`/`TRUE`/`T`/`1` (case-insensitive)
-/// to require an external backend (Redis or any Redis-protocol-compatible server
-/// such as Valkey, DragonflyDB, KeyDB).
-pub fn is_external_enabled() -> bool {
-	match env::var("CACHE_IS_EXTERNAL") {
-		Ok(value) if !value.is_empty() => matches!(
-			value.to_ascii_uppercase().as_str(),
-			"Y" | "YES" | "TRUE" | "T" | "1"
-		),
-		_ => false,
+#[derive(Clone)]
+pub struct CacheConfig {
+	/// `Some` when `CACHE_IS_EXTERNAL` is on: the server to connect to.
+	pub external_url:            Option<String>,
+	/// In-memory backend: how often expired entries are swept.
+	pub memory_cleanup_interval: Duration,
+}
+
+impl Default for CacheConfig {
+	fn default() -> Self {
+		Self { external_url: None, memory_cleanup_interval: DEFAULT_CLEANUP_INTERVAL }
 	}
 }
 
-/// Resolve the external cache connection URL.
-///
-/// Priority:
-///   1. `CACHE_URL` env var if set and non-empty.
-///   2. Compose `{CACHE_TYPE}://[:{CACHE_PASSWORD}@]{CACHE_HOST}[:{CACHE_PORT}]`
-///      from discrete env vars. `CACHE_TYPE` defaults to `"redis"`, `CACHE_PORT`
-///      defaults to `"6379"`. Only `CACHE_HOST` is strictly required; user is
-///      typically empty for Redis (uses default user). The password is resolved
-///      via [`resolve_secret`] — `CACHE_PASSWORD_FILE` (docker secret path)
-///      takes precedence over `CACHE_PASSWORD`.
-///
-/// Returns `None` if neither `CACHE_URL` nor `CACHE_HOST` is configured.
-///
-/// Special characters in `CACHE_USER` / `CACHE_PASSWORD` are NOT percent-encoded —
-/// if the password contains `:`, `@`, `/`, `?`, `#`, or whitespace, set `CACHE_URL`
-/// directly with a properly encoded value.
-pub fn resolve_cache_url() -> Option<String> {
-	if let Ok(cache_url) = env::var("CACHE_URL") {
-		if !cache_url.is_empty() {
-			return Some(cache_url);
+impl CacheConfig {
+	/// `CACHE_IS_EXTERNAL` (default off). When on, the URL is `CACHE_URL`, or
+	/// `{CACHE_TYPE}://[{CACHE_USER}][:{CACHE_PASSWORD[_FILE]}@]{CACHE_HOST}[:{CACHE_PORT}]`;
+	/// external without a resolvable URL is a configuration error.
+	///
+	/// Credentials are NOT percent-encoded: special characters need a
+	/// hand-encoded `CACHE_URL`.
+	pub fn read(reader: &mut Reader) -> Self {
+		let external = reader.flag("CACHE_IS_EXTERNAL", false);
+		let external_url = if external {
+			let url = reader.secret("CACHE_URL").or_else(|| compose_url(reader));
+			if url.is_none() {
+				reader.error("CACHE_IS_EXTERNAL", "is on but neither `CACHE_URL` nor `CACHE_HOST` is set");
+			}
+			url
+		} else {
+			None
+		};
+		Self {
+			external_url,
+			memory_cleanup_interval: reader.seconds("CACHE_MEMORY_CLEANUP_INTERVAL_SECS", DEFAULT_CLEANUP_INTERVAL),
 		}
 	}
+}
 
-	let cache_type = env::var("CACHE_TYPE")
-		.ok()
-		.filter(|value| !value.is_empty())
-		.unwrap_or_else(|| DEFAULT_CACHE_TYPE.to_string());
-
-	let host = non_empty_env("CACHE_HOST")?;
-	let port = non_empty_env("CACHE_PORT").unwrap_or_else(|| DEFAULT_CACHE_PORT.to_string());
-
-	let user = non_empty_env("CACHE_USER");
-	let password = resolve_secret("CACHE_PASSWORD");
-
+fn compose_url(reader: &mut Reader) -> Option<String> {
+	let cache_type = reader.string("CACHE_TYPE").unwrap_or_else(|| DEFAULT_CACHE_TYPE.to_string());
+	let host = reader.string("CACHE_HOST")?;
+	let port = reader.string("CACHE_PORT").unwrap_or_else(|| DEFAULT_CACHE_PORT.to_string());
+	let user = reader.string("CACHE_USER");
+	let password = reader.secret("CACHE_PASSWORD");
 	let authority = match (user.as_deref(), password.as_deref()) {
-		(Some(user_value), Some(password_value)) => format!("{}:{}@", user_value, password_value),
-		(None, Some(password_value)) => format!(":{}@", password_value),
-		(Some(user_value), None) => format!("{}@", user_value),
+		(Some(user), Some(password)) => format!("{user}:{password}@"),
+		(None, Some(password)) => format!(":{password}@"),
+		(Some(user), None) => format!("{user}@"),
 		(None, None) => String::new(),
 	};
-
-	Some(format!("{}://{}{}:{}", cache_type, authority, host, port))
+	Some(format!("{cache_type}://{authority}{host}:{port}"))
 }
 
-fn non_empty_env(key: &str) -> Option<String> {
-	env::var(key).ok().filter(|value| !value.is_empty())
-}
-
-/// Resolve a secret with docker-secrets-file priority over plain env var.
-///
-/// Priority:
-///   1. `{key}_FILE` env var set and non-empty + file readable → file content
-///      with trailing whitespace trimmed (`generate_secrets.sh` writes a `\n`).
-///   2. `{key}` env var if set and non-empty → that value.
-///   3. `None`.
-///
-/// When `{key}_FILE` is set but the file cannot be read, logs a warning and
-/// falls back to `{key}` rather than failing — keeps dev ergonomics intact when
-/// the docker secret mount is missing.
-fn resolve_secret(key: &str) -> Option<String> {
-	let file_key = format!("{}_FILE", key);
-	if let Ok(path) = env::var(&file_key) {
-		if !path.is_empty() {
-			match fs::read_to_string(&path) {
-				Ok(content) => return Some(content.trim_end().to_string()),
-				Err(err) => warn!(
-					target = "config",
-					env_var = %file_key,
-					path = %path,
-					error = %err,
-					"Could not read secret file; falling back to {} env var",
-					key
-				),
-			}
-		}
+// The URL may carry a password.
+impl std::fmt::Debug for CacheConfig {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("CacheConfig")
+			.field("external_url", &self.external_url.as_ref().map(|_| "<redacted>"))
+			.field("memory_cleanup_interval", &self.memory_cleanup_interval)
+			.finish()
 	}
-	non_empty_env(key)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::config::MapSource;
+
+	fn read(pairs: &[(&str, &str)]) -> Result<CacheConfig, crate::config::ConfigErrors> {
+		let source = MapSource::new(pairs);
+		let mut reader = Reader::new(&source);
+		let config = CacheConfig::read(&mut reader);
+		reader.finish().map(|_| config)
+	}
+
+	#[test]
+	fn in_memory_by_default() {
+		assert!(read(&[("CACHE_HOST", "redis")]).unwrap().external_url.is_none());
+	}
+
+	#[test]
+	fn external_url_composed_with_the_secret_file() {
+		let source = MapSource::new(&[
+			("CACHE_IS_EXTERNAL", "Y"),
+			("CACHE_HOST", "redis"),
+			("CACHE_PASSWORD_FILE", "/run/secrets/redis"),
+		])
+		.with_file("/run/secrets/redis", "pw\n");
+		let mut reader = Reader::new(&source);
+		let config = CacheConfig::read(&mut reader);
+		reader.finish().unwrap();
+		assert_eq!(config.external_url.as_deref(), Some("redis://:pw@redis:6379"));
+	}
+
+	#[test]
+	fn external_without_a_server_is_an_error() {
+		let errors = read(&[("CACHE_IS_EXTERNAL", "true")]).unwrap_err();
+		assert_eq!(errors.0[0].key, "CACHE_IS_EXTERNAL");
+	}
 }
