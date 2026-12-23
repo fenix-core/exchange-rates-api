@@ -22,7 +22,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 
-use crate::error::AppError;
+use crate::error::{AppError, InternalContext};
 
 /// Default `max-age` for rate endpoints (spec 04 "Caching HTTP").
 pub const RATES_MAX_AGE: Duration = Duration::from_secs(60);
@@ -30,7 +30,7 @@ pub const RATES_MAX_AGE: Duration = Duration::from_secs(60);
 /// Serialize `body` and answer `200` with `ETag` + `Cache-Control`, or `304`
 /// when `If-None-Match` already names this `ETag`.
 pub fn json_with_etag<T: Serialize>(request_headers: &HeaderMap, body: &T, max_age: Duration) -> Result<Response, AppError> {
-	let bytes = serde_json::to_vec(body).map_err(|error| AppError::Internal(format!("encode response: {error}")))?;
+	let bytes = serde_json::to_vec(body).internal("encode response")?;
 	let cache_control = format!("public, max-age={}", max_age.as_secs());
 	Ok(bytes_with_etag(request_headers, bytes, "application/json", &cache_control))
 }

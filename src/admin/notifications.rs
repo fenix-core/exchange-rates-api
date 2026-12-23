@@ -21,7 +21,7 @@ use axum::Json;
 use serde_json::{json, Value as JsonValue};
 
 use crate::app_state::AppState;
-use crate::error::AppError;
+use crate::error::{AppError, InternalContext};
 use crate::notifications::subscriptions::{self, CreateWebhook};
 use crate::notifications::{resolve, PolicyDocument, KNOWN_CHANNELS, KNOWN_EVENTS};
 use crate::repository::notification_policy_repo;
@@ -31,7 +31,7 @@ fn pool(state: &AppState) -> Result<&sqlx::PgPool, AppError> {
 	state
 		.pool
 		.as_ref()
-		.ok_or_else(|| AppError::Internal("notifications require persistence, which is not configured".to_string()))
+		.ok_or_else(|| AppError::internal("notifications require persistence, which is not configured"))
 }
 
 fn invalid(detail: impl Into<String>) -> AppError {
@@ -42,7 +42,7 @@ fn parse_policy(body: JsonValue) -> Result<(PolicyDocument, JsonValue), AppError
 	let document: PolicyDocument =
 		serde_json::from_value(body).map_err(|error| invalid(format!("invalid policy: {error}")))?;
 	document.validate().map_err(invalid)?;
-	let stored = serde_json::to_value(&document).map_err(|error| AppError::Internal(error.to_string()))?;
+	let stored = serde_json::to_value(&document).internal("encode notification settings")?;
 	Ok((document, stored))
 }
 

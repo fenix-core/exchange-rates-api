@@ -56,7 +56,7 @@ fn pool(state: &AppState) -> Result<&sqlx::PgPool, AppError> {
 	state
 		.pool
 		.as_ref()
-		.ok_or_else(|| AppError::Internal("requires persistence, which is not configured".to_string()))
+		.ok_or_else(|| AppError::internal("requires persistence, which is not configured"))
 }
 
 fn ensure_non_negative(values: &[Option<i32>]) -> Result<(), AppError> {

@@ -12,7 +12,7 @@ use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::error::AppError;
+use crate::error::{AppError, InternalContext};
 
 const ISSUER: &str = "exchange-rates-api";
 
@@ -37,7 +37,7 @@ pub fn issue_access(user_uuid: Uuid, role: &str, secret: &[u8], ttl: Duration) -
 		jti:  Uuid::new_v4(),
 	};
 	encode(&Header::new(Algorithm::HS256), &claims, &EncodingKey::from_secret(secret))
-		.map_err(|error| AppError::Internal(format!("jwt encode: {error}")))
+		.internal("jwt encode")
 }
 
 /// Signature, algorithm (HS256 only), issuer and expiry are all checked.

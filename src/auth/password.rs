@@ -11,7 +11,7 @@ use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
 
-use crate::error::AppError;
+use crate::error::{AppError, InternalContext};
 
 pub const MIN_PASSWORD_LEN: usize = 10;
 /// Upper bound so a huge body cannot turn hashing into a CPU sink.
@@ -34,7 +34,8 @@ pub fn hash(password: &str) -> Result<String, AppError> {
 	Argon2::default()
 		.hash_password(password.as_bytes(), &salt)
 		.map(|hash| hash.to_string())
-		.map_err(|error| AppError::Internal(format!("argon2 hash: {error}")))
+		// `password_hash::Error` is not a `std::error::Error` here.
+		.map_err(|error| AppError::internal(format!("argon2 hash: {error}")))
 }
 
 /// `false` for a wrong password or an unparsable stored hash.
@@ -46,7 +47,7 @@ pub fn verify(password: &str, stored_hash: &str) -> bool {
 pub async fn hash_async(password: String) -> Result<String, AppError> {
 	tokio::task::spawn_blocking(move || hash(&password))
 		.await
-		.map_err(|error| AppError::Internal(format!("argon2 task: {error}")))?
+		.internal("argon2 task")?
 }
 
 /// Verify against `stored_hash`, or against a dummy hash when the account
@@ -61,7 +62,7 @@ pub async fn verify_async(password: String, stored_hash: Option<String>) -> Resu
 		}
 	})
 	.await
-	.map_err(|error| AppError::Internal(format!("argon2 task: {error}")))
+	.internal("argon2 task")
 }
 
 fn dummy_hash() -> &'static str {

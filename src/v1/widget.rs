@@ -28,7 +28,7 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 
 use crate::app_state::AppState;
-use crate::error::AppError;
+use crate::error::{AppError, InternalContext};
 use crate::models::RateResponse;
 use crate::services::rate_service::RateSelection;
 use crate::v1::conditional::{bytes_with_etag, max_age_until_boundary};
@@ -119,7 +119,7 @@ pub async fn get_widget_handler(
 		rates,
 	};
 
-	let value = serde_json::to_value(&widget).map_err(|error| AppError::Internal(format!("encode widget: {error}")))?;
+	let value = serde_json::to_value(&widget).internal("encode widget")?;
 	let max_age = max_age_until_boundary(&value, Utc::now(), WIDGET_MAX_AGE);
 	let cache_control = format!(
 		"public, max-age={}, stale-while-revalidate={}",
@@ -128,7 +128,7 @@ pub async fn get_widget_handler(
 	);
 	let (bytes, content_type) = match format {
 		Format::Json => (
-			serde_json::to_vec(&value).map_err(|error| AppError::Internal(format!("encode widget: {error}")))?,
+			serde_json::to_vec(&value).internal("encode widget")?,
 			"application/json",
 		),
 		Format::Html => (render_html(&widget, theme, lang).into_bytes(), "text/html; charset=utf-8"),

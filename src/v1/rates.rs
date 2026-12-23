@@ -54,7 +54,7 @@ use tracing::{debug, warn};
 
 use crate::app_state::AppState;
 use crate::cache::Cache;
-use crate::error::AppError;
+use crate::error::{AppError, InternalContext};
 use crate::models::{RateResponse, RatesListResponse};
 use crate::providers::calendar::CalendarPolicy;
 use crate::providers::{ExchangeProvider, FetchContext, ProviderKind, RawRate, TradeSide};
@@ -236,7 +236,7 @@ async fn country_average(
 /// Rate payloads go out with `ETag` / `304` and a `max-age` bounded by the
 /// next validity switch (ADR 0013).
 fn conditional_rates_response<T: serde::Serialize>(headers: &HeaderMap, body: &T) -> Result<Response, AppError> {
-	let value = serde_json::to_value(body).map_err(|error| AppError::Internal(format!("encode response: {error}")))?;
+	let value = serde_json::to_value(body).internal("encode response")?;
 	let max_age = max_age_for_rates(&value, Utc::now());
 	json_with_etag(headers, &value, max_age)
 }

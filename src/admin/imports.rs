@@ -30,7 +30,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::app_state::AppState;
-use crate::error::AppError;
+use crate::error::{AppError, InternalContext};
 use crate::importer::{self, ImportFormat, ImportJob, PrepareError};
 use crate::repository::bulk_imports_repo::{self, NewBulkImport, SYSTEM_USERS_ID};
 use crate::repository::providers_repo;
@@ -45,11 +45,11 @@ impl SpooledUpload {
 	async fn create(directory: &FsPath) -> Result<(Self, tokio::fs::File), AppError> {
 		tokio::fs::create_dir_all(directory)
 			.await
-			.map_err(|error| AppError::Internal(format!("cannot create spool dir: {error}")))?;
+			.internal("cannot create spool dir")?;
 		let path = directory.join(format!("{}.upload", Uuid::new_v4()));
 		let file = tokio::fs::File::create(&path)
 			.await
-			.map_err(|error| AppError::Internal(format!("cannot create spool file: {error}")))?;
+			.internal("cannot create spool file")?;
 		Ok((Self { path }, file))
 	}
 
@@ -100,11 +100,11 @@ async fn read_form(mut multipart: Multipart, spool_dir: &FsPath) -> Result<Impor
 				{
 					file.write_all(&chunk)
 						.await
-						.map_err(|error| AppError::Internal(format!("cannot write spool file: {error}")))?;
+						.internal("cannot write spool file")?;
 				}
 				file.flush()
 					.await
-					.map_err(|error| AppError::Internal(format!("cannot flush spool file: {error}")))?;
+					.internal("cannot flush spool file")?;
 				form.upload = Some((spool, filename));
 			}
 			"format" | "delimiter" | "format_version" | "dry_run" => {
@@ -141,7 +141,7 @@ pub async fn start_import_handler(
 	let pool = state
 		.pool
 		.clone()
-		.ok_or_else(|| AppError::Internal("bulk import requires persistence, which is not configured".to_string()))?;
+		.ok_or_else(|| AppError::internal("bulk import requires persistence, which is not configured"))?;
 
 	let provider = providers_repo::find_summary_by_code(&pool, &code)
 		.await?
@@ -245,7 +245,8 @@ fn prepare_error(error: PrepareError) -> AppError {
 			detail:       error.to_string(),
 			extensions:   Some(json!({ "missing": mismatch.missing, "unexpected": mismatch.unexpected })),
 		},
-		PrepareError::InvalidSpec(_) | PrepareError::Database(_) => AppError::Internal(error.to_string()),
+		PrepareError::InvalidSpec(_) => AppError::internal(format!("prepare bulk import: {error}")),
+		PrepareError::Database(source) => AppError::internal_from("prepare bulk import", source),
 	}
 }
 
@@ -256,7 +257,7 @@ pub async fn get_import_handler(
 	let pool = state
 		.pool
 		.as_ref()
-		.ok_or_else(|| AppError::Internal("bulk import requires persistence, which is not configured".to_string()))?;
+		.ok_or_else(|| AppError::internal("bulk import requires persistence, which is not configured"))?;
 	let not_found = || AppError::NotFound(format!("import `{id}` not found"));
 	let bulk_imports_id: i64 = id.parse().map_err(|_| not_found())?;
 
