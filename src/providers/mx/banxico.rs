@@ -28,7 +28,7 @@ use crate::providers::{TradeSide,
 	ProviderError, ProviderKind, ProviderMetadata, RawRate, ScheduleHint,
 };
 
-const CODE: &str = "mx_banxico";
+pub const CODE: &str = "mx_banxico";
 const SERIES: &str = "SF43718";
 const BASE_ENDPOINT: &str = "https://www.banxico.org.mx/SieAPIRest/service/v1/series";
 const TOKEN_ENV: &str = "BANXICO_TOKEN";

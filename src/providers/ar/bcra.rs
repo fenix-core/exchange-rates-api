@@ -28,7 +28,7 @@ use crate::providers::{TradeSide,
 	ProviderError, ProviderKind, ProviderMetadata, RawRate, ScheduleHint,
 };
 
-const CODE: &str = "ar_bcra";
+pub const CODE: &str = "ar_bcra";
 const ENDPOINT: &str = "https://api.bcra.gob.ar/estadisticas/v4.0/monetarias/5";
 const VARIABLE_ID: i64 = 5;
 const TIMEZONE: Tz = chrono_tz::America::Argentina::Buenos_Aires;

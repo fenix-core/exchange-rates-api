@@ -253,7 +253,12 @@ impl AppConfig {
 				on_off(self.notifications.signing_key.is_some()),
 				on_off(self.notifications.sse_enabled)
 			),
-			format!("banxico={} shutdown_grace={:?}", on_off(self.providers.banxico_token.is_some()), self.shutdown_grace),
+			format!(
+				"providers={} banxico={} shutdown_grace={:?}",
+				self.providers.enabled.as_ref().map_or_else(|| "all".to_string(), |codes| codes.join(",")),
+				on_off(self.providers.banxico_token.is_some()),
+				self.shutdown_grace
+			),
 		]
 	}
 }

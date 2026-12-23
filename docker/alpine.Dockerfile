@@ -106,6 +106,8 @@ ENV \
 	ADMIN_API_TOKEN="" \
 	# Where bulk-import uploads are spooled while the job runs.
 	IMPORT_SPOOL_DIR="/tmp/exchange-rates-imports" \
+	# Provider codes to register (comma-separated). Empty/all = every provider.
+	PROVIDERS_ENABLED="" \
 	# Banxico SIE API token (free). Empty = MX/Banxico provider disabled.
 	BANXICO_TOKEN="" \
 	# Binance P2P reference trade size in VES (spec 15). Raise as VES devalues.

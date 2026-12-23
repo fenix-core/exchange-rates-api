@@ -34,7 +34,7 @@ use crate::providers::{
 	ProviderKind, ProviderMetadata, RawRate, ScheduleHint, TradeSide,
 };
 
-const CODE: &str = "ve_binance_p2p";
+pub const CODE: &str = "ve_binance_p2p";
 const ENDPOINT: &str = "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search";
 const ASSET: &str = "USDT";
 const FIAT: &str = "VES";

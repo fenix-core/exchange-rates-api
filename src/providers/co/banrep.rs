@@ -27,7 +27,7 @@ use crate::providers::{TradeSide,
 	ProviderError, ProviderKind, ProviderMetadata, RawRate, ScheduleHint,
 };
 
-const CODE: &str = "co_banrep";
+pub const CODE: &str = "co_banrep";
 const ENDPOINT: &str = "https://www.datos.gov.co/resource/32sa-8pi3.json";
 const TIMEZONE: Tz = chrono_tz::America::Bogota;
 const LOOKBACK_ROWS: &str = "10";
