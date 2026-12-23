@@ -31,7 +31,7 @@ use crate::error::AppError;
 use crate::repository::rates_repo::{self, Granularity, HistoryQuery, RateRow};
 use crate::repository::{currencies_repo, providers_repo};
 use crate::v1::conditional::{json_with_etag, RATES_MAX_AGE};
-use crate::v1::rates::resolve_provider;
+use crate::services::rate_query::RateQuery;
 
 const DEFAULT_LIMIT: i64 = 100;
 const MAX_LIMIT: i64 = 1000;
@@ -93,7 +93,7 @@ pub async fn get_rate_history_handler(
 		.as_ref()
 		.ok_or_else(|| AppError::Upstream("history requires persistence, which is not configured".to_string()))?;
 
-	let resolved = resolve_provider(&state, &country, &provider).await?;
+	let resolved = RateQuery::new(&state).resolve(&country, &provider).await?;
 	let summary = providers_repo::find_summary_by_code(pool, &resolved.code)
 		.await?
 		.ok_or_else(|| AppError::NotFound(format!("provider `{country}/{provider}` has no stored history")))?;

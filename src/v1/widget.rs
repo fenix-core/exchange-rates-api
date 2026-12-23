@@ -32,7 +32,7 @@ use crate::error::{AppError, InternalContext};
 use crate::models::RateResponse;
 use crate::services::rate_service::RateSelection;
 use crate::v1::conditional::{bytes_with_etag, max_age_until_boundary};
-use crate::v1::rates::{load_rates, resolve_provider};
+use crate::services::rate_query::RateQuery;
 
 /// Spec 04 "Caching HTTP": widget responses live longer than raw rates.
 const WIDGET_MAX_AGE: Duration = Duration::from_secs(300);
@@ -101,11 +101,12 @@ pub async fn get_widget_handler(
 	])?;
 	let lang = parse_choice(&params, "lang", Lang::Es, &[("es", Lang::Es), ("en", Lang::En)])?;
 
-	let resolved = resolve_provider(&state, &country, &provider).await?;
+	let query = RateQuery::new(&state);
+	let resolved = query.resolve(&country, &provider).await?;
 	let side = resolved.side_from_params(&params)?;
 	let wanted = requested_currencies(&params, &resolved.currencies)?;
 
-	let mut list = load_rates(&state, &resolved, side, RateSelection::Current).await?;
+	let mut list = query.rates(&resolved, side, RateSelection::Current).await?;
 	let rates = wanted
 		.iter()
 		.filter_map(|currency| list.rates.remove(currency).map(|rate| widget_rate(currency, rate)))
