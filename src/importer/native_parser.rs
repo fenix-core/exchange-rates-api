@@ -252,7 +252,8 @@ impl NativeSpec {
 		if has_pivot && (has_rate || has_currency) {
 			return Err("pivoted `rate[currency=…]` columns cannot be mixed with `rate`/`currency`".to_string());
 		}
-		if !has_pivot && !(has_rate && has_currency) {
+		let has_pair = has_rate && has_currency;
+		if !(has_pivot || has_pair) {
 			return Err("spec needs a `currency` + `rate` pair or pivoted `rate[currency=…]` columns".to_string());
 		}
 		if !targets.contains(&Target::PublishedAt) && self.published_at_cell.is_none() {
