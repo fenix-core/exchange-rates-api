@@ -47,7 +47,7 @@ impl BcraProvider {
 
 	/// Point at another server (tests).
 	pub fn with_endpoint(endpoint: impl Into<String>) -> Self {
-		Self { client: http::build_client(TIMEOUT), endpoint: endpoint.into() }
+		Self { client: http::shared_client(), endpoint: endpoint.into() }
 	}
 }
 

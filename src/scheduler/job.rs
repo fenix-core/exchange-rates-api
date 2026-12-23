@@ -540,6 +540,20 @@ async fn run_attempts(
 				}
 			}
 
+			// Circuit open: retrying inside this run would only be rejected
+			// again. Record it and stop; the next scheduled run tries again.
+			Err(error @ ProviderError::Unavailable { .. }) => {
+				let message = error.to_string();
+				if attempt_id >= 0 {
+					if let Err(audit_error) = rate_fetch_attempts_repo::complete_failed(pool, attempt_id, &message).await {
+						warn!(provider = provider_code, attempt, %audit_error, "Failed to close `rate_fetch_attempts` row as failed.");
+					}
+				}
+				warn!(provider = provider_code, error = %message, "Scheduled fetch skipped — circuit open.");
+				last_error = Some(message);
+				break;
+			}
+
 			Err(error) => {
 				let message = error.to_string();
 				if attempt_id >= 0 {

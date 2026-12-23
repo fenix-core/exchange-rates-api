@@ -51,7 +51,7 @@ impl BanxicoProvider {
 
 	/// Point at another server (tests). `base_endpoint` is the `…/series` prefix.
 	pub fn with_endpoint(base_endpoint: impl Into<String>, token: impl Into<String>) -> Self {
-		Self { client: http::build_client(TIMEOUT), base_endpoint: base_endpoint.into(), token: token.into() }
+		Self { client: http::shared_client(), base_endpoint: base_endpoint.into(), token: token.into() }
 	}
 }
 

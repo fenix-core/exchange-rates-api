@@ -1,11 +1,13 @@
 // src/providers/http.rs
 //
-// HTTP plumbing shared by the providers that call JSON APIs: one reusable
-// `reqwest` client per provider, a single place that maps upstream status
+// HTTP plumbing shared by the providers that call JSON APIs: one `reqwest`
+// client for the whole process (one connection pool and TLS config; each
+// request sets its own timeout), a single place that maps upstream status
 // codes onto `ProviderError` (so the scheduler's retry policy sees the same
 // semantics everywhere), and exact decimal decoding of JSON numbers.
 
 use std::str::FromStr;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, RETRY_AFTER};
@@ -23,12 +25,25 @@ pub const BROWSER_USER_AGENT: &str =
 /// Fallback when a 429 carries no (or an unparseable) `Retry-After`.
 const DEFAULT_RETRY_AFTER_S: u64 = 60;
 
-pub fn build_client(timeout: Duration) -> Client {
-	Client::builder()
-		.user_agent(BROWSER_USER_AGENT)
-		.timeout(timeout)
-		.build()
-		.expect("reqwest client with static configuration")
+/// Bound on establishing a connection; the whole request is bounded per call
+/// with `RequestBuilder::timeout`.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+static SHARED_CLIENT: OnceLock<Client> = OnceLock::new();
+
+/// Process-wide client. Cheap to clone (`Client` is an `Arc`). Callers MUST
+/// set `.timeout(..)` on every request.
+pub fn shared_client() -> Client {
+	SHARED_CLIENT
+		.get_or_init(|| {
+			Client::builder()
+				.user_agent(BROWSER_USER_AGENT)
+				.connect_timeout(CONNECT_TIMEOUT)
+				.pool_idle_timeout(Duration::from_secs(90))
+				.build()
+				.expect("reqwest client with static configuration")
+		})
+		.clone()
 }
 
 /// Map a non-success upstream status onto the provider error taxonomy:

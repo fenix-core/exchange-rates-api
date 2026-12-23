@@ -19,6 +19,7 @@ pub mod http;
 #[cfg(test)]
 pub(crate) mod mock_http;
 pub mod mx;
+pub mod resilience;
 pub mod validity;
 pub mod ve;
 
@@ -124,6 +125,11 @@ pub enum ProviderError {
 
 	#[error("invalid bulk file format: {0}")]
 	InvalidBulkFormat(String),
+
+	/// The circuit breaker is open: the source failed repeatedly (or
+	/// rate-limited us) and is not called until the cooldown ends.
+	#[error("source temporarily unavailable (circuit open, retry after {retry_after_s}s)")]
+	Unavailable { retry_after_s: u64 },
 
 	/// Required configuration (e.g. an API token) is missing.
 	#[error("provider not configured: {0}")]
@@ -451,6 +457,18 @@ impl ProviderRegistry {
 		Self {
 			inner: Arc::new(map),
 		}
+	}
+
+	/// Wrap every provider in [`resilience::ResilientProvider`] (metrics +
+	/// circuit breaker). Applied once at bootstrap; tests use the bare
+	/// registry.
+	pub fn with_resilience(self, config: resilience::ResilienceConfig) -> Self {
+		let map = self
+			.inner
+			.iter()
+			.map(|(code, provider)| (code.clone(), resilience::ResilientProvider::wrap(provider.clone(), config)))
+			.collect();
+		Self { inner: Arc::new(map) }
 	}
 
 	pub fn get(&self, code: &str) -> Option<Arc<dyn ExchangeProvider>> {
