@@ -28,7 +28,6 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
-use sqlx::PgPool;
 use tracing::{debug, warn};
 
 use crate::app_state::AppState;
@@ -37,7 +36,6 @@ use crate::error::AppError;
 use crate::models::{RateResponse, RatesListResponse};
 use crate::providers::calendar::CalendarPolicy;
 use crate::providers::{ExchangeProvider, FetchContext, ProviderKind, RawRate, TradeSide};
-use crate::repository::{currencies_repo, providers_repo};
 use crate::scheduler::job::build_fetch_context;
 use crate::services::rate_service::{self, RateSelection};
 
@@ -122,11 +120,12 @@ async fn resolve_provider(state: &AppState, country: &str, slug: &str) -> Result
 			)
 		}
 		None => {
-			let pool = state.pool.as_ref().ok_or_else(not_found)?;
-			let summary = providers_repo::find_summary_by_code(pool, &format!("{}_{}", country.to_lowercase(), slug.to_lowercase()))
+			let entry = state
+				.rate_store
+				.catalog_entry(&format!("{}_{}", country.to_lowercase(), slug.to_lowercase()))
 				.await?
 				.ok_or_else(not_found)?;
-			(summary.code, slug.to_uppercase(), summary.base_currency, summary.base_url.unwrap_or_default(), Vec::new())
+			(entry.code, slug.to_uppercase(), entry.base_currency, entry.base_url.unwrap_or_default(), Vec::new())
 		}
 	};
 
@@ -134,16 +133,10 @@ async fn resolve_provider(state: &AppState, country: &str, slug: &str) -> Result
 	// admins can switch a pair off without a redeploy. It also holds the
 	// provider's publication calendar.
 	let mut calendar = CalendarPolicy::permissive(chrono_tz::UTC);
-	if let Some(pool) = state.pool.as_ref() {
-		if let Some(summary) = providers_repo::find_summary_by_code(pool, &code).await? {
-			calendar = CalendarPolicy::from_jsonb(
-				summary.calendar_policy.as_ref(),
-				summary.timezone.parse().unwrap_or(chrono_tz::UTC),
-			);
-			let published = currencies_repo::list_codes_for_provider(pool, summary.providers_id).await?;
-			if !published.is_empty() {
-				currencies = published.into_iter().collect();
-			}
+	if let Some(entry) = state.rate_store.catalog_entry(&code).await? {
+		calendar = entry.calendar;
+		if !entry.currencies.is_empty() {
+			currencies = entry.currencies;
 		}
 	}
 	currencies.iter_mut().for_each(|currency| *currency = currency.to_uppercase());
@@ -200,17 +193,7 @@ async fn country_average(
 /// Currency a pair contributes to the average (Binance `USDT` → `USD`);
 /// itself when unknown.
 async fn average_currency_of(state: &AppState, resolved: &ResolvedProvider, currency: &str) -> String {
-	let Some(pool) = state.pool.as_ref() else {
-		return currency.to_string();
-	};
-	let Ok(Some(providers_id)) = providers_repo::find_id_by_code(pool, &resolved.code).await else {
-		return currency.to_string();
-	};
-	providers_repo::average_currency_map(pool, providers_id)
-		.await
-		.ok()
-		.and_then(|map| map.get(currency).cloned())
-		.unwrap_or_else(|| currency.to_string())
+	state.rate_store.average_currency(&resolved.code, currency).await.unwrap_or_else(|| currency.to_string())
 }
 
 async fn load_rates(
@@ -226,7 +209,8 @@ async fn load_rates(
 		return Ok(cached);
 	}
 
-	let stateless = state.pool.is_none();
+	// Without history the rate in force / next one is derived from a fetch.
+	let stateless = !state.rate_store.keeps_history();
 	let is_aggregator = resolved
 		.implementation
 		.as_ref()
@@ -242,15 +226,13 @@ async fn load_rates(
 		return Ok(response);
 	}
 
-	if let Some(pool) = state.pool.as_ref() {
-		if let Some((mut response, mut ttl)) = db_read(pool, resolved, side, selection).await {
-			debug!(provider = resolved.code, "Rates served from DB.");
-			if is_aggregator {
-				ttl = ttl.min(announce_next_average(state, resolved, &mut response).await);
-			}
-			cache_write(&state.cache, &cache_key, &response, ttl).await;
-			return Ok(response);
+	if let Some((mut response, mut ttl)) = state.rate_store.stored_rates(resolved, side, selection).await {
+		debug!(provider = resolved.code, "Rates served from the store.");
+		if is_aggregator {
+			ttl = ttl.min(announce_next_average(state, resolved, &mut response).await);
 		}
+		cache_write(&state.cache, &cache_key, &response, ttl).await;
+		return Ok(response);
 	}
 
 	// With a DB, a "next" rate only exists once stored; without one, it may
@@ -282,16 +264,19 @@ async fn load_rates(
 		AppError::Upstream(format!("{} fetch failed: {error}", resolved.display_name))
 	})?;
 
-	if let Some(pool) = state.pool.as_ref() {
-		match persist(state, pool, &resolved.code, &fetched).await {
-			Ok(()) => {
-				if let Some((response, ttl)) = db_read(pool, resolved, side, selection).await {
-					cache_write(&state.cache, &cache_key, &response, ttl).await;
-					return Ok(response);
-				}
+	// Kept and read back so the answer has the stored shape (previous rate,
+	// validity); the null store keeps nothing and falls through.
+	match state.rate_store.save(&resolved.code, &fetched).await {
+		Ok(inserted) => {
+			if inserted > 0 {
+				rate_service::refresh_aggregates(state, &resolved.code).await;
 			}
-			Err(error) => warn!(provider = resolved.code, %error, "Failed to persist live-fetched rates."),
+			if let Some((response, ttl)) = state.rate_store.stored_rates(resolved, side, selection).await {
+				cache_write(&state.cache, &cache_key, &response, ttl).await;
+				return Ok(response);
+			}
 		}
+		Err(error) => warn!(provider = resolved.code, %error, "Failed to persist live-fetched rates."),
 	}
 
 	let (response, switch) = response_from_raw(resolved, provider.as_ref(), &fetched, side, selection, Utc::now());
@@ -340,94 +325,6 @@ async fn cache_write(cache: &Cache, cache_key: &CacheKey, response: &RatesListRe
 		}
 		Err(error) => warn!(%cache_key, %error, "Failed to encode rates for cache."),
 	}
-}
-
-/// Every published currency must have a stored rate; partial coverage is a
-/// miss so consumers never get an incomplete payload. The TTL is the
-/// shortest across currencies.
-async fn db_read(
-	pool:      &PgPool,
-	resolved:  &ResolvedProvider,
-	side:      TradeSide,
-	selection: RateSelection,
-) -> Option<(RatesListResponse, Duration)> {
-	let providers_id = match providers_repo::find_id_by_code(pool, &resolved.code).await {
-		Ok(Some(id)) => id,
-		Ok(None) => return None,
-		Err(error) => {
-			warn!(provider = resolved.code, %error, "DB error resolving provider.");
-			return None;
-		}
-	};
-	if resolved.currencies.is_empty() {
-		return None;
-	}
-
-	let now = Utc::now();
-	let mut rates = BTreeMap::new();
-	let mut latest: Option<DateTime<Utc>> = None;
-	let mut ttl = rate_service::MAX_CACHE_TTL;
-
-	for currency in &resolved.currencies {
-		let currencies_id = match currencies_repo::find_id_by_code(pool, currency).await {
-			Ok(Some(id)) => id,
-			Ok(None) => return None,
-			Err(error) => {
-				warn!(provider = resolved.code, currency, %error, "DB error resolving currency.");
-				return None;
-			}
-		};
-		let current = match rate_service::rate_at(pool, providers_id, currencies_id, side, selection, now).await {
-			Ok(Some(current)) => current,
-			Ok(None) => {
-				debug!(provider = resolved.code, currency, "No stored rate; DB read is a miss.");
-				return None;
-			}
-			Err(error) => {
-				warn!(provider = resolved.code, currency, %error, "DB error reading current rate.");
-				return None;
-			}
-		};
-		let stamp = current.legacy_timestamp(&resolved.calendar);
-		latest = Some(latest.map_or(stamp, |prev| prev.max(stamp)));
-		let rate_ttl = match current.latest.valid_until {
-			Some(_) => current.cache_ttl(now),
-			None => resolved.open_ended_ttl,
-		};
-		ttl = ttl.min(rate_ttl);
-		// Never cache past the moment the answer changes (next rate takes
-		// effect) — the 30 s floor of `cache_ttl` does not apply here.
-		if let Some(switch) = current.time_to_switch(now, selection) {
-			ttl = ttl.min(switch);
-		}
-		rates.insert(
-			currency.clone(),
-			current.to_response(&resolved.display_name, &resolved.base_currency, currency, &resolved.calendar),
-		);
-	}
-
-	let response = RatesListResponse {
-		source:        resolved.display_name.clone(),
-		base_url:      resolved.base_url.clone(),
-		timestamp:     latest.unwrap_or(now).to_rfc3339(),
-		base_currency: resolved.base_currency.clone(),
-		rates,
-	};
-	Some((response, ttl))
-}
-
-async fn persist(state: &AppState, pool: &PgPool, code: &str, rates: &[RawRate]) -> Result<(), String> {
-	let providers_id = providers_repo::find_id_by_code(pool, code)
-		.await
-		.map_err(|error| format!("provider lookup failed: {error}"))?
-		.ok_or_else(|| format!("provider `{code}` not in the catalog"))?;
-	let inserted = rate_service::persist_raw_rates(pool, providers_id, rates)
-		.await
-		.map_err(|error| format!("persist failed: {error}"))?;
-	if inserted > 0 {
-		rate_service::refresh_aggregates(state, code).await;
-	}
-	Ok(())
 }
 
 /// Minimum sources for an average — never published from one side.
