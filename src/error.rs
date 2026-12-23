@@ -57,9 +57,9 @@ pub enum AppError {
 	#[error("too many requests: {detail}")]
 	TooManyRequests { detail: String, retry_after: u64 },
 
-	/// 500. `context` says what was being done and `source` keeps the
-	/// original error, so the log carries the whole cause chain. Neither
-	/// reaches the client.
+	/// Status 500: `context` says what was being done and `source` keeps
+	/// the original error, so the log carries the whole cause chain.
+	/// Neither reaches the client.
 	#[error("internal error: {context}")]
 	Internal {
 		context: String,
