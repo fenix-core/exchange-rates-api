@@ -6,7 +6,7 @@
 // `job::run_fetch_with_retry`, which owns retries, the `rate_fetch_attempts`
 // audit, persistence and the `lock:fetch:{providers_id}` distributed lock.
 //
-// `spawn_reload_loop` re-runs `sync_provider_jobs` every
+// `run_reload_loop` re-runs `sync_provider_jobs` every
 // `SCHEDULER_RELOAD_INTERVAL_S`, diffing the `providers` table against the
 // registered jobs (added / disabled / cron or timezone changed), so catalog
 // edits apply without a restart (spec 07 "Reload dinámico").
@@ -29,6 +29,7 @@ use std::sync::Arc;
 use chrono_tz::Tz;
 use tokio::sync::Mutex;
 use tokio_cron_scheduler::{Job, JobScheduler, JobSchedulerError};
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -306,22 +307,23 @@ pub async fn sync_provider_jobs(scheduler: &Scheduler, state: &AppState) -> Sync
 	report
 }
 
-/// Re-sync jobs every `reload_interval` for the lifetime of the process.
-pub fn spawn_reload_loop(scheduler: Scheduler, state: AppState) -> tokio::task::JoinHandle<()> {
-	tokio::spawn(async move {
-		let mut ticker = tokio::time::interval(scheduler.reload_interval());
-		ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-		ticker.tick().await; // first tick fires immediately; startup already synced
-		loop {
-			ticker.tick().await;
-			let report = sync_provider_jobs(&scheduler, &state).await;
-			if report.changed() {
-				info!(?report, "Scheduler reload applied provider changes.");
-			} else {
-				debug!(?report, "Scheduler reload: no provider changes.");
-			}
+/// Re-sync jobs every `reload_interval` until `shutdown` is cancelled.
+pub async fn run_reload_loop(scheduler: Scheduler, state: AppState, shutdown: CancellationToken) {
+	let mut ticker = tokio::time::interval(scheduler.reload_interval());
+	ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+	ticker.tick().await; // first tick fires immediately; startup already synced
+	loop {
+		tokio::select! {
+			() = shutdown.cancelled() => return,
+			_ = ticker.tick() => {}
 		}
-	})
+		let report = sync_provider_jobs(&scheduler, &state).await;
+		if report.changed() {
+			info!(?report, "Scheduler reload applied provider changes.");
+		} else {
+			debug!(?report, "Scheduler reload: no provider changes.");
+		}
+	}
 }
 
 /// Build the cron job for one provider. The schedule is evaluated in the

@@ -17,6 +17,8 @@
 //   `SSE_REPLAY_HOURS`, then switches to the broadcast.
 // * A client too slow for the broadcast buffer is disconnected; it comes
 //   back with `Last-Event-ID` and replays instead of silently losing events.
+// * On shutdown (`EventHub::close`) every open stream ends and new ones are
+//   refused, so the HTTP drain completes; clients resume on another replica.
 //
 //   SSE_POLL_INTERVAL_S=2            how often each replica polls the outbox
 //   SSE_MAX_CONNECTIONS=1000         open streams per replica
@@ -35,6 +37,7 @@ use serde::Serialize;
 use sqlx::PgPool;
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -230,6 +233,8 @@ struct Inner {
 	config:      StreamConfig,
 	sender:      broadcast::Sender<Arc<StreamEvent>>,
 	connections: Mutex<Connections>,
+	/// Cancelled by [`EventHub::close`]: ends every client stream.
+	closing:     CancellationToken,
 }
 
 #[derive(Default)]
@@ -243,6 +248,8 @@ struct Connections {
 pub enum ConnectionRefused {
 	ReplicaFull,
 	TooManyFromIp,
+	/// The replica is shutting down.
+	Closing,
 }
 
 impl std::fmt::Debug for EventHub {
@@ -258,7 +265,9 @@ impl std::fmt::Debug for EventHub {
 impl EventHub {
 	pub fn new(config: StreamConfig) -> Self {
 		let (sender, _) = broadcast::channel(BROADCAST_CAPACITY);
-		Self { inner: Arc::new(Inner { config, sender, connections: Mutex::default() }) }
+		Self {
+			inner: Arc::new(Inner { config, sender, connections: Mutex::default(), closing: CancellationToken::new() }),
+		}
 	}
 
 	pub fn config(&self) -> StreamConfig {
@@ -269,8 +278,16 @@ impl EventHub {
 		self.inner.connections.lock().map(|connections| connections.total).unwrap_or_default()
 	}
 
+	/// End every open stream and refuse new ones (graceful shutdown).
+	pub fn close(&self) {
+		self.inner.closing.cancel();
+	}
+
 	/// Reserve a stream slot for `ip`; released when the guard drops.
 	pub fn connect(&self, ip: Option<IpAddr>) -> Result<ConnectionGuard, ConnectionRefused> {
+		if self.inner.closing.is_cancelled() {
+			return Err(ConnectionRefused::Closing);
+		}
 		let mut connections = self.inner.connections.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 		if connections.total >= self.inner.config.max_connections {
 			return Err(ConnectionRefused::ReplicaFull);
@@ -292,21 +309,22 @@ impl EventHub {
 		}
 	}
 
-	/// Poll the outbox for the lifetime of the process.
-	pub fn spawn_poller(&self, pool: PgPool) -> tokio::task::JoinHandle<()> {
-		let hub = self.clone();
-		tokio::spawn(async move {
-			info!(config = ?hub.config(), "Event stream poller started.");
-			let mut poller = Poller::default();
-			let mut ticker = tokio::time::interval(hub.config().poll_interval);
-			ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-			loop {
-				ticker.tick().await;
-				if let Err(error) = poller.poll(&pool, &hub).await {
-					warn!(%error, "Event stream poll failed; retrying next tick.");
-				}
+	/// Poll the outbox until `shutdown` is cancelled.
+	pub async fn run_poller(self, pool: PgPool, shutdown: CancellationToken) {
+		info!(config = ?self.config(), "Event stream poller started.");
+		let mut poller = Poller::default();
+		let mut ticker = tokio::time::interval(self.config().poll_interval);
+		ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+		loop {
+			tokio::select! {
+				() = shutdown.cancelled() => break,
+				_ = ticker.tick() => {}
 			}
-		})
+			if let Err(error) = poller.poll(&pool, &self).await {
+				warn!(%error, "Event stream poll failed; retrying next tick.");
+			}
+		}
+		info!("Event stream poller stopped.");
 	}
 
 	/// Open a client stream: replay after `last_event_id` (if any), then
@@ -323,6 +341,7 @@ impl EventHub {
 		// Subscribe before replaying so nothing falls between the two.
 		let mut live = self.inner.sender.subscribe();
 		let replay_window = self.inner.config.replay_window;
+		let closing = self.inner.closing.clone();
 		tokio::spawn(async move {
 			let _guard = guard;
 			let hello = Event::default().retry(CLIENT_RETRY).comment("connected");
@@ -349,6 +368,9 @@ impl EventHub {
 			loop {
 				tokio::select! {
 					() = sender.closed() => return,
+					// Dropping `sender` ends the response body; the client
+					// reconnects (another replica) with `Last-Event-ID`.
+					() = closing.cancelled() => return,
 					received = live.recv() => match received {
 						Ok(event) => {
 							if replayed.remove(&event.seq) || !filter.matches(&event) {
@@ -499,5 +521,13 @@ mod tests {
 		drop(first);
 		assert_eq!(hub.open_connections(), 2);
 		assert!(hub.connect(ip).is_ok(), "slot released on drop");
+	}
+
+	#[test]
+	fn a_closed_hub_refuses_streams() {
+		let hub = EventHub::new(StreamConfig::default());
+		assert!(hub.connect(None).is_ok());
+		hub.close();
+		assert_eq!(hub.connect(None).err(), Some(ConnectionRefused::Closing));
 	}
 }

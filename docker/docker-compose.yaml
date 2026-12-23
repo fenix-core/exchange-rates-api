@@ -7,6 +7,8 @@ services:
     container_name: "${COMPOSE_PROJECT_NAME}_rest-api"
     hostname: rest-api
     restart: on-failure
+    # Time between SIGTERM and SIGKILL; see SHUTDOWN_GRACE_PERIOD_S below.
+    stop_grace_period: 15s
     profiles:
       - ''
       - api
@@ -64,6 +66,9 @@ services:
       WEBHOOKS_MAX_PER_USER: ${REST_API_WEBHOOKS_MAX_PER_USER:-5}
       SSE_ENABLED: ${REST_API_SSE_ENABLED:-Y}
       SSE_MAX_CONNECTIONS_PER_IP: ${REST_API_SSE_MAX_CONNECTIONS_PER_IP:-5}
+      # Graceful shutdown on SIGTERM (drain HTTP + SSE, flush usage). Must stay
+      # below `stop_grace_period`, or Docker SIGKILLs mid-drain.
+      SHUTDOWN_GRACE_PERIOD_S: ${REST_API_SHUTDOWN_GRACE_PERIOD_S:-8}
       # Accounts + API keys (Fase 4). Empty JWT_SECRET = /auth, /me off.
       JWT_SECRET: ${REST_API_JWT_SECRET:-}
       JWT_ACCESS_TTL_S: ${REST_API_JWT_ACCESS_TTL_S:-900}

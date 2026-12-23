@@ -22,6 +22,7 @@ use std::time::Duration;
 use chrono::Utc;
 use sqlx::PgPool;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use super::webhook::{self, Clients, WebhookBody, MAX_ATTEMPTS};
@@ -55,25 +56,29 @@ pub async fn tick(pool: &PgPool, config: &NotificationsConfig, clients: &Clients
 }
 
 /// Spawn the worker for the lifetime of the process.
-pub fn spawn(pool: PgPool, config: NotificationsConfig) -> tokio::task::JoinHandle<()> {
-	tokio::spawn(async move {
-		let clients = Clients::new(&config);
-		let mut ticker = tokio::time::interval(config.poll_interval);
-		ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-		info!(
-			interval = ?config.poll_interval,
-			channels = ?config.available_channels(),
-			"Notification dispatcher started."
-		);
-		loop {
-			ticker.tick().await;
-			match tick(&pool, &config, &clients).await {
-				Ok(report) if report != TickReport::default() => info!(?report, "Notifications dispatched."),
-				Ok(_) => {}
-				Err(error) => warn!(%error, "Notification dispatcher tick failed; retrying next tick."),
-			}
+pub async fn run(pool: PgPool, config: NotificationsConfig, shutdown: CancellationToken) {
+	let clients = Clients::new(&config);
+	let mut ticker = tokio::time::interval(config.poll_interval);
+	ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+	info!(
+		interval = ?config.poll_interval,
+		channels = ?config.available_channels(),
+		"Notification dispatcher started."
+	);
+	loop {
+		// A tick already running finishes (its deliveries are recorded);
+		// shutdown only stops the next one from starting.
+		tokio::select! {
+			() = shutdown.cancelled() => break,
+			_ = ticker.tick() => {}
 		}
-	})
+		match tick(&pool, &config, &clients).await {
+			Ok(report) if report != TickReport::default() => info!(?report, "Notifications dispatched."),
+			Ok(_) => {}
+			Err(error) => warn!(%error, "Notification dispatcher tick failed; retrying next tick."),
+		}
+	}
+	info!("Notification dispatcher stopped.");
 }
 
 /// Step 1. Returns (events dispatched, webhook deliveries created).

@@ -78,6 +78,7 @@ Loaded from `.env`. Minimum required to run locally:
 | `SSE_MAX_CONNECTIONS` | `1000` | Open event streams per replica. |
 | `SSE_MAX_CONNECTIONS_PER_IP` | `5` | Open event streams per client IP and replica (429 past it). |
 | `SSE_REPLAY_HOURS` | `24` | How far back a reconnect with `Last-Event-ID` may resume. |
+| `SHUTDOWN_GRACE_PERIOD_S` | `8` | On SIGTERM/SIGINT: stop accepting connections, end open event streams, finish in-flight requests and background ticks, flush API key usage — within this many seconds. Keep it below the orchestrator's stop timeout (Docker default 10 s; the bundled compose sets `stop_grace_period: 15s`). |
 | `JWT_SECRET` | *(empty)* | HS256 secret (≥ 32 bytes) for access tokens. Empty or shorter, or no database → `/auth/*` and `/me/*` are not mounted. |
 | `JWT_ACCESS_TTL_S` | `900` | Access token lifetime (seconds). |
 | `JWT_REFRESH_TTL_DAYS` | `30` | Refresh token lifetime (days); refresh tokens rotate on every use. |

@@ -21,6 +21,7 @@ pub mod repository;
 pub mod routes;
 pub mod scheduler;
 pub mod services;
+pub mod shutdown;
 pub mod v1;
 
 #[cfg(test)]
