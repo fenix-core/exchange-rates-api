@@ -73,6 +73,11 @@ Cargadas desde `.env`. Mínimas para correr local:
 | `WEBHOOK_ALLOW_HTTP` | `N` | Aceptar URLs `http://` (solo desarrollo). |
 | `WEBHOOK_ALLOW_PRIVATE_TARGETS` | `N` | Permitir que `/me/webhooks` apunte a direcciones loopback/privadas — desactiva la protección SSRF (solo desarrollo). |
 | `WEBHOOKS_MAX_PER_USER` | `5` | Suscripciones `/me/webhooks` activas por usuario. |
+| `SSE_ENABLED` | `Y` | Sirve `GET /v1/events` y enruta eventos al canal `sse` (requiere base de datos y `NOTIFICATIONS_ENABLED`). |
+| `SSE_POLL_INTERVAL_S` | `2` | Cada cuánto cada réplica lee del outbox los eventos nuevos para el stream. |
+| `SSE_MAX_CONNECTIONS` | `1000` | Streams abiertos por réplica. |
+| `SSE_MAX_CONNECTIONS_PER_IP` | `5` | Streams abiertos por IP de cliente y réplica (429 al superarlo). |
+| `SSE_REPLAY_HOURS` | `24` | Hasta cuándo atrás puede reanudar una reconexión con `Last-Event-ID`. |
 | `IMPORT_SPOOL_DIR` | *temp del sistema*`/exchange-rates-imports` | Directorio donde se guardan los uploads de importación mientras corre el job en segundo plano. |
 
 Si `DB_URL` está vacío, o la base de datos no responde al arrancar, la API funciona **sin persistencia**: cada proveedor se consulta en vivo (Binance P2P incluido) y el resultado se cachea (BCV/BCRA/TRM 5 min, Binance 30 min), y el Dólar Promedio se calcula al vuelo con los demás proveedores de VE. Sin histórico, sin comparación con la tasa previa, sin scheduler ni notificaciones; el BCV muestra la última tasa publicada en su página (que puede ser la próxima). La conexión solo se intenta al arrancar: reiniciar cuando la base de datos esté disponible.
@@ -224,6 +229,10 @@ GET /v1/ve/promedio/usd                → Dólar Promedio: media de los proveed
                                          campo `average`).
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Histórico almacenado (raw|daily|weekly|monthly)
+GET /v1/events?provider=&country=&currency=&events=
+                                       → Server-Sent Events: rate.published / rate.effective / provider.fetch_failed
+                                         (data = el mismo cuerpo del webhook). Reconectar con Last-Event-ID
+                                         reenvía lo perdido. Detrás de nginx responde con X-Accel-Buffering: no.
 
 POST /admin/providers/{code}/import    → Importación masiva (multipart; requiere ADMIN_API_TOKEN)
 GET  /admin/imports/{id}               → Estado del job de importación

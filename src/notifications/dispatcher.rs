@@ -7,7 +7,8 @@
 //      resolve the effective channel policy of each event's provider, and
 //      enqueue one `webhook_deliveries` row per matching subscription when
 //      the webhook channel applies. Events are marked dispatched in the
-//      same transaction.
+//      same transaction — and `streamable` when the policy routes them to
+//      `sse`, so every replica's `stream::EventHub` picks them up.
 //   2. `deliver_due` — lease due deliveries, POST them signed, record the
 //      outcome (success / retry per the spec 11 schedule / dead letter).
 //
@@ -24,7 +25,7 @@ use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
 use super::webhook::{self, Clients, WebhookBody, MAX_ATTEMPTS};
-use super::{resolve, NotificationsConfig, PolicyDocument, CHANNEL_WEBHOOK};
+use super::{resolve, NotificationsConfig, PolicyDocument, CHANNEL_SSE, CHANNEL_WEBHOOK};
 use crate::repository::webhooks_repo::{self, AttemptResult, ClaimedDelivery};
 use crate::repository::{events_repo, notification_policy_repo};
 
@@ -88,6 +89,7 @@ pub async fn fan_out(pool: &PgPool, config: &NotificationsConfig) -> Result<(usi
 	let available = config.available_channels();
 	let mut providers: HashMap<i64, (String, PolicyDocument)> = HashMap::new();
 	let mut created = 0;
+	let mut streamable: Vec<i64> = Vec::new();
 
 	for event in &events {
 		let (provider_code, override_doc) = match event.providers_id {
@@ -105,6 +107,9 @@ pub async fn fan_out(pool: &PgPool, config: &NotificationsConfig) -> Result<(usi
 		};
 
 		let effective = resolve(&global, &override_doc, &available);
+		if effective.delivers(CHANNEL_SSE, &event.event_type) {
+			streamable.push(event.domain_events_id);
+		}
 		if effective.delivers(CHANNEL_WEBHOOK, &event.event_type) {
 			let currency = event.payload.get("currency").and_then(|value| value.as_str());
 			created += webhooks_repo::enqueue_for_event(
@@ -121,7 +126,7 @@ pub async fn fan_out(pool: &PgPool, config: &NotificationsConfig) -> Result<(usi
 	}
 
 	let ids: Vec<i64> = events.iter().map(|event| event.domain_events_id).collect();
-	events_repo::mark_dispatched(&mut *tx, &ids).await?;
+	events_repo::mark_dispatched(&mut *tx, &ids, &streamable).await?;
 	tx.commit().await?;
 	Ok((events.len(), created))
 }

@@ -560,3 +560,160 @@ async fn me_webhooks_refuse_internal_targets(pool: PgPool) {
 		sqlx::query_scalar("SELECT last_error FROM webhook_deliveries WHERE result = 'retrying'").fetch_all(&pool).await.unwrap();
 	assert!(errors.iter().all(Option::is_some));
 }
+
+
+
+// =====================================================================
+// Event stream (`GET /v1/events`)
+// =====================================================================
+
+fn sse_config() -> NotificationsConfig {
+	NotificationsConfig { sse_enabled: true, ..config() }
+}
+
+async fn streamable_count(pool: &PgPool) -> i64 {
+	count(pool, "SELECT count(*) FROM domain_events WHERE streamable").await
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn the_sse_channel_policy_decides_what_is_streamable(pool: PgPool) {
+	publish_usd(&pool, "36.10", "2026-05-04T13:00:00Z").await;
+	dispatcher::tick(&pool, &config(), &webhook::Clients::new(&config())).await.unwrap();
+	assert_eq!(streamable_count(&pool).await, 0, "deployment without the stream");
+
+	publish_usd(&pool, "36.20", "2026-05-05T13:00:00Z").await;
+	dispatcher::tick(&pool, &sse_config(), &webhook::Clients::new(&sse_config())).await.unwrap();
+	assert_eq!(streamable_count(&pool).await, 2, "global policy lists sse");
+
+	sqlx::query("UPDATE providers SET notification_policy = '{\"channels\": [\"webhook\"]}' WHERE code = $1")
+		.bind(BCV)
+		.execute(&pool)
+		.await
+		.unwrap();
+	publish_usd(&pool, "36.30", "2026-05-06T13:00:00Z").await;
+	dispatcher::tick(&pool, &sse_config(), &webhook::Clients::new(&sse_config())).await.unwrap();
+	assert_eq!(streamable_count(&pool).await, 2, "provider override without sse");
+	assert_eq!(count(&pool, "SELECT count(*) FROM domain_events WHERE status = 'pending'").await, 0);
+}
+
+mod event_stream {
+	use std::time::Duration;
+
+	use axum::body::BodyDataStream;
+	use tokio_stream::StreamExt;
+	use tower::ServiceExt;
+
+	use super::*;
+	use crate::notifications::stream::{EventHub, Poller, StreamConfig};
+	use crate::routes::build_router;
+
+	fn stream_state(pool: PgPool, hub: &EventHub) -> AppState {
+		state_with(pool, vec![]).with_notifications(sse_config()).with_event_hub(Some(hub.clone()))
+	}
+
+	async fn connect(state: &AppState, uri: &str, last_event_id: Option<&str>) -> (StatusCode, HeaderMap, BodyDataStream) {
+		let mut builder = Request::builder().uri(uri);
+		if let Some(id) = last_event_id {
+			builder = builder.header("last-event-id", id);
+		}
+		let response = build_router(state.clone()).oneshot(builder.body(Body::empty()).unwrap()).await.unwrap();
+		let (parts, body) = response.into_parts();
+		(parts.status, parts.headers, body.into_data_stream())
+	}
+
+	/// Next SSE message that is not a bare comment.
+	async fn next_message(body: &mut BodyDataStream) -> String {
+		loop {
+			let chunk = tokio::time::timeout(Duration::from_secs(5), body.next())
+				.await
+				.expect("no SSE message within 5 s")
+				.expect("stream ended")
+				.unwrap();
+			let text = String::from_utf8(chunk.to_vec()).unwrap();
+			if text.lines().any(|line| line.starts_with("data:")) {
+				return text;
+			}
+		}
+	}
+
+	fn field<'a>(message: &'a str, name: &str) -> &'a str {
+		message
+			.lines()
+			.find_map(|line| line.strip_prefix(&format!("{name}:")))
+			.map(str::trim)
+			.unwrap_or_default()
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	#[ignore = "requires Postgres (DATABASE_URL)"]
+	async fn streams_live_events_through_filters_and_replays_after_last_event_id(pool: PgPool) {
+		let hub = EventHub::new(StreamConfig::default());
+		let state = stream_state(pool.clone(), &hub);
+
+		let (status, headers, mut body) = connect(&state, "/v1/events?events=rate.published&currency=usd", None).await;
+		assert_eq!(status, StatusCode::OK);
+		assert_eq!(headers["content-type"], "text/event-stream");
+		assert_eq!(headers["x-accel-buffering"], "no");
+		assert_eq!(hub.open_connections(), 1);
+		// Let the client task subscribe before the poller runs.
+		tokio::time::sleep(Duration::from_millis(50)).await;
+
+		publish_usd(&pool, "36.10", "2026-05-04T13:00:00Z").await;
+		dispatcher::tick(&pool, &sse_config(), &webhook::Clients::new(&sse_config())).await.unwrap();
+		let mut poller = Poller::default();
+		assert_eq!(poller.poll(&pool, &hub).await.unwrap(), 2, "published + effective");
+		assert_eq!(poller.poll(&pool, &hub).await.unwrap(), 0, "lookback never re-sends");
+
+		let message = next_message(&mut body).await;
+		assert_eq!(field(&message, "event"), "rate.published", "effective filtered out");
+		let data: JsonValue = serde_json::from_str(field(&message, "data")).unwrap();
+		assert_eq!(data["type"], "rate.published");
+		assert_eq!(data["data"]["currency"], "USD");
+		assert_eq!(data["data"]["rate"], "36.100000000000");
+		assert_eq!(field(&message, "id"), data["id"].as_str().unwrap());
+
+		// Reconnect after the first event of the pair: the second is replayed.
+		let ids: Vec<uuid::Uuid> =
+			sqlx::query_scalar("SELECT uuid FROM domain_events WHERE streamable ORDER BY dispatched_at, domain_events_id")
+				.fetch_all(&pool)
+				.await
+				.unwrap();
+		let first = ids[0].to_string();
+		let (status, _, mut replay) = connect(&state, "/v1/events", Some(&first)).await;
+		assert_eq!(status, StatusCode::OK);
+		let message = next_message(&mut replay).await;
+		assert_eq!(field(&message, "id"), ids[1].to_string());
+
+		drop(body);
+		drop(replay);
+		tokio::time::sleep(Duration::from_millis(50)).await;
+		assert_eq!(hub.open_connections(), 0, "slots released when clients leave");
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	#[ignore = "requires Postgres (DATABASE_URL)"]
+	async fn rejects_bad_queries_and_caps_connections_per_ip(pool: PgPool) {
+		let hub = EventHub::new(StreamConfig { max_per_ip: 1, ..StreamConfig::default() });
+		let state = stream_state(pool, &hub);
+
+		let (status, _, _) = connect(&state, "/v1/events?events=rate.updated", None).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST);
+		let (status, _, _) = connect(&state, "/v1/events", Some("not-a-uuid")).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST);
+
+		let (status, _, _open) = connect(&state, "/v1/events", None).await;
+		assert_eq!(status, StatusCode::OK);
+		let (status, headers, _) = connect(&state, "/v1/events", None).await;
+		assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+		assert!(headers.contains_key("retry-after"));
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	#[ignore = "requires Postgres (DATABASE_URL)"]
+	async fn is_not_mounted_without_a_hub(pool: PgPool) {
+		let state = state_with(pool, vec![]);
+		let (status, _, _) = connect(&state, "/v1/events", None).await;
+		assert_ne!(status, StatusCode::OK);
+	}
+}
