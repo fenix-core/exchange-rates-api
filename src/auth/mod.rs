@@ -34,11 +34,10 @@ pub mod webhooks;
 #[cfg(test)]
 mod integration_tests;
 
-use std::env;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tracing::warn;
+use crate::config::Reader;
 
 /// Minimum `JWT_SECRET` length in bytes (HS256 key ≥ hash output size).
 pub const MIN_SECRET_LEN: usize = 32;
@@ -57,28 +56,17 @@ pub struct AuthConfig {
 }
 
 impl AuthConfig {
-	/// Read the `JWT_*` / `API_KEY*` variables. `None` (auth disabled) when
-	/// `JWT_SECRET` is unset or shorter than [`MIN_SECRET_LEN`].
-	pub fn from_env() -> Option<Self> {
-		let secret = env::var("JWT_SECRET").ok()?.trim().to_string();
-		if secret.is_empty() {
-			return None;
-		}
-		if secret.len() < MIN_SECRET_LEN {
-			warn!("`JWT_SECRET` is shorter than {} bytes — auth API disabled.", MIN_SECRET_LEN);
-			return None;
-		}
-		let access_ttl = env_u64("JWT_ACCESS_TTL_S").map_or(DEFAULT_ACCESS_TTL, Duration::from_secs);
-		let refresh_days = env_u64("JWT_REFRESH_TTL_DAYS").unwrap_or(DEFAULT_REFRESH_TTL_DAYS);
-		let api_key_env = match env::var("API_KEY_ENV").ok().as_deref().map(str::trim) {
-			Some("test") => "test",
-			_ => "live",
-		};
-		let max_keys_per_user = env_u64("API_KEYS_MAX_PER_USER")
-			.and_then(|value| i64::try_from(value).ok())
-			.unwrap_or(DEFAULT_MAX_KEYS_PER_USER);
+	/// `JWT_SECRET[_FILE]` (≥ [`MIN_SECRET_LEN`] bytes; unset = accounts
+	/// off), `JWT_ACCESS_TTL_S`, `JWT_REFRESH_TTL_DAYS`, `API_KEY_ENV`
+	/// (`live` | `test`), `API_KEYS_MAX_PER_USER`.
+	pub fn read(reader: &mut Reader) -> Option<Self> {
+		let secret = reader.secret_min_len("JWT_SECRET", MIN_SECRET_LEN);
+		let access_ttl = reader.seconds("JWT_ACCESS_TTL_S", DEFAULT_ACCESS_TTL);
+		let refresh_days: u64 = reader.positive("JWT_REFRESH_TTL_DAYS", DEFAULT_REFRESH_TTL_DAYS);
+		let api_key_env = reader.one_of("API_KEY_ENV", &["live", "test"], "live");
+		let max_keys_per_user: i64 = reader.positive("API_KEYS_MAX_PER_USER", DEFAULT_MAX_KEYS_PER_USER);
 		Some(Self {
-			jwt_secret: Arc::from(secret.into_bytes()),
+			jwt_secret: Arc::from(secret?.into_bytes()),
 			access_ttl,
 			refresh_ttl: Duration::from_secs(refresh_days * 24 * 3600),
 			api_key_env,
@@ -109,16 +97,5 @@ impl std::fmt::Debug for AuthConfig {
 			.field("api_key_env", &self.api_key_env)
 			.field("max_keys_per_user", &self.max_keys_per_user)
 			.finish()
-	}
-}
-
-fn env_u64(name: &str) -> Option<u64> {
-	let raw = env::var(name).ok()?;
-	match raw.trim().parse::<u64>() {
-		Ok(value) if value > 0 => Some(value),
-		_ => {
-			warn!(variable = name, value = raw, "Invalid value — using the default.");
-			None
-		}
 	}
 }

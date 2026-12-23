@@ -8,8 +8,6 @@ use tracing::debug;
 
 use super::error::CacheError;
 
-const DEFAULT_CLEANUP_INTERVAL_SECS: u64 = 60;
-
 #[derive(Debug, Clone)]
 struct Entry {
 	value: String,
@@ -33,23 +31,23 @@ pub struct InMemoryCache {
 }
 
 impl InMemoryCache {
+	/// Sweep expired entries every 60 s.
 	pub fn new() -> Self {
+		Self::with_cleanup_interval(super::url::DEFAULT_CLEANUP_INTERVAL)
+	}
+
+	pub fn with_cleanup_interval(interval: Duration) -> Self {
 		let cache = Self {
 			store: Arc::new(RwLock::new(HashMap::new())),
 		};
-		cache.spawn_cleanup_task();
+		cache.spawn_cleanup_task(interval);
 		cache
 	}
 
-	fn spawn_cleanup_task(&self) {
-		let interval_secs = std::env::var("CACHE_MEMORY_CLEANUP_INTERVAL_SECS")
-			.ok()
-			.and_then(|value| value.parse::<u64>().ok())
-			.unwrap_or(DEFAULT_CLEANUP_INTERVAL_SECS);
-
+	fn spawn_cleanup_task(&self, interval: Duration) {
 		let store = Arc::clone(&self.store);
 		tokio::spawn(async move {
-			let mut ticker = time::interval(Duration::from_secs(interval_secs));
+			let mut ticker = time::interval(interval);
 			ticker.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
 			loop {
 				ticker.tick().await;
@@ -251,7 +249,7 @@ mod tests {
 		cache.set_ex("key", "value", Duration::from_secs(1)).await.unwrap();
 
 		// Past the TTL and past one sweep interval (default 60 s).
-		time::advance(Duration::from_secs(DEFAULT_CLEANUP_INTERVAL_SECS + 1)).await;
+		time::advance(super::super::url::DEFAULT_CLEANUP_INTERVAL + Duration::from_secs(1)).await;
 		tokio::task::yield_now().await;
 		assert!(cache.store.read().await.is_empty());
 	}

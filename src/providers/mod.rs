@@ -24,6 +24,40 @@ pub mod ve;
 /// Currency identifier (ISO 4217 for fiat, free-form for crypto).
 pub type CurrencyCode = String;
 
+/// Per-provider settings.
+#[derive(Clone)]
+pub struct ProvidersConfig {
+	/// `BANXICO_TOKEN[_FILE]` (free SIE registration). `None` = the MX
+	/// provider is not registered.
+	pub banxico_token:        Option<String>,
+	/// `BINANCE_P2P_TRANS_AMOUNT`: reference trade size in VES (positive).
+	pub binance_trans_amount: String,
+}
+
+impl ProvidersConfig {
+	pub fn read(reader: &mut crate::config::Reader) -> Self {
+		let binance_trans_amount = match reader.string("BINANCE_P2P_TRANS_AMOUNT") {
+			None => ve::binance_p2p::DEFAULT_TRANS_AMOUNT.to_string(),
+			Some(value) if value.parse::<Decimal>().is_ok_and(|amount| amount > Decimal::ZERO) => value,
+			Some(value) => {
+				reader.error("BINANCE_P2P_TRANS_AMOUNT", format!("`{value}` must be a positive amount"));
+				ve::binance_p2p::DEFAULT_TRANS_AMOUNT.to_string()
+			}
+		};
+		Self { banxico_token: reader.secret("BANXICO_TOKEN"), binance_trans_amount }
+	}
+}
+
+impl std::fmt::Debug for ProvidersConfig {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("ProvidersConfig")
+			.field("banxico_token", &self.banxico_token.as_ref().map(|_| "<redacted>"))
+			.field("binance_trans_amount", &self.binance_trans_amount)
+			.finish()
+	}
+}
+
 
 
 // ====================================================================

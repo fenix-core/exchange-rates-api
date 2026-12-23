@@ -18,62 +18,37 @@ use tracing::{info, warn};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use exchange_rate_api::app_state::AppState;
-use exchange_rate_api::shutdown::{self, Shutdown};
-use exchange_rate_api::{admin, cache, db, providers, routes, scheduler};
+use exchange_rate_api::config::{AllowedOrigins, AppConfig, AppMode, Loaded};
+use exchange_rate_api::db::DatabaseConfig;
+use exchange_rate_api::providers::ProvidersConfig;
+use exchange_rate_api::shutdown::Shutdown;
+use exchange_rate_api::{cache, db, providers, routes, scheduler};
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
-fn build_cors_layer() -> CorsLayer {
-	let allowed_origins_str = env::var("ALLOWED_ORIGINS").ok();
-
-	match allowed_origins_str {
-		Some(value) if !value.is_empty() => {
-			if value.contains('*') {
-				warn!("`ALLOWED_ORIGINS` contains '*' — CORS allow-all (wildcard mode).");
-				CorsLayer::new()
-					.allow_origin(Any)
-					.allow_methods(Any)
-					.allow_headers(Any)
-					.max_age(Duration::from_secs(3600))
-			} else {
-				info!("Setup CORS with allow origins: {}", value);
-				let origins: Vec<HeaderValue> = value
-					.split(',')
-					.map(str::trim)
-					.filter(|s| !s.is_empty())
-					.filter_map(|s| {
-						info!("Origin allow: {}", s);
-						s.parse::<HeaderValue>().ok()
-					})
-					.collect();
-
-				CorsLayer::new()
-					.allow_origin(origins)
-					.allow_methods([Method::GET, Method::OPTIONS])
-					.allow_headers([
-						HeaderName::from_static("accept"),
-						HeaderName::from_static("authorization"),
-						HeaderName::from_static("content-type"),
-					])
-					.max_age(Duration::from_secs(3600))
-			}
-		}
-		_ => {
-			warn!("`ALLOWED_ORIGINS` not found or empty — CORS allow-all (DEV only).");
+fn build_cors_layer(origins: &AllowedOrigins) -> CorsLayer {
+	match origins {
+		AllowedOrigins::Any => {
+			warn!("`ALLOWED_ORIGINS` unset or `*` — CORS allows any origin (development only).");
 			CorsLayer::new()
 				.allow_origin(Any)
 				.allow_methods(Any)
 				.allow_headers(Any)
 				.max_age(Duration::from_secs(3600))
 		}
-	}
-}
-
-/// `NOTIFICATIONS_ENABLED` (default on): Y/YES/TRUE/T/1 → true.
-fn notifications_enabled() -> bool {
-	match env::var("NOTIFICATIONS_ENABLED") {
-		Ok(value) if !value.is_empty() => matches!(value.to_ascii_uppercase().as_str(), "Y" | "YES" | "TRUE" | "T" | "1"),
-		_ => true,
+		AllowedOrigins::List(origins) => {
+			info!(?origins, "CORS allowed origins.");
+			let origins: Vec<HeaderValue> = origins.iter().filter_map(|origin| origin.parse().ok()).collect();
+			CorsLayer::new()
+				.allow_origin(origins)
+				.allow_methods([Method::GET, Method::OPTIONS])
+				.allow_headers([
+					HeaderName::from_static("accept"),
+					HeaderName::from_static("authorization"),
+					HeaderName::from_static("content-type"),
+				])
+				.max_age(Duration::from_secs(3600))
+		}
 	}
 }
 
@@ -93,11 +68,21 @@ async fn main() -> anyhow::Result<()> {
 	init_tracing();
 
 	let args: Vec<String> = env::args().collect();
-	let mode = args.get(1).map(String::as_str).unwrap_or("serve");
+	let command = args.get(1).map(String::as_str).unwrap_or("serve");
 
-	match mode {
-		"serve" => run_serve().await,
-		"migrate" => run_migrate().await,
+	// Validate everything before touching any dependency: a bad variable
+	// stops here with the full list, not as a silent default later.
+	let Loaded { config, warnings } = AppConfig::from_env()?;
+	for warning in warnings {
+		warn!("{warning}");
+	}
+	for line in config.summary() {
+		info!("Config: {line}");
+	}
+
+	match command {
+		"serve" => run_serve(config).await,
+		"migrate" => run_migrate(&config).await,
 		other => Err(anyhow::anyhow!(
 			"Unknown mode '{}'. Usage: exchange-rate-api [serve|migrate]",
 			other
@@ -107,8 +92,11 @@ async fn main() -> anyhow::Result<()> {
 
 /// One-shot migration runner. Connects with the privileged migration role (DDL),
 /// applies pending migrations, exits. Fails if the database is not configured or unreachable.
-async fn run_migrate() -> anyhow::Result<()> {
-	let migration_url = db::resolve_migration_url()
+async fn run_migrate(config: &AppConfig) -> anyhow::Result<()> {
+	let migration_url = config
+		.database
+		.migration_url
+		.clone()
 		.ok_or_else(|| anyhow::anyhow!("Database not configured — set `DB_MIGRATE_URL`/`DB_URL` or `DB_HOST`+`DB_USER`+`DB_NAME`."))?;
 
 	info!("Running migrations…");
@@ -117,142 +105,69 @@ async fn run_migrate() -> anyhow::Result<()> {
 	Ok(())
 }
 
-async fn run_serve() -> anyhow::Result<()> {
+async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 	let shutdown = Shutdown::new();
 	shutdown.listen_for_signals();
-	let grace_period = shutdown::grace_period_from_env();
+	let grace_period = config.shutdown_grace;
+	let strict = config.mode == AppMode::Persistent;
+	exchange_rate_api::error::set_problem_base_url(config.server.problem_base_url.clone());
 
 	// Before anything records: macros called earlier would be dropped.
-	match exchange_rate_api::metrics::port_from_env() {
-		Some(port) => {
-			if let Some(handle) = exchange_rate_api::metrics::install() {
-				shutdown.spawn(exchange_rate_api::metrics::serve(handle, port, shutdown.clone()));
-			}
+	if let Some(port) = config.metrics_port {
+		if let Some(handle) = exchange_rate_api::metrics::install() {
+			shutdown.spawn(exchange_rate_api::metrics::serve(handle, port, shutdown.clone()));
 		}
-		None => info!("`METRICS_PORT` not set — Prometheus metrics off."),
 	}
 
-	let db_pool: Option<sqlx::PgPool> = match db::resolve_database_url() {
-		Some(database_url) => match db::connect(&database_url).await {
-			Ok(pool) => {
-				info!("PostgreSQL pool established (runtime CRUD role).");
-				if db::should_run_migrations() {
-					// Migrations run with the privileged migration role; fallback to the
-					// runtime URL when no separate migration creds are configured.
-					let migration_url = db::resolve_migration_url().unwrap_or_else(|| database_url.clone());
-					match db::run_migrations(&migration_url).await {
-						Ok(_) => info!("Database migrations applied."),
-						Err(error) => warn!("Failed to run migrations: {}", error),
-					}
-				} else {
-					info!("Skipping startup migrations (`DB_MIGRATE` disabled). Run `exchange-rate-api migrate` to apply on demand.");
-				}
-				Some(pool)
-			}
-			Err(error) => {
-				warn!("Failed to connect to PostgreSQL: {} — running without persistence.", error);
-				None
-			}
-		},
-		None => {
-			info!("No database configuration found (`DB_URL` or `DB_*` vars) — running without persistence.");
-			None
-		}
-	};
+	let db_pool = connect_database(&config.database, strict).await?;
 
-	let cache_backend = match cache::build_cache().await {
+	let cache_backend = match cache::build_cache(&config.cache).await {
 		Ok(backend) => {
 			info!("Cache backend ready: {}.", backend.kind());
 			backend
 		}
+		Err(error) if strict => {
+			return Err(anyhow::anyhow!("cache unreachable ({error}) and `APP_MODE=persistent`"));
+		}
 		Err(error) => {
-			warn!(
-				"Failed to build cache backend: {} — falling back to in-process in-memory cache.",
-				error
-			);
-			cache::Cache::InMemory(cache::InMemoryCache::new())
+			warn!("Failed to build cache backend: {error} — falling back to the in-process cache.");
+			cache::Cache::InMemory(cache::InMemoryCache::with_cleanup_interval(config.cache.memory_cleanup_interval))
 		}
 	};
 
-	let mut provider_list: Vec<Arc<dyn providers::ExchangeProvider>> = vec![
-		Arc::new(providers::ve::bcv::BcvProvider::new()),
-		Arc::new(providers::ve::binance_p2p::BinanceP2pProvider::new()),
-		Arc::new(providers::ve::dolar_promedio::DolarPromedioProvider),
-		Arc::new(providers::ar::bcra::BcraProvider::new()),
-		Arc::new(providers::co::banrep::BanrepProvider::new()),
-	];
-	match providers::mx::banxico::BanxicoProvider::from_env() {
-		Some(banxico) => provider_list.push(Arc::new(banxico)),
-		None => info!("`BANXICO_TOKEN` not set — Banxico (MX) provider disabled."),
-	}
-	let provider_registry = providers::ProviderRegistry::from_providers(provider_list);
-	info!(
-		"Provider registry initialized with {} registered provider(s): {:?}",
-		provider_registry.len(),
-		provider_registry.list_codes()
-	);
+	let provider_registry = build_provider_registry(&config.providers);
 
 	// Scheduler bootstrap. The executor runs for the lifetime of the binary;
-	// the binding keeps it alive while `axum::serve` blocks below. Provider
-	// fetch jobs are registered once `AppState` exists.
-	let job_scheduler = scheduler::build_scheduler().await;
-
-	let server_port: u16 = env::var("PORT")
-		.ok()
-		.and_then(|s| s.parse::<u16>().ok())
-		.unwrap_or_else(|| {
-			info!("`PORT` not defined or invalid — defaulting to 8081.");
-			8081
-		});
+	// provider fetch jobs are registered once `AppState` exists.
+	let job_scheduler = scheduler::build_scheduler(config.scheduler.clone()).await;
 
 	let server_ip = "0.0.0.0";
+	let server_port = config.server.port;
 	info!("Axum server listen on http://{}:{}", server_ip, server_port);
 
-	let admin_token = admin::admin_token_from_env();
-	if admin_token.is_some() {
-		info!("Admin break-glass token enabled (`ADMIN_API_TOKEN` set).");
-	}
-	let auth = exchange_rate_api::auth::AuthConfig::from_env();
-	match (&auth, &db_pool) {
-		(Some(_), Some(_)) => info!("Auth API enabled (`JWT_SECRET` set): /auth/*, /me/*."),
-		(Some(_), None) => warn!("`JWT_SECRET` is set but there is no database — auth API disabled."),
-		_ => {}
-	}
-	let rate_limits = exchange_rate_api::auth::rate_limit::RateLimitConfig::from_env();
-	info!(
-		anonymous_per_minute = rate_limits.anonymous_per_minute,
-		auth_per_minute = rate_limits.auth_per_minute,
-		trusted_proxy_hops = rate_limits.trusted_proxy_hops,
-		"Per-IP rate limits (0 = off)."
-	);
-	let notifications = exchange_rate_api::notifications::NotificationsConfig::from_env();
+	let auth = config.auth.clone().filter(|_| db_pool.is_some());
+	let notifications = config.notifications.clone();
 	// Live event stream (`GET /v1/events`): fed by the dispatcher through
 	// the outbox, so it needs the database and notifications on.
-	let event_hub = (notifications.sse_enabled && db_pool.is_some() && notifications_enabled())
-		.then(|| exchange_rate_api::notifications::stream::EventHub::new(
-			exchange_rate_api::notifications::stream::StreamConfig::from_env(),
-		));
+	let event_hub = (notifications.sse_enabled && db_pool.is_some() && config.notifications_enabled)
+		.then(|| exchange_rate_api::notifications::stream::EventHub::new(config.stream));
 	let app_state = AppState::new(db_pool, cache_backend, provider_registry)
-		.with_admin_token(admin_token)
+		.with_admin_token(config.admin_token.clone())
 		.with_auth(auth)
-		.with_rate_limits(rate_limits)
+		.with_rate_limits(config.rate_limits)
 		.with_notifications(notifications.clone())
 		.with_event_hub(event_hub.clone())
-		.with_shutdown(shutdown.clone());
+		.with_shutdown(shutdown.clone())
+		.with_settings(config.settings.clone());
 
 	// Outbox dispatcher (ADR 0013 stage 2). Runs on every replica; row
 	// locks and leases keep deliveries exactly-once-per-attempt.
-	if let Some(pool) = app_state.pool.clone() {
-		if notifications_enabled() {
-			shutdown.spawn(exchange_rate_api::notifications::dispatcher::run(pool, notifications, shutdown.token()));
-		} else {
-			info!("Notifications disabled (`NOTIFICATIONS_ENABLED` not truthy).");
-		}
+	if let Some(pool) = app_state.pool.clone().filter(|_| config.notifications_enabled) {
+		shutdown.spawn(exchange_rate_api::notifications::dispatcher::run(pool, notifications, shutdown.token()));
 	}
 
 	if let (Some(pool), Some(hub)) = (app_state.pool.clone(), event_hub.as_ref()) {
 		shutdown.spawn(hub.clone().run_poller(pool, shutdown.token()));
-		info!("Event stream enabled: GET /v1/events.");
 	}
 
 	// API key usage history: batched flush of per-key deltas.
@@ -282,7 +197,7 @@ async fn run_serve() -> anyhow::Result<()> {
 		.layer(PropagateRequestIdLayer::new(request_id_header))
 		.layer(CompressionLayer::new())
 		.layer(TimeoutLayer::new(Duration::from_secs(30)))
-		.layer(build_cors_layer());
+		.layer(build_cors_layer(&config.server.allowed_origins));
 
 	let app = routes::build_router(app_state.clone()).layer(middleware);
 
@@ -323,6 +238,57 @@ async fn run_serve() -> anyhow::Result<()> {
 	drain_background(&shutdown, &app_state, job_scheduler, deadline.saturating_duration_since(tokio::time::Instant::now())).await;
 	info!("Shutdown complete.");
 	Ok(())
+}
+
+/// Runtime pool, plus startup migrations when `DB_MIGRATE` is on. In
+/// `persistent` mode a failure aborts; otherwise the binary serves without
+/// persistence (or on the current schema).
+async fn connect_database(config: &DatabaseConfig, strict: bool) -> anyhow::Result<Option<sqlx::PgPool>> {
+	let Some(database_url) = config.url.as_deref() else {
+		info!("No database configured — running without persistence.");
+		return Ok(None);
+	};
+	let pool = match db::connect(config, database_url).await {
+		Ok(pool) => pool,
+		Err(error) if strict => return Err(anyhow::anyhow!("database unreachable ({error}) and `APP_MODE=persistent`")),
+		Err(error) => {
+			warn!("Failed to connect to PostgreSQL: {error} — running without persistence.");
+			return Ok(None);
+		}
+	};
+	info!("PostgreSQL pool established (runtime CRUD role).");
+
+	if !config.run_migrations {
+		info!("Skipping startup migrations (`DB_MIGRATE` off). Run `exchange-rate-api migrate` to apply them.");
+		return Ok(Some(pool));
+	}
+	// Migrations use the privileged role; `migration_url` falls back to the
+	// runtime URL when no separate credentials are configured.
+	let migration_url = config.migration_url.as_deref().unwrap_or(database_url);
+	match db::run_migrations(migration_url).await {
+		Ok(()) => info!("Database migrations applied."),
+		Err(error) if strict => return Err(anyhow::anyhow!("migrations failed ({error}) and `APP_MODE=persistent`")),
+		Err(error) => warn!("Failed to run migrations: {error}"),
+	}
+	Ok(Some(pool))
+}
+
+/// Every provider this binary can serve; Banxico only with its token.
+fn build_provider_registry(config: &ProvidersConfig) -> providers::ProviderRegistry {
+	let mut provider_list: Vec<Arc<dyn providers::ExchangeProvider>> = vec![
+		Arc::new(providers::ve::bcv::BcvProvider::new()),
+		Arc::new(providers::ve::binance_p2p::BinanceP2pProvider::with_trans_amount(config.binance_trans_amount.clone())),
+		Arc::new(providers::ve::dolar_promedio::DolarPromedioProvider),
+		Arc::new(providers::ar::bcra::BcraProvider::new()),
+		Arc::new(providers::co::banrep::BanrepProvider::new()),
+	];
+	match config.banxico_token.as_deref() {
+		Some(token) => provider_list.push(Arc::new(providers::mx::banxico::BanxicoProvider::new(token))),
+		None => info!("`BANXICO_TOKEN` not set — Banxico (MX) provider disabled."),
+	}
+	let registry = providers::ProviderRegistry::from_providers(provider_list);
+	info!("Provider registry initialized with {} provider(s): {:?}", registry.len(), registry.list_codes());
+	registry
 }
 
 /// Stop the cron executor, wait for the background loops, then write the

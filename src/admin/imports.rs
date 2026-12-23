@@ -42,11 +42,8 @@ struct SpooledUpload {
 }
 
 impl SpooledUpload {
-	async fn create() -> Result<(Self, tokio::fs::File), AppError> {
-		let directory = std::env::var("IMPORT_SPOOL_DIR")
-			.map(PathBuf::from)
-			.unwrap_or_else(|_| std::env::temp_dir().join("exchange-rates-imports"));
-		tokio::fs::create_dir_all(&directory)
+	async fn create(directory: &FsPath) -> Result<(Self, tokio::fs::File), AppError> {
+		tokio::fs::create_dir_all(directory)
 			.await
 			.map_err(|error| AppError::Internal(format!("cannot create spool dir: {error}")))?;
 		let path = directory.join(format!("{}.upload", Uuid::new_v4()));
@@ -84,7 +81,7 @@ fn invalid(problem_type: &'static str, detail: impl Into<String>) -> AppError {
 	AppError::bad_request(problem_type, detail)
 }
 
-async fn read_form(mut multipart: Multipart) -> Result<ImportForm, AppError> {
+async fn read_form(mut multipart: Multipart, spool_dir: &FsPath) -> Result<ImportForm, AppError> {
 	let mut form = ImportForm::default();
 	while let Some(mut field) = multipart
 		.next_field()
@@ -95,7 +92,7 @@ async fn read_form(mut multipart: Multipart) -> Result<ImportForm, AppError> {
 		match name.as_str() {
 			"file" => {
 				let filename = field.file_name().unwrap_or("upload").to_string();
-				let (spool, mut file) = SpooledUpload::create().await?;
+				let (spool, mut file) = SpooledUpload::create(spool_dir).await?;
 				while let Some(chunk) = field
 					.chunk()
 					.await
@@ -150,7 +147,7 @@ pub async fn start_import_handler(
 		.await?
 		.ok_or_else(|| AppError::NotFound(format!("provider `{code}` not found")))?;
 
-	let form = read_form(multipart).await?;
+	let form = read_form(multipart, &state.settings.import_spool_dir).await?;
 	let (upload, filename) = form
 		.upload
 		.ok_or_else(|| invalid("missing-file", "multipart field `file` is required"))?;

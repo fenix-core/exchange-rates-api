@@ -42,6 +42,7 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use super::KNOWN_EVENTS;
+use crate::config::Reader;
 use crate::repository::events_repo::{self, StreamRow};
 
 /// Rows read per poll / replay query.
@@ -80,21 +81,16 @@ impl Default for StreamConfig {
 }
 
 impl StreamConfig {
-	pub fn from_env() -> Self {
+	/// `SSE_POLL_INTERVAL_S`, `SSE_MAX_CONNECTIONS`,
+	/// `SSE_MAX_CONNECTIONS_PER_IP`, `SSE_REPLAY_HOURS`.
+	pub fn read(reader: &mut Reader) -> Self {
 		let defaults = Self::default();
-		let number = |name: &str| -> Option<u64> {
-			let raw = std::env::var(name).ok()?;
-			let parsed = raw.trim().parse::<u64>().ok().filter(|value| *value > 0);
-			if parsed.is_none() {
-				warn!(variable = name, value = raw, "Invalid number — using the default.");
-			}
-			parsed
-		};
+		let replay_hours: u64 = reader.positive("SSE_REPLAY_HOURS", defaults.replay_window.as_secs() / 3600);
 		Self {
-			poll_interval:   number("SSE_POLL_INTERVAL_S").map_or(defaults.poll_interval, Duration::from_secs),
-			max_connections: number("SSE_MAX_CONNECTIONS").map_or(defaults.max_connections, |value| value as usize),
-			max_per_ip:      number("SSE_MAX_CONNECTIONS_PER_IP").map_or(defaults.max_per_ip, |value| value as usize),
-			replay_window:   number("SSE_REPLAY_HOURS").map_or(defaults.replay_window, |hours| Duration::from_secs(hours * 3600)),
+			poll_interval:   reader.seconds("SSE_POLL_INTERVAL_S", defaults.poll_interval),
+			max_connections: reader.positive("SSE_MAX_CONNECTIONS", defaults.max_connections),
+			max_per_ip:      reader.positive("SSE_MAX_CONNECTIONS_PER_IP", defaults.max_per_ip),
+			replay_window:   Duration::from_secs(replay_hours * 3600),
 		}
 	}
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 pub use error::CacheError;
 pub use memory::InMemoryCache;
 pub use redis::RedisCache;
-pub use url::{is_external_enabled, resolve_cache_url};
+pub use url::CacheConfig;
 
 /// Unified cache façade. Variants are swappable at startup based on
 /// `CACHE_IS_EXTERNAL` and the resolved cache URL.
@@ -98,18 +98,11 @@ impl Cache {
 	}
 }
 
-/// Build the configured cache backend.
-///
-/// Behaviour:
-///   - `CACHE_IS_EXTERNAL=Y` → require a resolvable URL and connect; returns
-///     `Err(CacheError::MissingUrl)` if no URL can be resolved.
-///   - otherwise (default)   → in-process `InMemoryCache`.
-pub async fn build_cache() -> Result<Cache, CacheError> {
-	if is_external_enabled() {
-		let url = resolve_cache_url().ok_or(CacheError::MissingUrl)?;
-		let backend = RedisCache::connect(&url).await?;
-		Ok(Cache::Redis(backend))
-	} else {
-		Ok(Cache::InMemory(InMemoryCache::new()))
+/// Build the configured cache backend: the external server when
+/// [`CacheConfig::external_url`] is set, the in-process cache otherwise.
+pub async fn build_cache(config: &CacheConfig) -> Result<Cache, CacheError> {
+	match config.external_url.as_deref() {
+		Some(url) => Ok(Cache::Redis(RedisCache::connect(url).await?)),
+		None => Ok(Cache::InMemory(InMemoryCache::with_cleanup_interval(config.memory_cleanup_interval))),
 	}
 }
