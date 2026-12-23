@@ -27,7 +27,7 @@ use sqlx::PgPool;
 use tracing::{debug, warn};
 
 use crate::app_state::AppState;
-use crate::cache::Cache;
+use crate::cache::{Cache, CacheKey};
 use crate::models::RateResponse;
 use crate::providers::calendar::{CalendarPolicy, SourceDate};
 use crate::providers::holidays::HolidayCalendar;
@@ -54,39 +54,12 @@ pub const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
 /// in spec 04-rest-api (`"percent": "0.6688"`).
 const PERCENT_DECIMALS: u32 = 4;
 
-/// Cache key holding the full current payload of a provider (every quote
-/// currency) for one book side. Shared by the HTTP handlers (read + write)
-/// and the scheduler (invalidation after a successful fetch). `Mid` keeps
-/// the historical `rate:{code}:all:current` shape.
-pub fn cache_key_all(provider_code: &str) -> String {
-	cache_key_for_side(provider_code, TradeSide::Mid)
-}
-
-pub fn cache_key_for_side(provider_code: &str, trade_side: TradeSide) -> String {
-	cache_key_for(provider_code, trade_side, RateSelection::Current)
-}
-
-/// Cache key for one side and selection. `Next` appends `:next`.
-pub fn cache_key_for(provider_code: &str, trade_side: TradeSide, selection: RateSelection) -> String {
-	let base = match trade_side {
-		TradeSide::Mid => format!("rate:{provider_code}:all:current"),
-		side => format!("rate:{provider_code}:{}:all:current", side.as_str()),
-	};
-	match selection {
-		RateSelection::Current => base,
-		RateSelection::Next => format!("{base}:next"),
-	}
-}
-
 /// Drop every cached payload of a provider (all sides, current and next).
 /// Best-effort.
 pub async fn invalidate_cache(cache: &Cache, provider_code: &str) {
-	for side in [TradeSide::Mid, TradeSide::Buy, TradeSide::Sell] {
-		for selection in [RateSelection::Current, RateSelection::Next] {
-			let key = cache_key_for(provider_code, side, selection);
-			if let Err(error) = cache.del(&key).await {
-				warn!(key, %error, "Failed to invalidate cached rates.");
-			}
+	for key in CacheKey::all_rates(provider_code) {
+		if let Err(error) = cache.del(&key).await {
+			warn!(%key, %error, "Failed to invalidate cached rates.");
 		}
 	}
 }
@@ -782,10 +755,5 @@ mod tests {
 	fn cache_ttl_has_ceiling_for_long_windows() {
 		let now = at("2026-05-02T12:00:00Z");
 		assert_eq!(cache_ttl(Some(at("2026-05-05T08:00:00Z")), now), MAX_CACHE_TTL);
-	}
-
-	#[test]
-	fn cache_key_all_is_namespaced_by_provider() {
-		assert_eq!(cache_key_all("ve_bcv"), "rate:ve_bcv:all:current");
 	}
 }

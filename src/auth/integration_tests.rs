@@ -175,7 +175,7 @@ async fn suspended_accounts_lose_access_immediately(pool: PgPool) {
 	let key = created["key"].as_str().unwrap().to_string();
 
 	sqlx::query("UPDATE users SET status = 'suspended' WHERE email = 'mal@example.com'").execute(&pool).await.unwrap();
-	state.cache.del(&format!("auth:key:{}", created["prefix"].as_str().unwrap())).await.unwrap();
+	state.cache.del(&crate::cache::CacheKey::api_key(created["prefix"].as_str().unwrap())).await.unwrap();
 
 	let (status, _, _) = send(state.clone(), get("/me", &access)).await;
 	assert_eq!(status, StatusCode::FORBIDDEN, "valid JWT, suspended account");

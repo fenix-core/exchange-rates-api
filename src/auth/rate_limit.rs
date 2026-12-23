@@ -26,7 +26,7 @@ use chrono::Utc;
 use tracing::warn;
 
 use crate::app_state::AppState;
-use crate::cache::Cache;
+use crate::cache::{Cache, CacheKey};
 use crate::config::Reader;
 use crate::error::AppError;
 
@@ -80,7 +80,7 @@ pub async fn check(cache: &Cache, scope: &str, ip: Option<IpAddr>, limit: u32) -
 	let now = Utc::now().timestamp();
 	let minute = now.div_euclid(60);
 	let ip = ip.map_or_else(|| "unknown".to_string(), |ip| ip.to_string());
-	let key = format!("rl:{scope}:{ip}:{minute}");
+	let key = CacheKey::rate_limit(scope, &ip, minute);
 	match cache.incr_with_expire(&key, WINDOW * 2).await {
 		Ok(count) if count > i64::from(limit) => Err(AppError::TooManyRequests {
 			detail:      format!("rate limit of {limit} requests per minute exceeded"),

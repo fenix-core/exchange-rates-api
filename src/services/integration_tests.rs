@@ -122,7 +122,7 @@ async fn persist_raw_rates_skips_unknown_currencies(pool: PgPool) {
 async fn scheduled_fetch_persists_rates_and_invalidates_cache(pool: PgPool) {
 	let provider = ScriptedProvider::new(BCV, vec![Ok(bcv_publication("36", at("2026-05-04T20:00:00Z")))]);
 	let state = state_with(pool.clone(), vec![provider]);
-	let cache_key = rate_service::cache_key_all(BCV);
+	let cache_key = crate::cache::CacheKey::rates(BCV, crate::providers::TradeSide::Mid, rate_service::RateSelection::Current);
 	state.cache.set(&cache_key, "stale").await.unwrap();
 
 	let outcome = run_fetch_with_retry(&state, BCV).await;
@@ -228,7 +228,7 @@ async fn fetch_persist_cache_serve(pool: PgPool) {
 	assert_eq!(body["status"], ">");
 
 	// The DB read populated the shared all-rates cache entry.
-	let cached = state.cache.get(&rate_service::cache_key_all(BCV)).await.unwrap();
+	let cached = state.cache.get(&crate::cache::CacheKey::rates(BCV, crate::providers::TradeSide::Mid, rate_service::RateSelection::Current)).await.unwrap();
 	let cached: JsonValue = serde_json::from_str(&cached.expect("cache populated")).unwrap();
 	assert_eq!(dec_field(&cached["rates"]["EUR"]["rate"]), dec("37.4250"));
 

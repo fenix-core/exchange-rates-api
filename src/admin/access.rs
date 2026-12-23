@@ -25,7 +25,7 @@ use tracing::warn;
 
 use crate::app_state::AppState;
 use crate::auth::extract::UserAuth;
-use crate::cache::Cache;
+use crate::cache::{Cache, CacheKey};
 use crate::error::AppError;
 use crate::repository::rbac_repo;
 
@@ -127,7 +127,7 @@ async fn resolve_principal(state: &AppState, parts: &mut axum::http::request::Pa
 }
 
 async fn permissions_of(state: &AppState, users_id: i64) -> Result<BTreeSet<String>, AppError> {
-	let key = permissions_cache_key(users_id);
+	let key = CacheKey::permissions(users_id);
 	if let Some(cached) = state.cache.get(&key).await.ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok()) {
 		return Ok(cached);
 	}
@@ -143,13 +143,9 @@ async fn permissions_of(state: &AppState, users_id: i64) -> Result<BTreeSet<Stri
 
 /// Drop a user's cached permissions (staff roles or status changed).
 pub async fn evict_permissions(cache: &Cache, users_id: i64) {
-	if let Err(error) = cache.del(&permissions_cache_key(users_id)).await {
+	if let Err(error) = cache.del(&CacheKey::permissions(users_id)).await {
 		warn!(users_id, %error, "Could not evict staff permissions — they expire within the TTL.");
 	}
-}
-
-fn permissions_cache_key(users_id: i64) -> String {
-	format!("auth:perms:{users_id}")
 }
 
 #[cfg(test)]

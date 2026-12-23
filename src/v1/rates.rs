@@ -53,7 +53,7 @@ use sqlx::PgPool;
 use tracing::{debug, warn};
 
 use crate::app_state::AppState;
-use crate::cache::Cache;
+use crate::cache::{Cache, CacheKey};
 use crate::error::{AppError, InternalContext};
 use crate::models::{RateResponse, RatesListResponse};
 use crate::providers::calendar::CalendarPolicy;
@@ -300,7 +300,7 @@ pub async fn load_rates(
 	side:      TradeSide,
 	selection: RateSelection,
 ) -> Result<RatesListResponse, AppError> {
-	let cache_key = rate_service::cache_key_for(&resolved.code, side, selection);
+	let cache_key = CacheKey::rates(&resolved.code, side, selection);
 
 	if let Some(cached) = cache_read(&state.cache, &cache_key).await {
 		debug!(provider = resolved.code, "Rates served from cache.");
@@ -392,18 +392,18 @@ pub async fn load_rates(
 	Ok(response)
 }
 
-async fn cache_read(cache: &Cache, cache_key: &str) -> Option<RatesListResponse> {
+async fn cache_read(cache: &Cache, cache_key: &CacheKey) -> Option<RatesListResponse> {
 	let (result, response) = match cache.get(cache_key).await {
 		Ok(Some(payload)) => match serde_json::from_str::<RatesListResponse>(&payload) {
 			Ok(response) => ("hit", Some(response)),
 			Err(error) => {
-				warn!(cache_key, %error, "Cached payload failed to parse; ignoring.");
+				warn!(%cache_key, %error, "Cached payload failed to parse; ignoring.");
 				("error", None)
 			}
 		},
 		Ok(None) => ("miss", None),
 		Err(error) => {
-			warn!(cache_key, %error, "Cache GET failed.");
+			warn!(%cache_key, %error, "Cache GET failed.");
 			("error", None)
 		}
 	};
@@ -412,14 +412,14 @@ async fn cache_read(cache: &Cache, cache_key: &str) -> Option<RatesListResponse>
 }
 
 /// Best-effort: the cache is an optimisation, never a dependency.
-async fn cache_write(cache: &Cache, cache_key: &str, response: &RatesListResponse, ttl: Duration) {
+async fn cache_write(cache: &Cache, cache_key: &CacheKey, response: &RatesListResponse, ttl: Duration) {
 	match serde_json::to_string(response) {
 		Ok(payload) => {
 			if let Err(error) = cache.set_ex(cache_key, &payload, ttl).await {
-				warn!(cache_key, %error, "Cache SET failed.");
+				warn!(%cache_key, %error, "Cache SET failed.");
 			}
 		}
-		Err(error) => warn!(cache_key, %error, "Failed to encode rates for cache."),
+		Err(error) => warn!(%cache_key, %error, "Failed to encode rates for cache."),
 	}
 }
 

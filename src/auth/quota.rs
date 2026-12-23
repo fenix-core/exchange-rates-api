@@ -20,7 +20,7 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use tracing::warn;
 
 use super::extract::ApiKeyContext;
-use crate::cache::Cache;
+use crate::cache::{Cache, CacheKey, QuotaPeriod};
 use crate::error::AppError;
 
 const DAY_BUCKET_TTL: Duration = Duration::from_secs(2 * 24 * 3600);
@@ -35,37 +35,47 @@ pub struct QuotaStatus {
 	pub reset_secs: u64,
 }
 
+pub fn day_period(now: DateTime<Utc>) -> QuotaPeriod {
+	QuotaPeriod::Day(now.date_naive())
+}
+
+pub fn month_period(now: DateTime<Utc>) -> QuotaPeriod {
+	QuotaPeriod::Month { year: now.year(), month: now.month() }
+}
+
+/// Period label as stored in the usage table (`d:YYYYMMDD`).
 pub fn day_bucket(now: DateTime<Utc>) -> String {
-	format!("d:{}", now.format("%Y%m%d"))
+	day_period(now).to_string()
 }
 
+/// Period label as stored in the usage table (`m:YYYYMM`).
 pub fn month_bucket(now: DateTime<Utc>) -> String {
-	format!("m:{}", now.format("%Y%m"))
+	month_period(now).to_string()
 }
 
-pub fn user_counter_key(users_id: i64, bucket: &str) -> String {
-	format!("quota:u:{users_id}:{bucket}")
+pub fn user_counter_key(users_id: i64, period: QuotaPeriod) -> CacheKey {
+	CacheKey::user_quota(users_id, period)
 }
 
 /// Count one request against every applicable bucket and enforce limits.
 pub async fn consume(cache: &Cache, context: &ApiKeyContext, now: DateTime<Utc>) -> Result<Option<QuotaStatus>, AppError> {
-	let (day, month) = (day_bucket(now), month_bucket(now));
+	let (day, month) = (day_period(now), month_period(now));
 	let (day_reset, month_reset) = (secs_until_next_day(now), secs_until_next_month(now));
 	let in_trial = context.trial_ends_at.is_some_and(|ends_at| ends_at > now);
 	let user_limit = |limit: Option<i64>| if in_trial { None } else { limit };
 
 	let counters = [
-		(user_counter_key(context.users_id, &day), DAY_BUCKET_TTL, user_limit(context.user_daily_quota), day_reset, "daily"),
+		(user_counter_key(context.users_id, day), DAY_BUCKET_TTL, user_limit(context.user_daily_quota), day_reset, "daily"),
 		(
-			user_counter_key(context.users_id, &month),
+			user_counter_key(context.users_id, month),
 			MONTH_BUCKET_TTL,
 			user_limit(context.user_monthly_quota),
 			month_reset,
 			"monthly",
 		),
-		(format!("quota:k:{}:{day}", context.api_keys_id), DAY_BUCKET_TTL, context.key_daily_quota, day_reset, "key daily"),
+		(CacheKey::key_quota(context.api_keys_id, day), DAY_BUCKET_TTL, context.key_daily_quota, day_reset, "key daily"),
 		(
-			format!("quota:k:{}:{month}", context.api_keys_id),
+			CacheKey::key_quota(context.api_keys_id, month),
 			MONTH_BUCKET_TTL,
 			context.key_monthly_quota,
 			month_reset,
@@ -82,7 +92,7 @@ pub async fn consume(cache: &Cache, context: &ApiKeyContext, now: DateTime<Utc>)
 		let count = match cache.incr_with_expire(&key, ttl).await {
 			Ok(count) => count,
 			Err(error) => {
-				warn!(%error, key, "Quota counter unavailable — request allowed.");
+				warn!(%error, %key, "Quota counter unavailable — request allowed.");
 				continue;
 			}
 		};
@@ -104,7 +114,7 @@ pub async fn consume(cache: &Cache, context: &ApiKeyContext, now: DateTime<Utc>)
 }
 
 /// Current value of a counter without counting (`/me/usage`).
-pub async fn peek(cache: &Cache, key: &str) -> i64 {
+pub async fn peek(cache: &Cache, key: &CacheKey) -> i64 {
 	cache.get(key).await.ok().flatten().and_then(|value| value.parse().ok()).unwrap_or(0)
 }
 
@@ -167,7 +177,7 @@ mod tests {
 		for _ in 0..3 {
 			assert_eq!(consume(&cache, &key, now).await.unwrap(), None);
 		}
-		assert_eq!(peek(&cache, &user_counter_key(3, &day_bucket(now))).await, 3);
+		assert_eq!(peek(&cache, &user_counter_key(3, day_period(now))).await, 3);
 	}
 
 	#[tokio::test]

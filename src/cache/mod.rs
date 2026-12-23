@@ -1,4 +1,5 @@
 mod error;
+mod key;
 mod memory;
 mod redis;
 mod url;
@@ -6,6 +7,7 @@ mod url;
 use std::time::Duration;
 
 pub use error::CacheError;
+pub use key::{CacheKey, QuotaPeriod};
 pub use memory::InMemoryCache;
 pub use redis::RedisCache;
 pub use url::CacheConfig;
@@ -26,59 +28,59 @@ pub enum Cache {
 }
 
 impl Cache {
-	pub async fn get(&self, key: &str) -> Result<Option<String>, CacheError> {
+	pub async fn get(&self, key: &CacheKey) -> Result<Option<String>, CacheError> {
 		match self {
-			Self::InMemory(backend) => backend.get(key).await,
-			Self::Redis(backend) => backend.get(key).await,
+			Self::InMemory(backend) => backend.get(key.as_str()).await,
+			Self::Redis(backend) => backend.get(key.as_str()).await,
 		}
 	}
 
-	pub async fn set(&self, key: &str, value: &str) -> Result<(), CacheError> {
+	pub async fn set(&self, key: &CacheKey, value: &str) -> Result<(), CacheError> {
 		match self {
-			Self::InMemory(backend) => backend.set(key, value).await,
-			Self::Redis(backend) => backend.set(key, value).await,
+			Self::InMemory(backend) => backend.set(key.as_str(), value).await,
+			Self::Redis(backend) => backend.set(key.as_str(), value).await,
 		}
 	}
 
-	pub async fn set_ex(&self, key: &str, value: &str, ttl: Duration) -> Result<(), CacheError> {
+	pub async fn set_ex(&self, key: &CacheKey, value: &str, ttl: Duration) -> Result<(), CacheError> {
 		match self {
-			Self::InMemory(backend) => backend.set_ex(key, value, ttl).await,
-			Self::Redis(backend) => backend.set_ex(key, value, ttl).await,
+			Self::InMemory(backend) => backend.set_ex(key.as_str(), value, ttl).await,
+			Self::Redis(backend) => backend.set_ex(key.as_str(), value, ttl).await,
 		}
 	}
 
-	pub async fn del(&self, key: &str) -> Result<(), CacheError> {
+	pub async fn del(&self, key: &CacheKey) -> Result<(), CacheError> {
 		match self {
-			Self::InMemory(backend) => backend.del(key).await,
-			Self::Redis(backend) => backend.del(key).await,
+			Self::InMemory(backend) => backend.del(key.as_str()).await,
+			Self::Redis(backend) => backend.del(key.as_str()).await,
 		}
 	}
 
-	pub async fn incr(&self, key: &str) -> Result<i64, CacheError> {
+	pub async fn incr(&self, key: &CacheKey) -> Result<i64, CacheError> {
 		match self {
-			Self::InMemory(backend) => backend.incr(key).await,
-			Self::Redis(backend) => backend.incr(key).await,
+			Self::InMemory(backend) => backend.incr(key.as_str()).await,
+			Self::Redis(backend) => backend.incr(key.as_str()).await,
 		}
 	}
 
-	pub async fn incr_with_expire(&self, key: &str, ttl_on_create: Duration) -> Result<i64, CacheError> {
+	pub async fn incr_with_expire(&self, key: &CacheKey, ttl_on_create: Duration) -> Result<i64, CacheError> {
 		match self {
-			Self::InMemory(backend) => backend.incr_with_expire(key, ttl_on_create).await,
-			Self::Redis(backend) => backend.incr_with_expire(key, ttl_on_create).await,
+			Self::InMemory(backend) => backend.incr_with_expire(key.as_str(), ttl_on_create).await,
+			Self::Redis(backend) => backend.incr_with_expire(key.as_str(), ttl_on_create).await,
 		}
 	}
 
-	pub async fn set_nx(&self, key: &str, value: &str, ttl: Duration) -> Result<bool, CacheError> {
+	pub async fn set_nx(&self, key: &CacheKey, value: &str, ttl: Duration) -> Result<bool, CacheError> {
 		match self {
-			Self::InMemory(backend) => backend.set_nx(key, value, ttl).await,
-			Self::Redis(backend) => backend.set_nx(key, value, ttl).await,
+			Self::InMemory(backend) => backend.set_nx(key.as_str(), value, ttl).await,
+			Self::Redis(backend) => backend.set_nx(key.as_str(), value, ttl).await,
 		}
 	}
 
-	pub async fn expire(&self, key: &str, ttl: Duration) -> Result<bool, CacheError> {
+	pub async fn expire(&self, key: &CacheKey, ttl: Duration) -> Result<bool, CacheError> {
 		match self {
-			Self::InMemory(backend) => backend.expire(key, ttl).await,
-			Self::Redis(backend) => backend.expire(key, ttl).await,
+			Self::InMemory(backend) => backend.expire(key.as_str(), ttl).await,
+			Self::Redis(backend) => backend.expire(key.as_str(), ttl).await,
 		}
 	}
 
