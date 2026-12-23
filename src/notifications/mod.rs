@@ -8,7 +8,9 @@
 //                     effective channel policy for the event's provider
 //                                      │
 //                     webhook ──▶ webhook_deliveries ──▶ signed POST + retries
-//                     (sse, push, telegram… — later stages)
+//                     sse     ──▶ domain_events.streamable ──▶ stream::EventHub
+//                                 (each replica) ──▶ GET /v1/events
+//                     (push, telegram… — later stages)
 //
 // Channel policy resolution, first match wins per field:
 //   1. provider override (`providers.notification_policy`, NULL = inherit)
@@ -16,6 +18,7 @@
 // …then intersected with the channels this deployment can actually serve.
 
 pub mod dispatcher;
+pub mod stream;
 pub mod subscriptions;
 pub mod target_guard;
 #[cfg(test)]
@@ -42,6 +45,7 @@ pub const KNOWN_EVENTS: &[&str] = &[EVENT_RATE_PUBLISHED, EVENT_RATE_EFFECTIVE, 
 pub const KNOWN_CHANNELS: &[&str] = &["webhook", "sse", "web_push", "push", "telegram", "discord", "slack", "email"];
 
 pub const CHANNEL_WEBHOOK: &str = "webhook";
+pub const CHANNEL_SSE: &str = "sse";
 
 /// Default for `WEBHOOKS_MAX_PER_USER`.
 pub const DEFAULT_MAX_WEBHOOKS_PER_USER: i64 = 5;
@@ -66,6 +70,10 @@ pub struct NotificationsConfig {
 	pub allow_private_targets: bool,
 	/// Active `/me/webhooks` subscriptions a user may hold.
 	pub max_per_user:  i64,
+	/// Serve `GET /v1/events` and route events to the `sse` channel.
+	/// `SSE_ENABLED`, on by default in the binary; off in `Default` so a
+	/// bare test state behaves like a deployment without the stream.
+	pub sse_enabled:   bool,
 }
 
 impl std::fmt::Debug for NotificationsConfig {
@@ -78,6 +86,7 @@ impl std::fmt::Debug for NotificationsConfig {
 			.field("http_timeout", &self.http_timeout)
 			.field("allow_private_targets", &self.allow_private_targets)
 			.field("max_per_user", &self.max_per_user)
+			.field("sse_enabled", &self.sse_enabled)
 			.finish()
 	}
 }
@@ -91,6 +100,7 @@ impl Default for NotificationsConfig {
 			http_timeout:  Duration::from_secs(10),
 			allow_private_targets: false,
 			max_per_user:  DEFAULT_MAX_WEBHOOKS_PER_USER,
+			sse_enabled:   false,
 		}
 	}
 }
@@ -98,7 +108,8 @@ impl Default for NotificationsConfig {
 impl NotificationsConfig {
 	/// `WEBHOOK_SIGNING_KEY` (≥ 32 chars), `WEBHOOK_ALLOW_HTTP` (Y/N),
 	/// `WEBHOOK_ALLOW_PRIVATE_TARGETS` (Y/N), `WEBHOOKS_MAX_PER_USER`,
-	/// `NOTIFICATIONS_POLL_INTERVAL_S`, `WEBHOOK_TIMEOUT_S`.
+	/// `NOTIFICATIONS_POLL_INTERVAL_S`, `WEBHOOK_TIMEOUT_S`, `SSE_ENABLED`
+	/// (Y/N, default Y).
 	pub fn from_env() -> Self {
 		let defaults = Self::default();
 		let signing_key = std::env::var("WEBHOOK_SIGNING_KEY")
@@ -117,6 +128,7 @@ impl NotificationsConfig {
 				.unwrap_or(false)
 		};
 		let allow_http = flag("WEBHOOK_ALLOW_HTTP");
+		let sse_enabled = std::env::var("SSE_ENABLED").map_or(true, |value| value.trim().is_empty() || flag("SSE_ENABLED"));
 		let allow_private_targets = flag("WEBHOOK_ALLOW_PRIVATE_TARGETS");
 		if allow_private_targets {
 			tracing::warn!("`WEBHOOK_ALLOW_PRIVATE_TARGETS` is on — user webhooks may reach internal hosts (dev only).");
@@ -141,6 +153,7 @@ impl NotificationsConfig {
 			http_timeout: seconds("WEBHOOK_TIMEOUT_S", defaults.http_timeout),
 			allow_private_targets,
 			max_per_user,
+			sse_enabled,
 		}
 	}
 
@@ -149,6 +162,9 @@ impl NotificationsConfig {
 		let mut channels = Vec::new();
 		if self.signing_key.is_some() {
 			channels.push(CHANNEL_WEBHOOK.to_string());
+		}
+		if self.sse_enabled {
+			channels.push(CHANNEL_SSE.to_string());
 		}
 		channels
 	}
@@ -293,5 +309,7 @@ mod tests {
 		let config = NotificationsConfig { signing_key: Some(Arc::from("k".repeat(32))), ..Default::default() };
 		assert_eq!(config.available_channels(), vec!["webhook"]);
 		assert!(!format!("{config:?}").contains("kkkk"), "key redacted from Debug");
+		let config = NotificationsConfig { sse_enabled: true, ..config };
+		assert_eq!(config.available_channels(), vec!["webhook", "sse"]);
 	}
 }

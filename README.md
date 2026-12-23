@@ -73,6 +73,11 @@ Loaded from `.env`. Minimum required to run locally:
 | `WEBHOOK_ALLOW_HTTP` | `N` | Accept `http://` webhook URLs (development only). |
 | `WEBHOOK_ALLOW_PRIVATE_TARGETS` | `N` | Let `/me/webhooks` target loopback/private addresses — disables the SSRF guard (development only). |
 | `WEBHOOKS_MAX_PER_USER` | `5` | Active `/me/webhooks` subscriptions per user. |
+| `SSE_ENABLED` | `Y` | Serve `GET /v1/events` and route events to the `sse` channel (needs the database and `NOTIFICATIONS_ENABLED`). |
+| `SSE_POLL_INTERVAL_S` | `2` | How often each replica reads new streamable events from the outbox. |
+| `SSE_MAX_CONNECTIONS` | `1000` | Open event streams per replica. |
+| `SSE_MAX_CONNECTIONS_PER_IP` | `5` | Open event streams per client IP and replica (429 past it). |
+| `SSE_REPLAY_HOURS` | `24` | How far back a reconnect with `Last-Event-ID` may resume. |
 | `JWT_SECRET` | *(empty)* | HS256 secret (≥ 32 bytes) for access tokens. Empty or shorter, or no database → `/auth/*` and `/me/*` are not mounted. |
 | `JWT_ACCESS_TTL_S` | `900` | Access token lifetime (seconds). |
 | `JWT_REFRESH_TTL_DAYS` | `30` | Refresh token lifetime (days); refresh tokens rotate on every use. |
@@ -232,6 +237,10 @@ GET /v1/ve/promedio/usd                → Dólar Promedio: mean of the VE provi
                                          rate route to include the average ({CUR}_AVERAGE rows / `average` field).
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Stored history (raw|daily|weekly|monthly)
+GET /v1/events?provider=&country=&currency=&events=
+                                       → Server-Sent Events: rate.published / rate.effective / provider.fetch_failed
+                                         (data = the webhook body). Reconnect with Last-Event-ID to replay missed
+                                         events. Behind nginx the response sets X-Accel-Buffering: no.
 
 POST /auth/register | /auth/login     → Account + tokens ({access_token (15 min), refresh_token}; requires JWT_SECRET)
 POST /auth/refresh | /auth/logout     → Rotate the refresh token / end the session

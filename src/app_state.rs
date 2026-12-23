@@ -8,6 +8,7 @@ use crate::auth::rate_limit::RateLimitConfig;
 use crate::auth::usage::UsageRecorder;
 use crate::auth::AuthConfig;
 use crate::cache::Cache;
+use crate::notifications::stream::EventHub;
 use crate::notifications::NotificationsConfig;
 use crate::providers::ProviderRegistry;
 
@@ -28,6 +29,8 @@ use crate::providers::ProviderRegistry;
 //     `/me/*` not mounted.
 //   * `rate_limits` — per-IP limits (anonymous `/v1`, `/auth/*`).
 //   * `usage` — in-memory per-key usage deltas, flushed to `usage_counters`.
+//   * `events` — this replica's SSE fan-out (`GET /v1/events`). `None` =
+//     stream not mounted.
 //
 // `PgPool`, `Cache`, `ProviderRegistry`, and `Arc` are all cheap to clone —
 // under the hood they share state via reference counting, so `AppState: Clone`
@@ -42,6 +45,7 @@ pub struct AppState {
 	pub auth:              Option<AuthConfig>,
 	pub rate_limits:       RateLimitConfig,
 	pub usage:             UsageRecorder,
+	pub events:            Option<EventHub>,
 }
 
 impl AppState {
@@ -56,6 +60,7 @@ impl AppState {
 			auth: None,
 			rate_limits: RateLimitConfig::default(),
 			usage: UsageRecorder::default(),
+			events: None,
 		}
 	}
 
@@ -83,10 +88,19 @@ impl AppState {
 		self
 	}
 
+	/// Enable `GET /v1/events` through this hub.
+	pub fn with_event_hub(mut self, events: Option<EventHub>) -> Self {
+		self.events = events;
+		self
+	}
+
 	/// Public routes served by this binary: the fixed entry points plus, per
 	/// registered provider, its listing and one route per quote currency.
 	pub fn get_api_routes(&self) -> Vec<String> {
 		let mut routes: Vec<String> = vec!["/".to_string(), "/v1".to_string()];
+		if self.events.is_some() && self.pool.is_some() {
+			routes.push("/v1/events".to_string());
+		}
 		let mut countries: Vec<String> = Vec::new();
 
 		for metadata in self.provider_registry.list_metadata() {
@@ -119,6 +133,7 @@ impl std::fmt::Debug for AppState {
 			.field("notifications", &self.notifications)
 			.field("auth", &self.auth)
 			.field("rate_limits", &self.rate_limits)
+			.field("events", &self.events)
 			.finish()
 	}
 }

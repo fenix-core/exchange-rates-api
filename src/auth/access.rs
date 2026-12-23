@@ -36,7 +36,17 @@ pub async fn v1_access(State(state): State<AppState>, request: Request, next: Ne
 	};
 
 	let context = authenticate_api_key(&state, &raw_key).await?;
-	enforce_route_scope(&state, &context, request.uri().path())?;
+	let mut request = request;
+	if is_event_stream(request.uri().path()) {
+		// The stream spans providers: the handler narrows it to the key's
+		// allowance instead of refusing the route.
+		request.extensions_mut().insert(KeyScope {
+			allowed_providers: context.allowed_providers.clone(),
+			allowed_countries: context.allowed_countries.clone(),
+		});
+	} else {
+		enforce_route_scope(&state, &context, request.uri().path())?;
+	}
 	let now = Utc::now();
 	let status = quota::consume(&state.cache, &context, now).await?;
 	state.usage.record(context.api_keys_id, now);
@@ -49,6 +59,18 @@ pub async fn v1_access(State(state): State<AppState>, request: Request, next: Ne
 		headers.insert("x-ratelimit-reset", HeaderValue::from(status.reset_secs));
 	}
 	Ok(response)
+}
+
+/// Provider / country restrictions of the API key behind a `/v1/events`
+/// request (request extension; absent for anonymous clients).
+#[derive(Debug, Clone, Default)]
+pub struct KeyScope {
+	pub allowed_providers: Option<Vec<String>>,
+	pub allowed_countries: Option<Vec<String>>,
+}
+
+fn is_event_stream(path: &str) -> bool {
+	matches!(path.trim_end_matches('/'), "/v1/events")
 }
 
 /// Country / provider restrictions of the key, read from the route:

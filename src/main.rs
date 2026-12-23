@@ -211,11 +211,18 @@ async fn run_serve() -> anyhow::Result<()> {
 		"Per-IP rate limits (0 = off)."
 	);
 	let notifications = exchange_rate_api::notifications::NotificationsConfig::from_env();
+	// Live event stream (`GET /v1/events`): fed by the dispatcher through
+	// the outbox, so it needs the database and notifications on.
+	let event_hub = (notifications.sse_enabled && db_pool.is_some() && notifications_enabled())
+		.then(|| exchange_rate_api::notifications::stream::EventHub::new(
+			exchange_rate_api::notifications::stream::StreamConfig::from_env(),
+		));
 	let app_state = AppState::new(db_pool, cache_backend, provider_registry)
 		.with_admin_token(admin_token)
 		.with_auth(auth)
 		.with_rate_limits(rate_limits)
-		.with_notifications(notifications.clone());
+		.with_notifications(notifications.clone())
+		.with_event_hub(event_hub.clone());
 
 	// Outbox dispatcher (ADR 0013 stage 2). Runs on every replica; row
 	// locks and leases keep deliveries exactly-once-per-attempt.
@@ -225,6 +232,11 @@ async fn run_serve() -> anyhow::Result<()> {
 		} else {
 			info!("Notifications disabled (`NOTIFICATIONS_ENABLED` not truthy).");
 		}
+	}
+
+	if let (Some(pool), Some(hub)) = (app_state.pool.clone(), event_hub.as_ref()) {
+		hub.spawn_poller(pool);
+		info!("Event stream enabled: GET /v1/events.");
 	}
 
 	// API key usage history: batched flush of per-key deltas.

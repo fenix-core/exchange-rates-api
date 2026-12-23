@@ -5,7 +5,8 @@
 // rate and its events commit or roll back together.
 
 use serde_json::Value as JsonValue;
-use sqlx::PgExecutor;
+use chrono::{DateTime, Utc};
+use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::notifications::{EVENT_FETCH_FAILED, EVENT_RATE_EFFECTIVE, EVENT_RATE_PUBLISHED};
@@ -99,12 +100,80 @@ pub async fn claim_due<'e, E: PgExecutor<'e>>(executor: E, limit: i64) -> Result
 	.await
 }
 
-pub async fn mark_dispatched<'e, E: PgExecutor<'e>>(executor: E, ids: &[i64]) -> Result<(), sqlx::Error> {
+/// Mark `ids` dispatched; those in `streamable` also go to the live stream
+/// (`GET /v1/events`) — their provider's policy routes them to `sse`.
+pub async fn mark_dispatched<'e, E: PgExecutor<'e>>(executor: E, ids: &[i64], streamable: &[i64]) -> Result<(), sqlx::Error> {
 	sqlx::query(
-		"UPDATE domain_events SET status = 'dispatched', dispatched_at = now() WHERE domain_events_id = ANY($1)",
+		"UPDATE domain_events
+		 SET status = 'dispatched', dispatched_at = now(), streamable = (domain_events_id = ANY($2))
+		 WHERE domain_events_id = ANY($1)",
 	)
 	.bind(ids)
+	.bind(streamable)
 	.execute(executor)
 	.await
 	.map(|_| ())
+}
+
+/// A dispatched event visible on the live stream.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct StreamRow {
+	pub domain_events_id: i64,
+	pub uuid:             Uuid,
+	pub event_type:       String,
+	pub provider:         Option<String>,
+	pub country:          Option<String>,
+	pub payload:          JsonValue,
+	pub occurs_at:        DateTime<Utc>,
+	pub dispatched_at:    DateTime<Utc>,
+}
+
+const STREAM_COLUMNS: &str = "e.domain_events_id, e.uuid, e.event_type, p.code AS provider, co.code::TEXT AS country, \
+	 e.payload, e.occurs_at, e.dispatched_at";
+
+/// Streamable events dispatched at or after `since`, oldest first.
+pub async fn stream_since(pool: &PgPool, since: DateTime<Utc>, limit: i64) -> Result<Vec<StreamRow>, sqlx::Error> {
+	sqlx::query_as::<_, StreamRow>(&format!(
+		"SELECT {STREAM_COLUMNS}
+		 FROM domain_events e
+		 LEFT JOIN providers p ON p.providers_id = e.providers_id
+		 LEFT JOIN countries co ON co.countries_id = p.countries_id
+		 WHERE e.streamable AND e.is_active AND e.dispatched_at >= $1
+		 ORDER BY e.dispatched_at, e.domain_events_id
+		 LIMIT $2"
+	))
+	.bind(since)
+	.bind(limit)
+	.fetch_all(pool)
+	.await
+}
+
+/// Streamable events after the one with `uuid` (the client's
+/// `Last-Event-ID`), never older than `not_before`. Unknown or expired
+/// `uuid` → empty: the client simply resumes live.
+pub async fn stream_after(
+	pool:       &PgPool,
+	uuid:       Uuid,
+	not_before: DateTime<Utc>,
+	limit:      i64,
+) -> Result<Vec<StreamRow>, sqlx::Error> {
+	sqlx::query_as::<_, StreamRow>(&format!(
+		"WITH last AS (
+		     SELECT dispatched_at, domain_events_id FROM domain_events
+		     WHERE uuid = $1 AND streamable AND dispatched_at >= $2
+		 )
+		 SELECT {STREAM_COLUMNS}
+		 FROM domain_events e
+		 JOIN last ON (e.dispatched_at, e.domain_events_id) > (last.dispatched_at, last.domain_events_id)
+		 LEFT JOIN providers p ON p.providers_id = e.providers_id
+		 LEFT JOIN countries co ON co.countries_id = p.countries_id
+		 WHERE e.streamable AND e.is_active
+		 ORDER BY e.dispatched_at, e.domain_events_id
+		 LIMIT $3"
+	))
+	.bind(uuid)
+	.bind(not_before)
+	.bind(limit)
+	.fetch_all(pool)
+	.await
 }

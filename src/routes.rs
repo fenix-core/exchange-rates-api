@@ -16,7 +16,7 @@ use crate::v1;
 pub fn build_router(app_state: AppState) -> Router {
 	// Everything under /v1 goes through the access policy (API key quotas
 	// or per-IP limit — see `auth::access`).
-	let v1 = Router::new()
+	let mut v1 = Router::new()
 		.route("/v1", get(v1::root::api_info_handler))
 		.route("/v1/", get(v1::root::api_info_handler))
 		.route("/v1/{country}", get(v1::sources::list_sources_handler))
@@ -32,7 +32,12 @@ pub fn build_router(app_state: AppState) -> Router {
 		.route(
 			"/v1/{country}/{provider}/{currency}/history",
 			get(v1::history::get_rate_history_handler),
-		)
+		);
+	// Live stream of rate events: needs the outbox (database) and the hub.
+	if app_state.events.is_some() && app_state.pool.is_some() {
+		v1 = v1.route("/v1/events", get(v1::events::stream_events_handler));
+	}
+	let v1 = v1
 		.route_layer(middleware::from_fn_with_state(app_state.clone(), auth::access::v1_access));
 
 	let mut router = Router::new()
