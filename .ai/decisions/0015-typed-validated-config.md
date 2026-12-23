@@ -25,7 +25,8 @@ Un error de tipeo en el `.env` de producción no fallaba: degradaba el servicio 
    - `persistent`: **para producción**. La DB es obligatoria, y DB, migraciones y caché externa deben responder al arrancar; si no, el proceso sale y el orquestador lo reintenta, en lugar de servir degradado.
    - `stateless`: ignora la DB aunque esté configurada.
 5. **Valores de runtime en `AppState::settings`.** Versión, directorio de spool y TTL del lock se leen una vez al arrancar.
-6. **Nuevas variables:** `APP_MODE` y `PROBLEM_TYPE_BASE_URL` (prefijo de los `type` RFC 7807, antes fijo en el código). El default de `PORT` queda alineado con la documentación: **8181**.
+6. **`APP_ROLE`** (`all` | `api` | `worker`) separa las cargas del proceso: `api` sirve HTTP/SSE y escala horizontalmente; `worker` corre el scheduler y el dispatcher de webhooks (uno solo, requiere DB) y su HTTP expone solo `/health/*`. `all` (default) mantiene todo en un proceso. Las réplicas `api` reciben los eventos del worker porque el stream SSE lee el outbox de la DB.
+7. **Nuevas variables:** `APP_MODE` y `PROBLEM_TYPE_BASE_URL` (prefijo de los `type` RFC 7807, antes fijo en el código). El default de `PORT` queda alineado con la documentación: **8181**.
 
 ## Consecuencias
 

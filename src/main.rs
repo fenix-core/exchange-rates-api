@@ -135,9 +135,16 @@ async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 
 	let provider_registry = providers::catalog::build_registry(&config.providers).with_resilience(config.provider_resilience);
 
-	// Scheduler bootstrap. The executor runs for the lifetime of the binary;
-	// provider fetch jobs are registered once `AppState` exists.
-	let job_scheduler = scheduler::build_scheduler(config.scheduler.clone()).await;
+	let role = config.role;
+	info!(role = role.as_str(), "Process role: api={} jobs={}.", role.serves_api(), role.runs_jobs());
+
+	// Scheduler bootstrap (job roles only). The executor runs for the
+	// lifetime of the binary; provider fetch jobs are registered once
+	// `AppState` exists.
+	let job_scheduler = match role.runs_jobs() {
+		true => scheduler::build_scheduler(config.scheduler.clone()).await,
+		false => None,
+	};
 
 	let server_ip = "0.0.0.0";
 	let server_port = config.server.port;
@@ -147,7 +154,7 @@ async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 	let notifications = config.notifications.clone();
 	// Live event stream (`GET /v1/events`): fed by the dispatcher through
 	// the outbox, so it needs the database and notifications on.
-	let event_hub = (notifications.sse_enabled && db_pool.is_some() && config.notifications_enabled)
+	let event_hub = (role.serves_api() && notifications.sse_enabled && db_pool.is_some() && config.notifications_enabled)
 		.then(|| exchange_rate_api::notifications::stream::EventHub::new(config.stream));
 	let app_state = AppState::new(db_pool, cache_backend, provider_registry)
 		.with_admin_token(config.admin_token.clone())
@@ -158,9 +165,9 @@ async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 		.with_shutdown(shutdown.clone())
 		.with_settings(config.settings.clone());
 
-	// Outbox dispatcher (ADR 0013 stage 2). Runs on every replica; row
+	// Outbox dispatcher (ADR 0013 stage 2). Runs on every job replica; row
 	// locks and leases keep deliveries exactly-once-per-attempt.
-	if let Some(pool) = app_state.pool.clone().filter(|_| config.notifications_enabled) {
+	if let Some(pool) = app_state.pool.clone().filter(|_| config.notifications_enabled && role.runs_jobs()) {
 		shutdown.spawn(exchange_rate_api::notifications::dispatcher::run(pool, notifications, shutdown.token()));
 	}
 
@@ -168,8 +175,9 @@ async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 		shutdown.spawn(hub.clone().run_poller(pool, shutdown.token()));
 	}
 
-	// API key usage history: batched flush of per-key deltas.
-	if let (Some(pool), Some(_)) = (app_state.pool.clone(), app_state.auth.as_ref()) {
+	// API key usage history: batched flush of per-key deltas (recorded by
+	// API requests, so only where the API is served).
+	if let (Some(pool), Some(_), true) = (app_state.pool.clone(), app_state.auth.as_ref(), role.serves_api()) {
 		shutdown.spawn(app_state.usage.clone().run_flusher(pool, shutdown.token()));
 	}
 
@@ -180,11 +188,15 @@ async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 	}
 
 	info!("Available paths:");
-	info!("  ├── GET /");
+	if role.serves_api() {
+		info!("  ├── GET /");
+	}
 	info!("  ├── GET /health/live");
 	info!("  ├── GET /health/ready");
-	for route in app_state.get_api_routes() {
-		info!("  ├── GET {}", route);
+	if role.serves_api() {
+		for route in app_state.get_api_routes() {
+			info!("  ├── GET {}", route);
+		}
 	}
 
 	let request_id_header = HeaderName::from_static(REQUEST_ID_HEADER);
@@ -197,7 +209,11 @@ async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 		.layer(TimeoutLayer::new(Duration::from_secs(30)))
 		.layer(build_cors_layer(&config.server.allowed_origins));
 
-	let app = routes::build_router(app_state.clone()).layer(middleware);
+	let router = match role.serves_api() {
+		true => routes::build_router(app_state.clone()),
+		false => routes::build_health_router(app_state.clone()),
+	};
+	let app = router.layer(middleware);
 
 	let listener = tokio::net::TcpListener::bind((server_ip, server_port)).await?;
 	// Connect info gives the rate limiter the peer address (see

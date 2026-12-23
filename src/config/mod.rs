@@ -14,5 +14,5 @@
 mod app;
 mod reader;
 
-pub use app::{AllowedOrigins, AppConfig, AppMode, Loaded, ServerConfig, Settings};
+pub use app::{AllowedOrigins, AppConfig, AppMode, AppRole, Loaded, ServerConfig, Settings};
 pub use reader::{ConfigError, ConfigErrors, EnvSource, MapSource, ProcessEnv, Reader};
