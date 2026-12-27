@@ -154,11 +154,11 @@ COPY --from=builder /app/target/release/exchange-rate-api .
 
 
 # Add `fenix` as user
-RUN addgroup fenix && \
-	adduser --disabled-password \
-		--gecos "" \
-		--ingroup fenix \
-		--no-create-home fenix && \
+# (`adduser` / `addgroup` are not in the trixie-slim base image)
+RUN groupadd fenix && \
+	useradd --gid fenix \
+		--no-create-home \
+		--shell /bin/bash fenix && \
 	chown -R fenix /app/ && \
 	chmod +x /app
 
