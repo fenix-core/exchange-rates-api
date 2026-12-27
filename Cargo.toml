@@ -6,7 +6,7 @@ edition = "2021"
 publish = false
 default-run = "exchange-rate-api"
 readme = "README.md"
-repository = "https://github.com/fenix-core/exchange-rate-api"
+repository = "https://github.com/fenix-core/exchange-rates-api"
 # Business Source License 1.1 — source-available, not OSI-approved.
 # Converts to the Change License (Apache-2.0) on the Change Date. See LICENSE
 # and .ai/decisions/0012-license-busl.md. Only one of `license` / `license-file`
