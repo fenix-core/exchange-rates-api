@@ -6,20 +6,20 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 37 | 8 | 29 | 22% | 🔴 Pendiente |
+| 37 | 10 | 27 | 27% | 🟡 En progreso |
 <!-- resumen-totales:end -->
 
 ## CI/CD
 
-- [ ] [P1/C2] GitHub Actions: `cargo test`, `cargo clippy`, `cargo fmt --check`
-- [ ] [P1/C3] CI workflow `release.yml`: build multi-arch + push Docker Hub (GHCR opt-in, ver spec 14 y ADR 0014)
+- [ ] [P1/C2] GitHub Actions: `cargo test`, `cargo clippy`, `cargo fmt --check` — parcial: `ci.yaml` corre tests (unitarios + integración) y clippy con `-D warnings`. **Falta `cargo fmt --check`**: está comentado hasta el PR que formatee el código.
+- [ ] [P1/C3] CI workflow de release: build multi-arch + push Docker Hub (GHCR opt-in, ver spec 14 y ADR 0014) — parcial: `publish.yaml` corre la CI y publica en Docker Hub en cada Release. **Falta multi-arch**: solo `linux/amd64`; `linux/arm64` cuando haya hosts ARM.
 - [ ] [P1/C2] CI offline builds con `cargo sqlx prepare` + `.sqlx/` commit
 - [x] [P0/C1] `publish.yaml`: `docker/metadata-action@v6` con `flavor: latest=false` + `enable=${{ !github.event.release.prerelease }}` para que `:alpine` y `:latest` no se muevan en prereleases (2026-05-20). Tags versionados siempre suben (`vX.Y.Z-alpine`, `vX.Y.Z`). Cache GHA scope separado por flavor (`-alpine` / `-debian`).
 - [x] [P0/C1] `migrations/` agregado al `COPY` en `alpine.Dockerfile` y `debian.Dockerfile` — requerido por `sqlx::migrate!()` que embebe los `.sql` en compile-time (2026-05-20).
 - [x] [P0/C2] Fix cache de deps en Dockerfiles: dummy build de alpine ahora usa `--target x86_64-unknown-linux-musl` + `RUSTFLAGS="-C target-feature=+crt-static"` (antes compilaba para host → cache inservible); `rm -rf target/.../deps/*` reemplazado por borrado selectivo de solo los artefactos del crate placeholder, preservando deps de terceros (2026-05-20).
-- [ ] [P2/C1] `publish.yaml`: separar scope de cache GHA por matrix.platform (`-${{ matrix.platform }}`) para que `linux/amd64` y `linux/amd64/v2` no carreteen por el mismo slot.
+- [x] [P2/C1] ~~`publish.yaml`: separar scope de cache GHA por `matrix.platform`~~ — N/A desde 2026-10-04 (#65): se compila una sola plataforma (`linux/amd64`) y el scope es por variante (`image-alpine` / `image-debian`).
 - [ ] [P2/C2] Dependabot config (auto-update minor versions)
-- [ ] [P2/C3] cargo-audit en CI para CVEs
+- [x] [P2/C3] Auditoría de CVEs en CI — 2026-10-04 (#65): `cargo deny check licenses advisories` (en vez de `cargo-audit`), **solo advertencia**, no bloquea.
 
 ## Documentation / DX
 
@@ -54,7 +54,7 @@
 > (dkron, rundeck, n8n, airflow, otros). El backend concreto se decide al implementar
 > con un ADR documentando criterios (carga, observabilidad, ops cost, lenguaje del equipo).
 
-- [ ] [P3/C2] Escribir ADR `0012-scheduler-backend.md` enumerando candidatos (tokio-cron-scheduler, dkron, rundeck, n8n, airflow) y criterios de selección — sin congelar elección.
+- [ ] [P3/C2] Escribir ADR `scheduler-backend` (con el siguiente número libre; el 0012 ya es la licencia) enumerando candidatos (tokio-cron-scheduler, dkron, rundeck, n8n, airflow) y criterios de selección — sin congelar elección.
 - [ ] [P3/C4] Diseñar trait `SchedulerBackend` (`schedule_job` / `cancel_job` / `list_jobs` / `name`) en `src/scheduler/mod.rs` para abstraer el motor de cron.
 - [ ] [P3/C2] Implementar `TokioCronSchedulerBackend` (default in-process, envuelve el código existente sin cambiar comportamiento).
 - [ ] [P3/C2] Selector por env: `SCHEDULER_BACKEND=tokio_cron_scheduler|dkron|rundeck|n8n|airflow` + config opcional (URL, token).

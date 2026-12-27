@@ -6,8 +6,10 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 0 | 0 | 0 | 0% | 🔲 |
+| 18 | 0 | 18 | 0% | 🔲 Por iniciar |
 <!-- resumen-totales:end -->
+
+> Cuenta: Fases 5 y 6.
 
 ## Alcance
 

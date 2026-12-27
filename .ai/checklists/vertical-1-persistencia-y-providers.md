@@ -6,8 +6,10 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 0 | 0 | 0 | 0% | 🟡 En curso |
+| 57 | 55 | 2 | 96% | 🟡 En progreso |
 <!-- resumen-totales:end -->
+
+> Cuenta: Fase 1: tareas 1.0, 1.1 (sin cache), 1.3 y 1.4.
 
 ## Alcance
 
@@ -23,9 +25,9 @@ Capa de persistencia (PostgreSQL + sqlx) y abstracción de proveedores de tasas 
 - **[DB security: role split](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1) ✅ 2026-05-23 — 4 roles DB-scoped: `_migration` (DDL) + `_app` (CRUD limited) + `_readonly` (SELECT all — BI / replication) + `_public` (SELECT solo en tablas user-facing). Init script docker + schema `app` dedicado + DEFAULT PRIVILEGES con `FOR ROLE` explícito + `REVOKE ALL FROM PUBLIC` + `DB_MIGRATE_URL` separado.
 - **[Docker secrets en rest-api (`*_FILE`)](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1) — soporte `DB_PASSWORD_FILE` / `DB_MIGRATE_PASSWORD_FILE` / `CACHE_PASSWORD_FILE` para leer passwords desde `/run/secrets/*` y eliminar duplicación con `env_template.env`. Posterior al role split.
 - **[Persistence + provider abstraction](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1) — DB schema (countries, currencies, providers, rates, attempts, holidays, provider_currencies) + módulos `src/db/` + `src/providers/` + BcvProvider funcional.
-- **[Repository + service layers](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1 — items pendientes) — `src/repository/rates_repo.rs` + `src/services/rate_service.rs` + refactor de handlers para leer DB/cache first.
+- **[Repository + service layers](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1) ✅ — `src/repository/rates_repo.rs` + `src/services/rate_service.rs` + refactor de handlers para leer DB/cache first.
 - **[Multi-country expansion](fase-1-free-functional-api.md#tarea-13--multi-country-expansion)** (Fase 1, Tarea 1.3) — providers AR/BCRA, CO/Banrep, MX/Banxico + seeds adicionales.
-- **[AppState refactor](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1 — pendiente) — inyectar `PgPool` + `RedisConn` + `ProviderRegistry` en AppState para que handlers/scheduler los consuman.
+- **[AppState refactor](fase-1-free-functional-api.md#tarea-11--persistence--provider-abstraction)** (Fase 1, Tarea 1.1) ✅ — inyectar `PgPool` + `RedisConn` + `ProviderRegistry` en AppState para que handlers/scheduler los consuman.
 
 ## Specs relevantes
 

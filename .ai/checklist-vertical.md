@@ -30,14 +30,16 @@ todos ────────────────────────�
 
 | # | Vertical | Archivo | Fases impactadas | Tareas | Hechas | Pendientes | % | Estado |
 |---|---|---|---|---|---|---|---|---|
-| 1 | Persistencia + Providers | [`vertical-1-persistencia-y-providers`](checklists/vertical-1-persistencia-y-providers.md) | 1, 3 | 0 | 0 | 0 | 0% | 🟡 En curso |
-| 2 | Cache + Scheduler + Importer | [`vertical-2-cache-scheduler-importer`](checklists/vertical-2-cache-scheduler-importer.md) | 1 | 0 | 0 | 0 | 0% | 🟡 En curso |
-| 3 | Auth + Quotas | [`vertical-3-auth-y-quotas`](checklists/vertical-3-auth-y-quotas.md) | 4 | 0 | 0 | 0 | 0% | 🔲 Por iniciar |
-| 4 | Billing + Suscripciones | [`vertical-4-billing-y-suscripciones`](checklists/vertical-4-billing-y-suscripciones.md) | 5, 6 | 0 | 0 | 0 | 0% | 🔲 |
-| 5 | Plugins + Distribuciones | [`vertical-5-plugins-y-distribuciones`](checklists/vertical-5-plugins-y-distribuciones.md) | 7, 8 | 0 | 0 | 0 | 0% | 🔲 |
-| 6 | Webhooks + Alertas | [`vertical-6-webhooks-y-alertas`](checklists/vertical-6-webhooks-y-alertas.md) | 8 | 8 | 5 | 3 | 63% | 🟡 En progreso |
-| 7 | Clientes Web + Mobile | [`vertical-7-clientes-web-mobile`](checklists/vertical-7-clientes-web-mobile.md) | 2, 3, 8 | 0 | 0 | 0 | 0% | 🔲 |
-| 8 | Observabilidad + Ops | [`vertical-8-observabilidad-y-ops`](checklists/vertical-8-observabilidad-y-ops.md) | 8 + transversal | 0 | 0 | 0 | 0% | 🟡 Parcial |
+| 1 | Persistencia + Providers | [`vertical-1-persistencia-y-providers`](checklists/vertical-1-persistencia-y-providers.md) | 1 | 57 | 55 | 2 | 96% | 🟡 En progreso |
+| 2 | Cache + Scheduler + Importer | [`vertical-2-cache-scheduler-importer`](checklists/vertical-2-cache-scheduler-importer.md) | 1 + transversal | 48 | 37 | 11 | 77% | 🟡 En progreso |
+| 3 | Auth + Quotas | [`vertical-3-auth-y-quotas`](checklists/vertical-3-auth-y-quotas.md) | 4 | 17 | 15 | 2 | 88% | 🟡 En progreso |
+| 4 | Billing + Suscripciones | [`vertical-4-billing-y-suscripciones`](checklists/vertical-4-billing-y-suscripciones.md) | 5, 6 | 18 | 0 | 18 | 0% | 🔲 Por iniciar |
+| 5 | Plugins + Distribuciones | [`vertical-5-plugins-y-distribuciones`](checklists/vertical-5-plugins-y-distribuciones.md) | 7, 8 | 14 | 0 | 14 | 0% | 🔲 Por iniciar |
+| 6 | Webhooks + Alertas | [`vertical-6-webhooks-y-alertas`](checklists/vertical-6-webhooks-y-alertas.md) | 1, 8 | 12 | 8 | 4 | 67% | 🟡 En progreso |
+| 7 | Clientes Web + Mobile | [`vertical-7-clientes-web-mobile`](checklists/vertical-7-clientes-web-mobile.md) | 2, 3, 8 | 31 | 10 | 21 | 32% | 🟡 En progreso |
+| 8 | Observabilidad + Ops | [`vertical-8-observabilidad-y-ops`](checklists/vertical-8-observabilidad-y-ops.md) | 8 + transversal | 35 | 11 | 24 | 31% | 🟡 En progreso |
+
+> Cada tarea canónica cuenta en un solo vertical: la suma (232) coincide con [`checklist.md`](checklist.md). Qué cuenta cada uno está al inicio de su archivo.
 
 ## Cómo usar esta vista
 

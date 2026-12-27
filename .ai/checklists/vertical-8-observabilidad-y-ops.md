@@ -6,12 +6,14 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 0 | 0 | 0 | 0% | 🟡 Parcial |
+| 35 | 11 | 24 | 31% | 🟡 En progreso |
 <!-- resumen-totales:end -->
+
+> Cuenta: Sub-tarea 8.4 y transversal (sin la wishlist del scheduler).
 
 ## Alcance
 
-Instrumentación (OpenTelemetry + tracing-opentelemetry), métricas Prometheus (`axum-prometheus` + custom), stack de observabilidad self-hosted (Grafana + Loki + Tempo), health endpoints, status page pública (Upptime), Swagger UI (`utoipa` + `utoipa-axum`), load testing (k6), CI/CD, despliegue (Contabo VPS + Cloudflare + NPM + Traefik 2-capas), backups + DR.
+Instrumentación (OpenTelemetry + tracing-opentelemetry), métricas Prometheus (`metrics-exporter-prometheus`), stack de observabilidad self-hosted (Grafana + Loki + Tempo), health endpoints, status page pública (Upptime), Swagger UI (`utoipa` + `utoipa-axum`), load testing (k6), CI/CD, despliegue (Contabo VPS + Cloudflare + NPM + Traefik 2-capas), backups + DR.
 
 Es la "máquina detrás de la máquina": lo que mantiene el sistema corriendo predeciblemente y permite responder a incidentes con datos.
 
@@ -22,8 +24,8 @@ Es la "máquina detrás de la máquina": lo que mantiene el sistema corriendo pr
 
 ## Hitos (links a tareas canónicas)
 
-- **[Sub-tarea 8.4 — Observability + hardening](fase-8-adfree-plugins-obs.md#sub-tarea-84--observability--hardening)** (Fase 8) — OpenTelemetry, Grafana stack, axum-prometheus, métricas custom, health endpoints, Upptime, Swagger UI, API `/v2`, k6 load tests.
-- **[CI/CD transversal](cross-cutting.md#cicd)** — GitHub Actions (test/clippy/fmt), release workflow multi-arch, sqlx offline builds, Docker cache fixes, prerelease tag handling, Dependabot, cargo-audit.
+- **[Sub-tarea 8.4 — Observability + hardening](fase-8-adfree-plugins-obs.md#sub-tarea-84--observability--hardening)** (Fase 8) — OpenTelemetry, Grafana stack, métricas HTTP ✅ y custom, health endpoints, Upptime, Swagger UI, API `/v2`, k6 load tests.
+- **[CI/CD transversal](cross-cutting.md#cicd)** — GitHub Actions (test/clippy/fmt), release workflow multi-arch, sqlx offline builds, Docker cache fixes, prerelease tag handling, Dependabot, auditoría de CVEs con `cargo deny` ✅.
 - **[Documentation / DX transversal](cross-cutting.md#documentation--dx)** — rustdoc, CONTRIBUTING.md, dev-setup script.
 - **[Deployment transversal](cross-cutting.md#deployment)** — VPS Contabo, Cloudflare DNS + R2, NPM al borde + Traefik interno (ADR 0010), docker-rollout, backup automatizado, DR runbook, restore test.
 - **[Compliance / Legal transversal](cross-cutting.md#compliance--legal)** — TOS scraping, Privacy + ToS, GDPR data export, cookie consent.

@@ -94,7 +94,7 @@ Reglas que aplican a cualquier sesión/agente IA en este repo (Claude Code, Curs
 
 ## Decisiones congeladas (no re-discutir)
 
-- Stack: Rust + Actix + PostgreSQL + Redis ([ADR 0001](decisions/0001-stack.md))
+- Stack: Rust + Axum + PostgreSQL + Redis ([ADR 0001](decisions/0001-stack.md), framework: [ADR 0005](decisions/0005-framework-axum.md))
 - Decimal: `rust_decimal` + `NUMERIC(28,12)`, nunca `f64` ([ADR 0002](decisions/0002-decimal-precision.md))
 - Validity rules: JSONB declarativo, no hardcoded ([ADR 0003](decisions/0003-validity-rule-jsonb.md))
 - Cache: TTL dinámico = `valid_until - now()` ([ADR 0004](decisions/0004-cache-strategy.md))
