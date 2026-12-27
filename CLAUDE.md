@@ -31,7 +31,7 @@ Para agregar más: ver [`.ai/skills.md`](.ai/skills.md) — catálogo recomendad
 
 ## Stack
 
-- **Lenguaje:** Rust 2021
+- **Lenguaje:** Rust 1.101.0 (edición 2024; versión fijada en [`rust-toolchain.toml`](rust-toolchain.toml))
 - **HTTP:** Axum 0.8 + Tower (migración pendiente desde Actix-web 4 — ver [ADR 0005](.ai/decisions/0005-framework-axum.md))
 - **DB:** PostgreSQL 19 + sqlx (planeado)
 - **Cache:** Redis 8 (planeado)

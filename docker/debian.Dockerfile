@@ -1,12 +1,18 @@
 # Build stage
-# Latest stable Rust (same toolchain as CI). Debian release must match the
+# The base image only provides rustup: rust-toolchain.toml sets the exact Rust
+# version (same as CI), so the tag may trail it until Docker Hub publishes it.
+# Debian release must match the
 # runtime stage (glibc) — trixie.
-FROM rust:1-slim-trixie AS builder
+FROM rust:1.100.1-slim-trixie AS builder
 
 ARG BUILD_VERSION "0.0.1"
 ARG BUILD_DATE "2026-04-01T00:00:00Z"
 
 WORKDIR /app
+
+# Install the pinned toolchain
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install
 
 # Copy Cargo.toml and Cargo.lock to cache dependencies.
 # This is a key optimization: if these files do not change, Docker reuses this layer.
