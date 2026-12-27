@@ -100,6 +100,7 @@ pub async fn consume(cache: &Cache, context: &ApiKeyContext, now: DateTime<Utc>)
 			continue;
 		};
 		if count > limit {
+			metrics::counter!(crate::metrics::QUOTA_EXCEEDED, "quota" => label.replace(' ', "_")).increment(1);
 			return Err(AppError::TooManyRequests {
 				detail:      format!("{label} quota of {limit} requests exceeded"),
 				retry_after: reset_secs,

@@ -36,6 +36,8 @@ pub const PROVIDER_CALLS: &str = "provider_calls_total";
 pub const PROVIDER_CALL_DURATION: &str = "provider_call_duration_seconds";
 /// `1` while a provider's circuit breaker rejects calls.
 pub const PROVIDER_CIRCUIT_OPEN: &str = "provider_circuit_open";
+/// API-key requests rejected with 429, by the quota that ran out.
+pub const QUOTA_EXCEEDED: &str = "quota_exceeded_total";
 pub const EVENTS_DISPATCHED: &str = "notification_events_dispatched_total";
 pub const WEBHOOK_DELIVERIES: &str = "webhook_deliveries_total";
 pub const SSE_CONNECTIONS: &str = "sse_connections";
@@ -80,6 +82,10 @@ fn describe() {
 	describe_counter!(CACHE_LOOKUPS, "Rates cache lookups by result (hit, miss, error).");
 	describe_counter!(PROVIDER_FETCHES, "Scheduled provider fetches by provider and outcome.");
 	describe_histogram!(PROVIDER_FETCH_DURATION, Unit::Seconds, "Scheduled provider fetch duration, retries included.");
+	describe_counter!(
+		QUOTA_EXCEEDED,
+		"API-key requests rejected by quota (daily, monthly, key_daily, key_monthly)."
+	);
 	describe_counter!(EVENTS_DISPATCHED, "Outbox events fanned out to notification channels.");
 	describe_counter!(WEBHOOK_DELIVERIES, "Webhook delivery attempts by result (delivered, retrying, dead_lettered).");
 	describe_gauge!(SSE_CONNECTIONS, "Open event streams (GET /v1/events) on this replica.");
@@ -151,6 +157,28 @@ mod tests {
 		assert!(rendered.contains(r#"route="/v1/{country}/{provider}",status="404""#), "{rendered}");
 		assert!(!rendered.contains("metrics-probe"), "raw paths never become labels");
 		assert!(rendered.contains("http_request_duration_seconds_bucket"), "latency histogram, not summary");
+	}
+
+	#[tokio::test]
+	async fn quota_rejections_are_counted_by_quota() {
+		let handle = handle();
+		let cache = Cache::InMemory(InMemoryCache::new());
+		// `key_monthly` is not exceeded by any other test in this process.
+		let context: crate::auth::extract::ApiKeyContext = serde_json::from_value(serde_json::json!({
+			"api_keys_id": 7, "users_id": 3, "prefix": "abcdefgh", "scopes": ["read"],
+			"allowed_providers": null, "allowed_countries": null, "expires_at": null,
+			"user_daily_quota": null, "user_monthly_quota": null, "trial_ends_at": null,
+			"key_daily_quota": null, "key_monthly_quota": 1, "key_hash": "x"
+		}))
+		.unwrap();
+		let now = chrono::Utc::now();
+		let series = r#"quota_exceeded_total{quota="key_monthly"}"#;
+
+		assert!(crate::auth::quota::consume(&cache, &context, now).await.is_ok());
+		assert!(!handle.render().contains(series), "allowed requests are not counted");
+		assert!(crate::auth::quota::consume(&cache, &context, now).await.is_err());
+		let rendered = handle.render();
+		assert!(rendered.contains(&format!("{series} 1")), "{rendered}");
 	}
 
 	#[test]
