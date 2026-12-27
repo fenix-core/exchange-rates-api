@@ -136,7 +136,7 @@ lazy_static! {
     ).unwrap();
 
     static ref QUOTA_EXCEEDED: IntCounter = IntCounter::new(
-        "quota_exceeded_total", "Total de respuestas 429"
+        "quota_exceeded_total", "Requests con API key rechazados por cuota"
     ).unwrap();
 }
 ```
@@ -150,7 +150,7 @@ lazy_static! {
 | `rate_fetch_duration_seconds` | histogram | provider, status |
 | `rate_fetch_attempts_total` | counter | provider, status |
 | `cache_hits_total` / `cache_misses_total` | counter | key_pattern |
-| `quota_exceeded_total` | counter | plan |
+| `quota_exceeded_total` | counter | quota (`daily`, `monthly`, `key_daily`, `key_monthly`) |
 | `webhook_deliveries_total` | counter | status |
 | `webhook_delivery_duration_seconds` | histogram | - |
 | `db_pool_connections_active` | gauge | - |

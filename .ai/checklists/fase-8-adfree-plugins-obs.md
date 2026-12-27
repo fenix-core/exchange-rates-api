@@ -8,7 +8,7 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 24 | 6 | 18 | 25% | 🟡 En progreso |
+| 24 | 7 | 17 | 29% | 🟡 En progreso |
 <!-- resumen-totales:end -->
 
 ## Sub-tarea 8.1 — App ad-free (mobile)
@@ -46,7 +46,7 @@
 - [ ] [P1/C3] Setup OpenTelemetry + tracing-opentelemetry
 - [ ] [P1/C3] Self-hosted Grafana + Prometheus + Loki + Tempo (docker-compose extra)
 - [x] [P1/C3] Métricas HTTP Prometheus — 2026-12-22 (#80): `src/metrics.rs` con `metrics` + `metrics-exporter-prometheus` (en vez de `axum-prometheus`); `/metrics` en un puerto interno aparte, activo solo con `METRICS_PORT`.
-- [ ] [P1/C3] Métricas custom — parcial 2026-12-23: hechas las de fetch y llamadas por proveedor, circuit breaker (#89), cache (`rates_cache_lookups_total`), eventos, webhooks y conexiones SSE. **Falta `quota_exceeded`.**
+- [x] [P1/C3] Métricas custom — 2026-12-27: fetch y llamadas por proveedor, circuit breaker (#89), cache (`rates_cache_lookups_total`), eventos, webhooks, conexiones SSE y cuotas agotadas (`quota_exceeded_total`).
 - [ ] [P1/C2] Health endpoints — parcial 2026-12-22 (#80): `/health/live` y `/health/ready` hechos (`src/health.rs`). **Falta `/health/startup`** (o descartarlo: el compose usa `live` y no lo necesita).
 - [ ] [P2/C2] Upptime status page (repo separado, GitHub Actions)
 - [ ] [P2/C3] Swagger UI via utoipa + utoipa-axum (`/docs`, `/openapi.json`)
