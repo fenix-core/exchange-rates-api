@@ -6,7 +6,7 @@
 
 use serde_json::Value as JsonValue;
 use chrono::{DateTime, Utc};
-use sqlx::{PgExecutor, PgPool};
+use sqlx::{AssertSqlSafe, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::notifications::{EVENT_FETCH_FAILED, EVENT_RATE_EFFECTIVE, EVENT_RATE_PUBLISHED};
@@ -133,7 +133,7 @@ const STREAM_COLUMNS: &str = "e.domain_events_id, e.uuid, e.event_type, p.code A
 
 /// Streamable events dispatched at or after `since`, oldest first.
 pub async fn stream_since(pool: &PgPool, since: DateTime<Utc>, limit: i64) -> Result<Vec<StreamRow>, sqlx::Error> {
-	sqlx::query_as::<_, StreamRow>(&format!(
+	sqlx::query_as::<_, StreamRow>(AssertSqlSafe(format!(
 		"SELECT {STREAM_COLUMNS}
 		 FROM domain_events e
 		 LEFT JOIN providers p ON p.providers_id = e.providers_id
@@ -141,7 +141,7 @@ pub async fn stream_since(pool: &PgPool, since: DateTime<Utc>, limit: i64) -> Re
 		 WHERE e.streamable AND e.is_active AND e.dispatched_at >= $1
 		 ORDER BY e.dispatched_at, e.domain_events_id
 		 LIMIT $2"
-	))
+	)))
 	.bind(since)
 	.bind(limit)
 	.fetch_all(pool)
@@ -157,7 +157,7 @@ pub async fn stream_after(
 	not_before: DateTime<Utc>,
 	limit:      i64,
 ) -> Result<Vec<StreamRow>, sqlx::Error> {
-	sqlx::query_as::<_, StreamRow>(&format!(
+	sqlx::query_as::<_, StreamRow>(AssertSqlSafe(format!(
 		"WITH last AS (
 		     SELECT dispatched_at, domain_events_id FROM domain_events
 		     WHERE uuid = $1 AND streamable AND dispatched_at >= $2
@@ -170,7 +170,7 @@ pub async fn stream_after(
 		 WHERE e.streamable AND e.is_active
 		 ORDER BY e.dispatched_at, e.domain_events_id
 		 LIMIT $3"
-	))
+	)))
 	.bind(uuid)
 	.bind(not_before)
 	.bind(limit)

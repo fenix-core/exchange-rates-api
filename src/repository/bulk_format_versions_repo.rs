@@ -7,7 +7,7 @@
 
 use chrono::NaiveDate;
 use serde_json::Value as JsonValue;
-use sqlx::{FromRow, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgPool};
 
 #[derive(Debug, Clone, FromRow)]
 pub struct BulkFormatVersionRow {
@@ -23,7 +23,7 @@ const COLUMNS: &str = "bulk_format_versions_id, providers_id, version_label, spe
 
 /// Current version: not deprecated, newest `introduced_date` first.
 pub async fn find_current(pool: &PgPool, providers_id: i64) -> Result<Option<BulkFormatVersionRow>, sqlx::Error> {
-	sqlx::query_as::<_, BulkFormatVersionRow>(&format!(
+	sqlx::query_as::<_, BulkFormatVersionRow>(AssertSqlSafe(format!(
 		"SELECT {COLUMNS}
 		 FROM bulk_format_versions
 		 WHERE providers_id = $1
@@ -32,7 +32,7 @@ pub async fn find_current(pool: &PgPool, providers_id: i64) -> Result<Option<Bul
 		   AND status = 'active'
 		 ORDER BY introduced_date DESC
 		 LIMIT 1"
-	))
+	)))
 	.bind(providers_id)
 	.fetch_optional(pool)
 	.await
@@ -45,14 +45,14 @@ pub async fn find_by_label(
 	providers_id:  i64,
 	version_label: &str,
 ) -> Result<Option<BulkFormatVersionRow>, sqlx::Error> {
-	sqlx::query_as::<_, BulkFormatVersionRow>(&format!(
+	sqlx::query_as::<_, BulkFormatVersionRow>(AssertSqlSafe(format!(
 		"SELECT {COLUMNS}
 		 FROM bulk_format_versions
 		 WHERE providers_id = $1
 		   AND version_label = $2
 		   AND is_active
 		 LIMIT 1"
-	))
+	)))
 	.bind(providers_id)
 	.bind(version_label)
 	.fetch_optional(pool)

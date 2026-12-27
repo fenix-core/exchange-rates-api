@@ -4,8 +4,8 @@
 
 ## Versión y configuración
 
-- **PostgreSQL 16** (Docker `postgres:16-alpine`).
-- Conexión vía `sqlx::PgPool` con `runtime-tokio-rustls`.
+- **PostgreSQL 19** (Docker `postgres:19-alpine`; desde la 18 el volumen se monta en `/var/lib/postgresql`).
+- Conexión vía `sqlx::PgPool` con `runtime-tokio` + `tls-rustls-aws-lc-rs`.
 - Timezone del servidor: `UTC` siempre. Conversión a tz local solo en presentación.
 - Extensiones: `pgcrypto` (para `gen_random_uuid()`), `citext` (emails case-insensitive).
 

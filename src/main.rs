@@ -3,8 +3,8 @@
 use std::env;
 use std::time::Duration;
 
-use axum::http::{HeaderName, HeaderValue, Method};
-use dotenv::dotenv;
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
+use dotenvy::dotenv;
 use tower::ServiceBuilder;
 use tower_http::{
 	compression::CompressionLayer,
@@ -206,7 +206,7 @@ async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 		.layer(TraceLayer::new_for_http())
 		.layer(PropagateRequestIdLayer::new(request_id_header))
 		.layer(CompressionLayer::new())
-		.layer(TimeoutLayer::new(Duration::from_secs(30)))
+		.layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(30)))
 		.layer(build_cors_layer(&config.server.allowed_origins));
 
 	let router = match role.serves_api() {

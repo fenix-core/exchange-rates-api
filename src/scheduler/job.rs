@@ -42,7 +42,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use rand::Rng;
+use rand::RngExt;
 use serde_json::Value as JsonValue;
 use tracing::{debug, error, info, warn};
 
@@ -197,7 +197,7 @@ impl RetryPolicy {
 		// Equal jitter — keeps the floor at half the capped delay so a
 		// random unlucky run never collapses the backoff entirely.
 		let half = capped_secs / 2;
-		let jitter_amount = rand::thread_rng().gen_range(0..=half);
+		let jitter_amount = rand::rng().random_range(0..=half);
 		Duration::from_secs(half + jitter_amount)
 	}
 }

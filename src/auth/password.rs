@@ -7,8 +7,8 @@
 
 use std::sync::OnceLock;
 
-use argon2::password_hash::rand_core::OsRng;
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::phc::PasswordHash;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::Argon2;
 
 use crate::error::{AppError, InternalContext};
@@ -30,11 +30,9 @@ pub fn validate(password: &str) -> Result<(), AppError> {
 }
 
 pub fn hash(password: &str) -> Result<String, AppError> {
-	let salt = SaltString::generate(&mut OsRng);
 	Argon2::default()
-		.hash_password(password.as_bytes(), &salt)
-		.map(|hash| hash.to_string())
-		// `password_hash::Error` is not a `std::error::Error` here.
+		.hash_password(password.as_bytes()) // random salt from the OS
+		.map(|hash: PasswordHash| hash.to_string())
 		.map_err(|error| AppError::internal(format!("argon2 hash: {error}")))
 }
 

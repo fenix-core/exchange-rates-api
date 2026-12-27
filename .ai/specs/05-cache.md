@@ -31,11 +31,11 @@ El binario loguea `Cache backend ready: in-memory.` o `Cache backend ready: redi
 
 ### Backends Redis-protocol compatibles (drop-in para `CACHE_URL`)
 
-`RedisCache` consume el crate `redis = "0.27"` que habla RESP. Cualquier servidor que implemente RESP es un drop-in: solo cambia `CACHE_URL`, no la app.
+`RedisCache` consume el crate `redis = "1"` que habla RESP. Cualquier servidor que implemente RESP es un drop-in: solo cambia `CACHE_URL`, no la app.
 
 | Backend | Versión recomendada | Por qué adoptarlo | Notas para nuestro uso |
 |---|---|---|---|
-| **Redis** | 7.x (OSS) | Default productivo del bundled `docker-compose.yaml` (`redis:7-alpine`). Máxima compatibilidad con tutoriales y librerías. | Single-threaded; suficiente para nuestra escala MVP — un endpoint cacheado golpea Redis ~1 RTT. |
+| **Redis** | 8.x (RSALv2 / SSPLv1 / AGPLv3) | Default productivo del bundled `docker-compose.yaml` (`redis:8-alpine`). Máxima compatibilidad con tutoriales y librerías. | Single-threaded; suficiente para nuestra escala MVP — un endpoint cacheado golpea Redis ~1 RTT. |
 | **Valkey** | 7.x | Sustituto BSD-3 directo tras el cambio de licencia de Redis a RSALv2/SSPL ([fork de la Linux Foundation](https://valkey.io/)). | Protocolo idéntico, comandos sin diferencias materiales para nuestro uso (GET/SET/SET NX EX/EXPIRE/INCR/pipeline atómico). Recomendado para deployments donde la licencia importa. |
 | **DragonflyDB** | 1.x | Hardware moderno con muchos cores + RAM: arquitectura shared-nothing, throughput superior a Redis single-thread cuando la carga es elevada. | Compatible con la mayoría del API Redis. Algunos comandos avanzados (`SUBSCRIBE` patterns, scripting Lua complejo) tienen sutilezas — irrelevante para nuestros patrones (cache-aside + counters + SET NX). |
 | **KeyDB** | 6.x | Snapshot de Redis 6.2 con multithreading nativo; compatibilidad amplia para deployments single-node con alta carga. | Verificar el estado del proyecto antes de adoptar en producción crítica (la cadencia de releases ha disminuido tras la adquisición). |
@@ -54,7 +54,7 @@ El cache es **regenerable desde la fuente autoritativa** (DB + scrape upstream),
 
 ## Versión y librería runtime
 
-- Crate `redis = "0.27"` con features `tokio-comp` + `connection-manager`. Funciona contra cualquiera de los backends listados arriba.
+- Crate `redis = "1"` con features `tokio-comp` + `connection-manager`. Funciona contra cualquiera de los backends listados arriba.
 - Conexión vía `redis::aio::ConnectionManager` (auto-reconnect, multiplexing).
 - `InMemoryCache` no requiere crate adicional — `tokio::sync::RwLock<HashMap>` + tarea de cleanup periódica (intervalo configurable vía `CACHE_MEMORY_CLEANUP_INTERVAL_SECS`).
 

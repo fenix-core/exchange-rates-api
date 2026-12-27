@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::{FromRow, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgPool};
 use uuid::Uuid;
 
 /// A key as shown to its owner — never the hash.
@@ -59,11 +59,11 @@ pub struct NewApiKey<'a> {
 }
 
 pub async fn create(pool: &PgPool, input: NewApiKey<'_>) -> Result<ApiKeyRow, sqlx::Error> {
-	sqlx::query_as::<_, ApiKeyRow>(&format!(
+	sqlx::query_as::<_, ApiKeyRow>(AssertSqlSafe(format!(
 		"INSERT INTO api_keys (users_id, prefix, key_hash, name, allowed_providers, allowed_countries, expires_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 RETURNING {KEY_COLUMNS}"
-	))
+	)))
 	.bind(input.users_id)
 	.bind(input.prefix)
 	.bind(input.key_hash)
@@ -86,9 +86,9 @@ pub async fn count_active_for_user(pool: &PgPool, users_id: i64) -> Result<i64, 
 }
 
 pub async fn list_for_user(pool: &PgPool, users_id: i64) -> Result<Vec<ApiKeyRow>, sqlx::Error> {
-	sqlx::query_as::<_, ApiKeyRow>(&format!(
+	sqlx::query_as::<_, ApiKeyRow>(AssertSqlSafe(format!(
 		"SELECT {KEY_COLUMNS} FROM api_keys WHERE users_id = $1 ORDER BY created_at DESC, api_keys_id DESC"
-	))
+	)))
 	.bind(users_id)
 	.fetch_all(pool)
 	.await

@@ -7,7 +7,7 @@
 // derives.
 
 use chrono::{DateTime, Utc};
-use sqlx::{FromRow, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgPool};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, FromRow)]
@@ -38,7 +38,7 @@ const USER_COLUMNS: &str = "users_id, uuid, email::TEXT AS email, password_hash,
 /// Insert a new user on the default plan, with that plan's trial.
 /// `Ok(None)` when the email is already registered.
 pub async fn create(pool: &PgPool, email: &str, password_hash: &str, locale: &str) -> Result<Option<UserRow>, sqlx::Error> {
-	sqlx::query_as::<_, UserRow>(&format!(
+	sqlx::query_as::<_, UserRow>(AssertSqlSafe(format!(
 		"INSERT INTO users (email, password_hash, locale, plans_id, trial_ends_at)
 		 SELECT $1::CITEXT, $2, $3, p.plans_id,
 		        CASE WHEN p.trial_days > 0 THEN now() + make_interval(days => p.trial_days) END
@@ -46,7 +46,7 @@ pub async fn create(pool: &PgPool, email: &str, password_hash: &str, locale: &st
 		 LEFT JOIN plans p ON p.is_default AND p.is_active
 		 ON CONFLICT (email) DO NOTHING
 		 RETURNING {USER_COLUMNS}"
-	))
+	)))
 	.bind(email)
 	.bind(password_hash)
 	.bind(locale)
@@ -55,21 +55,21 @@ pub async fn create(pool: &PgPool, email: &str, password_hash: &str, locale: &st
 }
 
 pub async fn find_by_email(pool: &PgPool, email: &str) -> Result<Option<UserRow>, sqlx::Error> {
-	sqlx::query_as::<_, UserRow>(&format!("SELECT {USER_COLUMNS} FROM users WHERE email = $1::CITEXT"))
+	sqlx::query_as::<_, UserRow>(AssertSqlSafe(format!("SELECT {USER_COLUMNS} FROM users WHERE email = $1::CITEXT")))
 		.bind(email)
 		.fetch_optional(pool)
 		.await
 }
 
 pub async fn find_by_uuid(pool: &PgPool, uuid: Uuid) -> Result<Option<UserRow>, sqlx::Error> {
-	sqlx::query_as::<_, UserRow>(&format!("SELECT {USER_COLUMNS} FROM users WHERE uuid = $1"))
+	sqlx::query_as::<_, UserRow>(AssertSqlSafe(format!("SELECT {USER_COLUMNS} FROM users WHERE uuid = $1")))
 		.bind(uuid)
 		.fetch_optional(pool)
 		.await
 }
 
 pub async fn find_by_id(pool: &PgPool, users_id: i64) -> Result<Option<UserRow>, sqlx::Error> {
-	sqlx::query_as::<_, UserRow>(&format!("SELECT {USER_COLUMNS} FROM users WHERE users_id = $1"))
+	sqlx::query_as::<_, UserRow>(AssertSqlSafe(format!("SELECT {USER_COLUMNS} FROM users WHERE users_id = $1")))
 		.bind(users_id)
 		.fetch_optional(pool)
 		.await
@@ -157,7 +157,7 @@ pub struct UserFilter<'a> {
 pub async fn list_for_admin(pool: &PgPool, filter: UserFilter<'_>) -> Result<(Vec<AdminUserRow>, i64), sqlx::Error> {
 	const WHERE: &str = "WHERE ($1::TEXT IS NULL OR u.status::TEXT = $1)
 		   AND ($2::TEXT IS NULL OR u.email ILIKE '%' || $2 || '%')";
-	let rows = sqlx::query_as::<_, AdminUserRow>(&format!(
+	let rows = sqlx::query_as::<_, AdminUserRow>(AssertSqlSafe(format!(
 		"SELECT u.uuid, u.email::TEXT AS email, u.role::TEXT AS role, u.status::TEXT AS status,
 		        p.code AS plan,
 		        COALESCE((SELECT ARRAY_AGG(r.code ORDER BY r.code)
@@ -169,14 +169,14 @@ pub async fn list_for_admin(pool: &PgPool, filter: UserFilter<'_>) -> Result<(Ve
 		 {WHERE}
 		 ORDER BY u.created_at DESC, u.users_id DESC
 		 OFFSET $3 LIMIT $4"
-	))
+	)))
 	.bind(filter.status)
 	.bind(filter.email)
 	.bind(filter.skip)
 	.bind(filter.limit)
 	.fetch_all(pool)
 	.await?;
-	let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM users u {WHERE}"))
+	let total: i64 = sqlx::query_scalar(AssertSqlSafe(format!("SELECT COUNT(*) FROM users u {WHERE}")))
 		.bind(filter.status)
 		.bind(filter.email)
 		.fetch_one(pool)

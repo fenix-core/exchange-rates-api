@@ -59,7 +59,7 @@ use std::time::Duration;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenv::dotenv().ok();
+    dotenvy::dotenv().ok();
     let cfg = Config::from_env()?;
     observability::init(&cfg);
 

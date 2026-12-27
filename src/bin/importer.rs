@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use chrono_tz::Tz;
-use dotenv::dotenv;
+use dotenvy::dotenv;
 
 use exchange_rate_api::config::{ProcessEnv, Reader};
 use exchange_rate_api::db;

@@ -181,16 +181,16 @@ Precedence (highest to lowest):
 1. `REDIS_TEST_URL` already contains a `@` (userinfo present) → trusted verbatim.
 2. `REDIS_TEST_PASSWORD_FILE` set + readable + non-empty → injected as `default:<password>@`.
 3. `REDIS_TEST_PASSWORD` non-empty → injected as `default:<password>@`.
-4. Nothing → `redis://localhost:6379` (no auth) — useful for `docker run -p 6379:6379 redis:7-alpine` or any unauthenticated Redis-protocol server (Valkey, DragonflyDB, KeyDB).
+4. Nothing → `redis://localhost:6379` (no auth) — useful for `docker run -p 6379:6379 redis:8-alpine` or any unauthenticated Redis-protocol server (Valkey, DragonflyDB, KeyDB).
 
 The injected user is `default` — the implicit Redis 6+ user that AUTH succeeds against for `requirepass`-only servers. Use the full DSN form for a different user.
 
 #### Postgres integration tests (`#[sqlx::test]`)
 
-The repository, service, scheduler, importer and endpoint suites run against a real Postgres 16: each test gets a throwaway database with every migration (and the seeds) applied. The cluster needs the four project roles and `search_path = app, public` — bootstrap it once with [`.github/ci/test-db-roles.sql`](.github/ci/test-db-roles.sql) (never against a shared cluster):
+The repository, service, scheduler, importer and endpoint suites run against a real Postgres 19: each test gets a throwaway database with every migration (and the seeds) applied. The cluster needs the four project roles and `search_path = app, public` — bootstrap it once with [`.github/ci/test-db-roles.sql`](.github/ci/test-db-roles.sql) (never against a shared cluster):
 
 ```bash
-docker run -d --name era-test-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:16-alpine
+docker run -d --name era-test-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:19-alpine
 psql postgres://postgres:postgres@localhost:55432/postgres -f .github/ci/test-db-roles.sql
 DATABASE_URL=postgres://postgres:postgres@localhost:55432/postgres cargo test -- --ignored
 ```

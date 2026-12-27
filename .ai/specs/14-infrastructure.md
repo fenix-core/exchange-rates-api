@@ -48,7 +48,7 @@
                   │          └─────┬─────────────┘            │
                   │                ▼                          │
                   │  ┌──────────────────────────────────────┐ │
-                  │  │  PostgreSQL 16  │  Redis 7           │ │
+                  │  │  PostgreSQL 19  │  Redis 8           │ │
                   │  │  volume: pgdata │  volume: redisdata │ │
                   │  └──────────────────────────────────────┘ │
                   │                                           │
@@ -152,7 +152,7 @@ services:
       - internal
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     container_name: postgres
     restart: unless-stopped
     environment:
@@ -160,7 +160,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
       interval: 10s
@@ -170,7 +170,7 @@ services:
       - internal
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     container_name: redis
     restart: unless-stopped
     command:

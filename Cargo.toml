@@ -20,7 +20,7 @@ maintenance = { status = "actively-developed" }
 # Web framework: Axum 0.8 (migrated from actix-web — see .ai/decisions/0005-framework-axum.md)
 axum = { version = "0.8", features = ["multipart"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["trace", "cors", "request-id", "compression-full", "timeout"] }
+tower-http = { version = "0.7", features = ["trace", "cors", "request-id", "compression-full", "timeout"] }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
@@ -40,7 +40,7 @@ serde_json = { version = "1.0.140", features = ["raw_value"] }
 
 # Time
 chrono = { version = "0.4.41", features = ["serde"] }
-chrono-tz = "0.9"
+chrono-tz = "0.10"
 
 # Identifiers
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -49,8 +49,9 @@ uuid = { version = "1", features = ["v4", "serde"] }
 rust_decimal = { version = "1", features = ["serde-with-str"] }
 
 # Database — see spec 03-orm.md
-sqlx = { version = "0.8", features = [
-  "runtime-tokio-rustls",
+sqlx = { version = "0.9", features = [
+  "runtime-tokio",
+  "tls-rustls-aws-lc-rs",
   "postgres",
   "macros",
   "migrate",
@@ -61,12 +62,12 @@ sqlx = { version = "0.8", features = [
 ] }
 
 # Cache — see spec 05-cache.md
-redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+redis = { version = "1", features = ["tokio-comp", "connection-manager"] }
 
 # Scheduler — see spec 07-scheduler.md. Cron-driven fetcher used by the
 # providers/rate-collection layer. Pinned to the version recommended by the spec;
 # the consumer task lands the `src/scheduler/` module that wires it in.
-tokio-cron-scheduler = "0.10"
+tokio-cron-scheduler = "0.15"
 
 # Bulk import (CSV/TSV/PSV/TXT) — see spec 08-importer.md. Async streaming
 # reader on top of the `csv` crate so multi-MB historical files don't block the
@@ -82,7 +83,7 @@ tokio-stream = "0.1"
 #   * `csv`      — sync delimited parsing of an in-memory buffer.
 #   * `calamine` — pure-Rust XLS/XLSX/ODS reader (MIT). BCV ships `.xls`.
 csv = "1.3"
-calamine = { version = "0.36", features = ["chrono"] }
+calamine = { version = "0.41", features = ["chrono"] }
 
 # Webhook signatures (spec 11): HMAC-SHA256 of `{timestamp}.{body}`; also
 # derives each subscription's secret from WEBHOOK_SIGNING_KEY.
@@ -93,21 +94,22 @@ sha2 = "0.11"
 #   * `jsonwebtoken` — HS256 access tokens (15 min).
 #   * `argon2`       — argon2id password hashing (OWASP defaults).
 #   * `subtle`       — constant-time comparison of API key hashes.
-jsonwebtoken = "9"
-argon2 = "0.5"
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
+argon2 = "0.6"
 subtle = "2"
 
 # Retry jitter in the scheduler job runner — randomises backoff delays so a
 # fleet of replicas does not synchronise on the same upstream after a failure.
 # Spec 07 mentions this as a planned dep; we land it with the consumer task.
-rand = "0.8"
+rand = "0.10"
 
-# HTTP client + scraping
-reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
-scraper = "0.23"
+# HTTP client + scraping. TLS: reqwest, sqlx and jsonwebtoken share one crypto
+# provider (aws-lc-rs) — with two enabled rustls cannot pick a default.
+reqwest = { version = "0.13", features = ["json", "rustls", "query"], default-features = false }
+scraper = "0.29"
 
 # Error handling
-thiserror = "1"
+thiserror = "2"
 anyhow = "1"
 
 # Observability (tracing replaces log + env_logger; integrates with tower-http TraceLayer)
@@ -115,7 +117,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 # Config
-dotenv = "0.15.0"
+dotenvy = "0.15"
 
 [dev-dependencies]
 # `test-util` enables `#[tokio::test(start_paused = true)]` + `time::advance`
