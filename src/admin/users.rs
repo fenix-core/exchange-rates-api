@@ -93,10 +93,10 @@ pub async fn list_users(
 	let skip = number("skip", 0)?;
 	let limit = number("limit", DEFAULT_PAGE)?.clamp(1, MAX_PAGE);
 	let status = params.get("status").map(|value| value.trim()).filter(|value| !value.is_empty());
-	if let Some(status) = status {
-		if !STATUSES.contains(&status) && status != "pending_verification" {
-			return Err(AppError::bad_request("invalid-query", format!("invalid `status` `{status}`")));
-		}
+	if let Some(status) = status
+		&& !STATUSES.contains(&status) && status != "pending_verification"
+	{
+		return Err(AppError::bad_request("invalid-query", format!("invalid `status` `{status}`")));
 	}
 	let email = params.get("email").map(|value| value.trim()).filter(|value| !value.is_empty());
 

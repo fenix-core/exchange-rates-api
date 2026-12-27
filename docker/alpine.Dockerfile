@@ -1,6 +1,8 @@
 # Build stage
-# Latest stable Rust (same toolchain as CI); the binary is static (musl).
-FROM rust:1-slim-trixie AS builder
+# The base image only provides rustup: rust-toolchain.toml sets the exact Rust
+# version (same as CI), so the tag may trail it until Docker Hub publishes it.
+# The binary is static (musl).
+FROM rust:1.100.1-slim-trixie AS builder
 # FROM rust:1-alpine AS builder
 
 ARG BUILD_VERSION "0.0.1"
@@ -8,8 +10,9 @@ ARG BUILD_DATE "2026-04-01T00:00:00Z"
 
 WORKDIR /app
 
-# Install the target musl for cross compilation
-RUN rustup target add x86_64-unknown-linux-musl
+# Install the pinned toolchain and the musl target for cross compilation
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install && rustup target add x86_64-unknown-linux-musl
 
 # Install compilation dependencies for Alpine
 # This includes musl-dev for static builds and openssl-dev if OpenSSL is required

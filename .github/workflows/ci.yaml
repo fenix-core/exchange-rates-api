@@ -34,15 +34,15 @@ jobs:
 
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable # Latest stable, same as the Docker builder
+        uses: dtolnay/rust-toolchain@1.101.0 # Keep in sync with rust-toolchain.toml
         with:
           components: clippy
 
       - name: Cache Cargo build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Build
         run: cargo build --verbose
@@ -63,7 +63,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:19-alpine
+        image: postgres:19.0-alpine3.25
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -74,7 +74,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: redis:8-alpine
+        image: redis:8.12.2-alpine3.23
         ports:
           - 6379:6379
         options: >-
@@ -89,13 +89,13 @@ jobs:
 
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.101.0 # Keep in sync with rust-toolchain.toml
 
       - name: Cache Cargo build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       # Project roles + search_path required by the migrations (see the
       # header of the SQL file). `psql` ships with the ubuntu runner image.
@@ -111,7 +111,7 @@ jobs:
 
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       # Reported, never blocking: a new RustSec advisory must not stop a merge
       # or a release by itself. The step may fail; the job stays green and a
@@ -119,7 +119,7 @@ jobs:
       - name: cargo deny (licenses + advisories)
         id: deny
         continue-on-error: true
-        uses: EmbarkStudios/cargo-deny-action@v2
+        uses: EmbarkStudios/cargo-deny-action@v2.1.5
         with:
           command: check licenses advisories
 

@@ -77,11 +77,11 @@ pub async fn get_provider_rates_handler(
 	let side = resolved.side_from_params(&params)?;
 	let selection = ResolvedProvider::selection_from_params(&params)?;
 	let mut response = query.rates(&resolved, side, selection).await?;
-	if wants_average(&params)? {
-		if let Some(average) = query.country_average(&country, &resolved, selection).await {
-			for (currency, rate) in average.rates {
-				response.rates.insert(format!("{currency}_AVERAGE"), rate);
-			}
+	if wants_average(&params)?
+		&& let Some(average) = query.country_average(&country, &resolved, selection).await
+	{
+		for (currency, rate) in average.rates {
+			response.rates.insert(format!("{currency}_AVERAGE"), rate);
 		}
 	}
 	conditional_rates_response(&headers, &response)
@@ -134,11 +134,11 @@ pub async fn get_currency_rate_handler(
 		.rates
 		.remove(&currency)
 		.ok_or_else(|| AppError::NotFound(format!("{currency} rate not available from {}", resolved.display_name)))?;
-	if wants_average(&params)? {
-		if let Some(mut average) = query.country_average(&country, &resolved, selection).await {
-			let averaged = query.average_currency_of(&resolved, &currency).await;
-			rate.average = average.rates.remove(&averaged).map(Box::new);
-		}
+	if wants_average(&params)?
+		&& let Some(mut average) = query.country_average(&country, &resolved, selection).await
+	{
+		let averaged = query.average_currency_of(&resolved, &currency).await;
+		rate.average = average.rates.remove(&averaged).map(Box::new);
 	}
 	conditional_rates_response(&headers, &rate)
 }

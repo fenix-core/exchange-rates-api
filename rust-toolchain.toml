@@ -1,0 +1,7 @@
+# Single source of the Rust version: rustup (local), CI and the Docker builders.
+# When bumping it, also update `rust-version` in Cargo.toml and the
+# `dtolnay/rust-toolchain` tag in .github/workflows/ci.yaml.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

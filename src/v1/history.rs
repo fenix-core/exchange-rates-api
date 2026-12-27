@@ -167,10 +167,10 @@ impl HistoryFilters {
 		let to_exclusive = get("to")
 			.map(|value| parse_bound(value, timezone, Bound::To).ok_or_else(|| invalid(format!("invalid `to`: `{value}`"))))
 			.transpose()?;
-		if let (Some(from), Some(to)) = (from, to_exclusive) {
-			if from >= to {
-				return Err(invalid("`from` must be before `to`".to_string()));
-			}
+		if let (Some(from), Some(to)) = (from, to_exclusive)
+			&& from >= to
+		{
+			return Err(invalid("`from` must be before `to`".to_string()));
 		}
 
 		let granularity = match get("granularity") {

@@ -214,14 +214,13 @@ mod integration_tests {
 	///   2. `REDIS_TEST_PASSWORD` set + non-empty.
 	///   3. `None`.
 	fn resolve_test_password() -> Option<String> {
-		if let Ok(path) = env::var("REDIS_TEST_PASSWORD_FILE") {
-			if !path.is_empty() {
-				if let Ok(content) = fs::read_to_string(&path) {
-					let trimmed = content.trim_end().to_string();
-					if !trimmed.is_empty() {
-						return Some(trimmed);
-					}
-				}
+		if let Ok(path) = env::var("REDIS_TEST_PASSWORD_FILE")
+			&& !path.is_empty()
+			&& let Ok(content) = fs::read_to_string(&path)
+		{
+			let trimmed = content.trim_end().to_string();
+			if !trimmed.is_empty() {
+				return Some(trimmed);
 			}
 		}
 		env::var("REDIS_TEST_PASSWORD")
