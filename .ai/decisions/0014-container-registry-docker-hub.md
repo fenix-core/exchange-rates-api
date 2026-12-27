@@ -8,14 +8,14 @@
 
 [ADR 0008](0008-infrastructure.md) definió **GHCR como registry primario** y Docker Hub como espejo público. En la práctica:
 
-- Los repos del ecosistema (`fenix-core/exchange-rate-api`, `fenix-core/exchange-rates-web`, …) son **privados**. En repos privados las imágenes de GHCR consumen el almacenamiento de **GitHub Packages**, cuya cuota gratuita es chica y se pasa rápido a cobro — incompatible con [ADR 0007](0007-only-free-tools.md) (cero costo recurrente fuera de VPS + dominio).
+- Los repos del ecosistema (`fenix-core/exchange-rates-api`, `fenix-core/exchange-rates-web`, …) son **privados**. En repos privados las imágenes de GHCR consumen el almacenamiento de **GitHub Packages**, cuya cuota gratuita es chica y se pasa rápido a cobro — incompatible con [ADR 0007](0007-only-free-tools.md) (cero costo recurrente fuera de VPS + dominio).
 - El `publish.yaml` real de la API **ya publicaba solo a Docker Hub** (cuenta `fenixcoreenterprises`); el ADR había quedado desalineado con lo que se opera.
 - El argumento de GHCR (pulls sin rate limit) no pesa a esta escala: 1 VPS que hace pull autenticado solo en cada deploy queda muy por debajo del límite de Docker Hub (200 pulls / 6 h autenticado).
 
 ## Decisión
 
 1. **Docker Hub es el registry por defecto** de todas las imágenes del ecosistema. CI publica en cada GitHub Release (`release: published`), solo desde código que pasó CI.
-2. **El registry es configurable por repo, uno solo** (mismo contrato en todos los repos: `exchange-rate-api`, `exchange-rates-web`, `optibienestar-360-*`): `DOCKER_HUB_REGISTRY` + `DOCKER_HUB_REPOSITORY` con host. GHCR queda como opción explícita (`DOCKER_HUB_REGISTRY=ghcr.io`, `DOCKER_HUB_REPOSITORY=ghcr.io/<org>/<repo>`), nunca por defecto ni como lógica especial en el workflow. Usarlo solo si el repo pasa a público (GHCR es gratis para imágenes públicas) o si aparece un motivo concreto.
+2. **El registry es configurable por repo, uno solo** (mismo contrato en todos los repos: `exchange-rates-api`, `exchange-rates-web`, `optibienestar-360-*`): `DOCKER_HUB_REGISTRY` + `DOCKER_HUB_REPOSITORY` con host. GHCR queda como opción explícita (`DOCKER_HUB_REGISTRY=ghcr.io`, `DOCKER_HUB_REPOSITORY=ghcr.io/<org>/<repo>`), nunca por defecto ni como lógica especial en el workflow. Usarlo solo si el repo pasa a público (GHCR es gratis para imágenes públicas) o si aparece un motivo concreto.
 3. **Configuración estándar por repo** (variables + secreto de GitHub Actions):
 
    | Nombre | Tipo | Valor |
@@ -42,4 +42,4 @@
   ```
 - Si Docker Hub falla o limita, el fallback es apuntar las variables `DOCKER_HUB_*` del repo a otro registry, publicar un release y cambiar la imagen en el stack de despliegue (`REST_API_IMAGE` / `WEB_IMAGE` en `exchange-rates-stack`).
 - El workflow de publicación debe **fallar** si no hay ningún registry configurado, en vez de terminar en verde sin imagen.
-- Referencias: `publish.yaml` de `exchange-rate-api` y de `exchange-rates-web` (mismo contrato `DOCKER_HUB_*`, tags `<release>-alpine` + `alpine`).
+- Referencias: `publish.yaml` de `exchange-rates-api` y de `exchange-rates-web` (mismo contrato `DOCKER_HUB_*`, tags `<release>-alpine` + `alpine`).

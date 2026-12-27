@@ -63,7 +63,7 @@ use crate::services::rate_service;
 /// Default user agent used by the scheduler's fetch context. Identifies the
 /// binary to upstream sites and points at the project repo for contact.
 const DEFAULT_USER_AGENT: &str =
-	"exchange-rates-api/0.1.0 (+https://github.com/fenix-core/exchange-rate-api)";
+	"exchange-rates-api/0.1.0 (+https://github.com/fenix-core/exchange-rates-api)";
 
 /// Default fetch timeout — applies to one upstream call inside one
 /// `provider.fetch()` invocation. The cron tick wraps the whole retry loop
