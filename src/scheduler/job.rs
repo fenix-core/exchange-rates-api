@@ -272,11 +272,11 @@ pub async fn run_scheduled_tick(state: &AppState, provider_code: &str) -> FetchR
 
 /// [`run_scheduled_tick`] with an explicit clock (tests).
 pub async fn run_scheduled_tick_at(state: &AppState, provider_code: &str, now: DateTime<Utc>) -> FetchRunOutcome {
-	if let Some(pool) = state.pool.as_ref() {
-		if let Some(local_date) = non_business_day(pool, provider_code, now).await {
-			info!(provider = provider_code, %local_date, "Not a business day for this provider — tick skipped.");
-			return FetchRunOutcome::SkippedNonBusinessDay;
-		}
+	if let Some(pool) = state.pool.as_ref()
+		&& let Some(local_date) = non_business_day(pool, provider_code, now).await
+	{
+		info!(provider = provider_code, %local_date, "Not a business day for this provider — tick skipped.");
+		return FetchRunOutcome::SkippedNonBusinessDay;
 	}
 	run_fetch_with_retry(state, provider_code).await
 }
@@ -453,21 +453,20 @@ async fn run_attempts(
 					rate_service::invalidate_cache(&state.cache, provider_code).await;
 					rate_service::refresh_aggregates(state, provider_code).await;
 				}
-				if attempt_id >= 0 {
-					if let Err(error) = rate_fetch_attempts_repo::complete_success(
+				if attempt_id >= 0
+					&& let Err(error) = rate_fetch_attempts_repo::complete_success(
 						pool,
 						attempt_id,
 						inserted as i32,
 					)
 					.await
-					{
-						warn!(
-							provider = provider_code,
-							attempt,
-							%error,
-							"Failed to close `rate_fetch_attempts` row as success."
-						);
-					}
+				{
+					warn!(
+						provider = provider_code,
+						attempt,
+						%error,
+						"Failed to close `rate_fetch_attempts` row as success."
+					);
 				}
 				info!(
 					provider = provider_code,
@@ -479,17 +478,16 @@ async fn run_attempts(
 			}
 
 			Err(ProviderError::NoChange) => {
-				if attempt_id >= 0 {
-					if let Err(error) =
+				if attempt_id >= 0
+					&& let Err(error) =
 						rate_fetch_attempts_repo::complete_no_change(pool, attempt_id).await
-					{
-						warn!(
-							provider = provider_code,
-							attempt,
-							%error,
-							"Failed to close `rate_fetch_attempts` row as no_change."
-						);
-					}
+				{
+					warn!(
+						provider = provider_code,
+						attempt,
+						%error,
+						"Failed to close `rate_fetch_attempts` row as no_change."
+					);
 				}
 				// Spec 07 keeps retrying on `NoChange` to catch slightly
 				// delayed publications (configurable per provider). After
@@ -512,19 +510,18 @@ async fn run_attempts(
 
 			Err(ProviderError::RateLimited { retry_after_s }) => {
 				let message = format!("rate_limited (retry_after={retry_after_s}s)");
-				if attempt_id >= 0 {
-					if let Err(error) = rate_fetch_attempts_repo::complete_failed(
+				if attempt_id >= 0
+					&& let Err(error) = rate_fetch_attempts_repo::complete_failed(
 						pool, attempt_id, &message,
 					)
 					.await
-					{
-						warn!(
-							provider = provider_code,
-							attempt,
-							%error,
-							"Failed to close `rate_fetch_attempts` row as failed."
-						);
-					}
+				{
+					warn!(
+						provider = provider_code,
+						attempt,
+						%error,
+						"Failed to close `rate_fetch_attempts` row as failed."
+					);
 				}
 				last_error = Some(message);
 				if attempt < policy.max_attempts {
@@ -544,10 +541,10 @@ async fn run_attempts(
 			// again. Record it and stop; the next scheduled run tries again.
 			Err(error @ ProviderError::Unavailable { .. }) => {
 				let message = error.to_string();
-				if attempt_id >= 0 {
-					if let Err(audit_error) = rate_fetch_attempts_repo::complete_failed(pool, attempt_id, &message).await {
-						warn!(provider = provider_code, attempt, %audit_error, "Failed to close `rate_fetch_attempts` row as failed.");
-					}
+				if attempt_id >= 0
+					&& let Err(audit_error) = rate_fetch_attempts_repo::complete_failed(pool, attempt_id, &message).await
+				{
+					warn!(provider = provider_code, attempt, %audit_error, "Failed to close `rate_fetch_attempts` row as failed.");
 				}
 				warn!(provider = provider_code, error = %message, "Scheduled fetch skipped — circuit open.");
 				last_error = Some(message);
@@ -556,19 +553,18 @@ async fn run_attempts(
 
 			Err(error) => {
 				let message = error.to_string();
-				if attempt_id >= 0 {
-					if let Err(audit_error) = rate_fetch_attempts_repo::complete_failed(
+				if attempt_id >= 0
+					&& let Err(audit_error) = rate_fetch_attempts_repo::complete_failed(
 						pool, attempt_id, &message,
 					)
 					.await
-					{
-						warn!(
-							provider = provider_code,
-							attempt,
-							%audit_error,
-							"Failed to close `rate_fetch_attempts` row as failed."
-						);
-					}
+				{
+					warn!(
+						provider = provider_code,
+						attempt,
+						%audit_error,
+						"Failed to close `rate_fetch_attempts` row as failed."
+					);
 				}
 				last_error = Some(message.clone());
 				if attempt < policy.max_attempts {

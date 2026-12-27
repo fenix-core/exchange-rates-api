@@ -91,10 +91,10 @@ pub async fn admin_auth(State(state): State<AppState>, request: Request, next: N
 
 	let (mut parts, body) = request.into_parts();
 	let principal = resolve_principal(&state, &mut parts).await?;
-	if let Some(permission) = required {
-		if !principal.has(permission) {
-			return Err(AppError::Forbidden(format!("requires the `{permission}` permission")));
-		}
+	if let Some(permission) = required
+		&& !principal.has(permission)
+	{
+		return Err(AppError::Forbidden(format!("requires the `{permission}` permission")));
 	}
 	parts.extensions.insert(principal);
 	Ok(next.run(Request::from_parts(parts, body)).await)
@@ -109,10 +109,10 @@ async fn resolve_principal(state: &AppState, parts: &mut axum::http::request::Pa
 		.map(str::trim)
 		.ok_or(AppError::Unauthorized)?;
 
-	if let Some(token) = state.admin_token.as_deref() {
-		if super::constant_time_eq(bearer.as_bytes(), token.as_bytes()) {
-			return Ok(AdminPrincipal::BreakGlass);
-		}
+	if let Some(token) = state.admin_token.as_deref()
+		&& super::constant_time_eq(bearer.as_bytes(), token.as_bytes())
+	{
+		return Ok(AdminPrincipal::BreakGlass);
 	}
 	if state.auth.is_none() || state.pool.is_none() {
 		return Err(AppError::Unauthorized);
@@ -133,10 +133,10 @@ async fn permissions_of(state: &AppState, users_id: i64) -> Result<BTreeSet<Stri
 	}
 	let pool = state.pool.as_ref().ok_or(AppError::Unauthorized)?;
 	let permissions: BTreeSet<String> = rbac_repo::permissions_for_user(pool, users_id).await?.into_iter().collect();
-	if let Ok(serialized) = serde_json::to_string(&permissions) {
-		if let Err(error) = state.cache.set_ex(&key, &serialized, PERMISSIONS_CACHE_TTL).await {
-			warn!(%error, "Could not cache staff permissions.");
-		}
+	if let Ok(serialized) = serde_json::to_string(&permissions)
+		&& let Err(error) = state.cache.set_ex(&key, &serialized, PERMISSIONS_CACHE_TTL).await
+	{
+		warn!(%error, "Could not cache staff permissions.");
 	}
 	Ok(permissions)
 }

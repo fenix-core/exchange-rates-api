@@ -111,10 +111,10 @@ async fn run_serve(config: AppConfig) -> anyhow::Result<()> {
 	exchange_rate_api::error::set_problem_base_url(config.server.problem_base_url.clone());
 
 	// Before anything records: macros called earlier would be dropped.
-	if let Some(port) = config.metrics_port {
-		if let Some(handle) = exchange_rate_api::metrics::install() {
-			shutdown.spawn(exchange_rate_api::metrics::serve(handle, port, shutdown.clone()));
-		}
+	if let Some(port) = config.metrics_port
+		&& let Some(handle) = exchange_rate_api::metrics::install()
+	{
+		shutdown.spawn(exchange_rate_api::metrics::serve(handle, port, shutdown.clone()));
 	}
 
 	let db_pool = connect_database(&config.database, strict).await?;
@@ -298,10 +298,10 @@ async fn drain_background(
 	remaining: Duration,
 ) {
 	// First, so no fetch starts while the rest drains.
-	if let Some(job_scheduler) = job_scheduler {
-		if let Err(error) = job_scheduler.shutdown().await {
-			warn!(%error, "Scheduler did not shut down cleanly.");
-		}
+	if let Some(job_scheduler) = job_scheduler
+		&& let Err(error) = job_scheduler.shutdown().await
+	{
+		warn!(%error, "Scheduler did not shut down cleanly.");
 	}
 
 	shutdown.wait_for_tasks(remaining).await;

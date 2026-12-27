@@ -60,10 +60,10 @@ impl SpooledUpload {
 
 impl Drop for SpooledUpload {
 	fn drop(&mut self) {
-		if let Err(error) = std::fs::remove_file(&self.path) {
-			if error.kind() != std::io::ErrorKind::NotFound {
-				warn!(path = %self.path.display(), %error, "Failed to remove spooled upload.");
-			}
+		if let Err(error) = std::fs::remove_file(&self.path)
+			&& error.kind() != std::io::ErrorKind::NotFound
+		{
+			warn!(path = %self.path.display(), %error, "Failed to remove spooled upload.");
 		}
 	}
 }

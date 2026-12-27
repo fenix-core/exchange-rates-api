@@ -2,7 +2,7 @@
 name = "exchange-rate-api"
 description = "A API RESTful for exchange rate queries"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 rust-version = "1.101"
 publish = false
 default-run = "exchange-rate-api"
