@@ -1,6 +1,6 @@
 # Specs técnicas — Overview
 
-Esta carpeta contiene las **especificaciones técnicas** del proyecto: cómo implementar cada área. Complementa al [`ROADMAP.md`](../ROADMAP.md) que define qué se construye.
+Esta carpeta contiene las **especificaciones técnicas** del proyecto: cómo implementar cada área. Complementa al [`ROADMAP.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md) que define qué se construye.
 
 ## Índice
 
@@ -19,7 +19,7 @@ Esta carpeta contiene las **especificaciones técnicas** del proyecto: cómo imp
 | 11 | [webhooks.md](11-webhooks.md) | Eventos, firma HMAC, reintentos, dead-letter |
 | 12 | [observability.md](12-observability.md) | tracing, OpenTelemetry, métricas, logging |
 | 13 | [domain-rules.md](13-domain-rules.md) | Regla VE jueves/viernes, holidays, validity windows |
-| 14 | [infrastructure.md](14-infrastructure.md) | Docker Compose, Traefik, deploy zero-downtime, Cloudflare DNS |
+| 14 (hub) | [infrastructure.md](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/specs/14-infrastructure.md) | Docker Compose, Traefik, deploy zero-downtime, Cloudflare DNS |
 | 15 | [provider-binance-p2p.md](15-provider-binance-p2p.md) | Binance P2P (USDT/VES, dólar paralelo), `trade_side`, agregador Dólar Promedio |
 
 ## Cómo se relacionan

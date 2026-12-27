@@ -71,7 +71,7 @@ mensaje claro `Missing project roles: …` apuntando a esta sección.
 - Setea `search_path = app, public` por rol.
 - Nada que hacer manualmente — sale del docker init.
 
-**Stack externo / managed / shared** (RDS, Supabase, [`fenix-core/database-stack`](../../../database-stack), VPS con Postgres instalado a mano, etc.):
+**Stack externo / managed / shared** (RDS, Supabase, [`fenix-core/database-stack`](https://github.com/fenix-core/database-stack), VPS con Postgres instalado a mano, etc.):
 
 - Nuestro init script **no corre** — la imagen de Postgres no es nuestra y los `/docker-entrypoint-initdb.d/` scripts no se montan ahí.
 - El operador debe ejecutar manualmente el equivalente como cluster admin (`postgres` o quien tenga `CREATEROLE`), por ej:

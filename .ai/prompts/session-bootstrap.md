@@ -26,7 +26,7 @@ Hola. Este es el repo `exchange-rates-api`. Antes de hacer cualquier cosa:
 
 ## Reglas que aplican siempre
 
-- Las decisiones de .ai/decisions/ (ADRs 0001-0009) están CONGELADAS. No re-discutirlas salvo escribiendo un ADR nuevo que las supersede.
+- Las decisiones de .ai/decisions/ y los comunes de ../exchange-rates-stack/.ai/decisions/ están CONGELADAS. No re-discutirlas salvo escribiendo un ADR nuevo que las supersede.
 - Código + comentarios + logs en inglés (ADR 0009). Docs en .ai/ en español. Excepción: nombres propios (BCV, BCRA, VES, ARS).
 - Solo OSS o free-tier permanente; cero paid SaaS / trials (ADR 0007). Excepción: procesadores fee-transaccional (Stripe, MercadoPago, BinancePay).
 - Toda tabla DB: PK {tabla}_id BIGINT + uuid + is_active + status enum + timestamps + trigger updated_at (ADR 0006).
@@ -98,7 +98,7 @@ firme, sugerí un ADR pero no lo escribas hasta que confirme.
 ### Ejecutiva / "hacé lo del plan"
 
 ```
-Confío en el plan de .ai/ROADMAP.md Fase X Tarea Y. Ejecutá end-to-end siguiendo el
+Confío en el plan de ../exchange-rates-stack/.ai/ROADMAP.md Fase X Tarea Y. Ejecutá end-to-end siguiendo el
 playbook correspondiente. Pausá solo si hay decisión arquitectónica que necesite ADR
 nuevo, o si encontrás un bug en el plan.
 ```
@@ -135,5 +135,5 @@ Confirmar paridad funcional con tests existentes antes de mergear.
 
 - Este archivo NO es un ADR ni una spec — es un template operativo para humanos que abren sesiones de IA.
 - Si querés actualizarlo, hacelo libremente. No hace falta ADR para cambiar este prompt.
-- El playbook completo de cómo trabajar con Claude está en [`.ai/playbooks/working-with-claude.md`](.ai/playbooks/working-with-claude.md).
+- El playbook completo de cómo trabajar con Claude está en [`.ai/playbooks/working-with-claude.md`](../playbooks/working-with-claude.md).
 - Si la sesión es desde claude.ai/code (web) en vez de Claude Code CLI, el `npx claude-mem start` no aplica — saltátelo.

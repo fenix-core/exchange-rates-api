@@ -2,7 +2,7 @@
 
 > **Stack HTTP:** Axum + Tower layers (ver [ADR 0005](../decisions/0005-framework-axum.md)).
 >
-> **Política:** auth construida self-hosted. Clerk, Auth0 y similares **excluidos** por [ADR 0007](../decisions/0007-only-free-tools.md) (free tier limitado, paid pasado umbral). Aceptamos el costo de implementar JWT + argon2 a mano.
+> **Política:** auth construida self-hosted. Clerk, Auth0 y similares **excluidos** por [ADR 0007](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md) (free tier limitado, paid pasado umbral). Aceptamos el costo de implementar JWT + argon2 a mano.
 
 ## Implementación (2026-10-09)
 

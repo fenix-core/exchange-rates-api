@@ -2,14 +2,16 @@
 
 > Primer archivo a leer en cualquier sesión nueva. Apunta a la documentación relevante por situación.
 
+> Los enlaces a `exchange-rates-stack` apuntan al hub del ecosistema; localmente, `../exchange-rates-stack/.ai/`.
+
 ## Lectura mínima recomendada (en orden)
 
 1. [`../CLAUDE.md`](../CLAUDE.md) — brief de entrada (qué es `.ai/`).
 2. [`../README.md`](../README.md) — estructura completa con tabla de navegación.
 3. [`current-state.md`](current-state.md) — qué existe HOY en el repo (a diferencia de lo planeado).
-4. [`../ROADMAP.md`](../ROADMAP.md) — qué se construye y cuándo (estratégico).
-5. [`../checklist.md`](../checklist.md) — índice de tareas por FASE (cronológico). Tareas canónicas en [`../checklists/fase-N-*.md`](../checklists/).
-6. [`../checklist-vertical.md`](../checklist-vertical.md) — vista alternativa de las mismas tareas por DOMINIO funcional (auth, cache, billing, clientes, etc.) con grafo de dependencias.
+4. [`../ROADMAP.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md) — qué se construye y cuándo (estratégico).
+5. [`../checklist.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/checklist.md) — índice de tareas por FASE (cronológico). Tareas canónicas en [`../checklists/fase-N-*.md`](https://github.com/fenix-core/exchange-rates-stack/tree/main/.ai/checklists).
+6. [`../checklist-vertical.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/checklist-vertical.md) — vista alternativa de las mismas tareas por DOMINIO funcional (auth, cache, billing, clientes, etc.) con grafo de dependencias.
 7. [`../specs/00-overview.md`](../specs/00-overview.md) — índice de specs técnicas.
 8. [`../playbooks/working-with-claude.md`](../playbooks/working-with-claude.md) — reglas operativas para sesiones IA productivas.
 9. [`../skills.md`](../skills.md) — catálogo de skills externos a instalar por fase.
@@ -18,7 +20,7 @@
 
 ### "Voy a implementar la Fase X del roadmap"
 
-1. Lee la sección "Fase X" de [`../ROADMAP.md`](../ROADMAP.md) — entregables y verificación.
+1. Lee la sección "Fase X" de [`../ROADMAP.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md) — entregables y verificación.
 2. Lee las specs listadas como "Specs relevantes" en esa fase.
 3. Lee [`current-state.md`](current-state.md) para saber el punto de partida.
 4. Lee los ADRs activos en [`../decisions/`](../decisions/).
@@ -55,14 +57,14 @@
 
 ### "Necesito entender el negocio / monetización"
 
-1. Lee [`monetization.md`](monetization.md) — modelo de negocio resumido.
-2. Lee [`financial-projections.md`](financial-projections.md) — proyecciones de costos, break-even, escenarios de revenue, recuperación de labor.
-3. Lee la sección "Otras vías de monetización" de [`../ROADMAP.md`](../ROADMAP.md).
+1. Lee [`monetization.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/context/monetization.md) — modelo de negocio resumido.
+2. Lee [`financial-projections.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/context/financial-projections.md) — proyecciones de costos, break-even, escenarios de revenue, recuperación de labor.
+3. Lee la sección "Otras vías de monetización" de [`../ROADMAP.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md).
 4. Lee [`../specs/10-billing.md`](../specs/10-billing.md) para detalles de planes/quotas/licencias.
 
 ### "No entiendo un término del dominio (BCV, USDT, BCRA, ...)"
 
-1. Lee [`glossary.md`](glossary.md).
+1. Lee [`glossary.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/context/glossary.md).
 
 ## Decisiones congeladas (no re-discutir sin nuevo ADR)
 
@@ -75,13 +77,13 @@
 - **Filtros complejos:** RSQL como query param `?filter=...` con whitelist de campos.
 - **Framework HTTP:** Axum 0.8 + Tower (migración Tarea 0 Fase 1). Ver [`../decisions/0005-framework-axum.md`](../decisions/0005-framework-axum.md).
 - **Convención de tablas:** PK `{tabla}_id` + `uuid` + `is_active` + `status` + timestamps en TODA tabla. Índices en cada FK + columnas de filtrado. Ver [`../decisions/0006-table-convention.md`](../decisions/0006-table-convention.md).
-- **Política de herramientas:** solo OSS, free-tier permanente o procesadores fee-transaccional. Excluidos: Clerk, Auth0, Datadog, Sentry SaaS, etc. Ver [`../decisions/0007-only-free-tools.md`](../decisions/0007-only-free-tools.md).
-- **Infraestructura:** Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) + Docker Compose + 2 replicas API + zero-downtime via `docker-rollout`. Registry: Docker Hub (ver abajo, ADR 0014). Ver [`../decisions/0008-infrastructure.md`](../decisions/0008-infrastructure.md) y [`../specs/14-infrastructure.md`](../specs/14-infrastructure.md).
-- **Proxy en 2 capas:** **nginx-proxy-manager al borde** (TLS Let's Encrypt + subdominios para todos los proyectos del VPS) + **Traefik interno per-stack** para balanceo dinámico entre réplicas. Supersede la decisión de Traefik-único del ADR 0008. Ver [`../decisions/0010-proxy-two-tier.md`](../decisions/0010-proxy-two-tier.md).
-- **Registry Docker Hub:** imágenes a **Docker Hub** por defecto (cuenta `fenixcoreenterprises`); registry configurable por repo con las variables `DOCKER_HUB_*` (GHCR solo apuntándolas explícitamente) porque en repos privados consume storage pago. Supersede el "GHCR primary" del ADR 0008. Ver [`../decisions/0014-container-registry-docker-hub.md`](../decisions/0014-container-registry-docker-hub.md).
+- **Política de herramientas:** solo OSS, free-tier permanente o procesadores fee-transaccional. Excluidos: Clerk, Auth0, Datadog, Sentry SaaS, etc. Ver [`../decisions/0007-only-free-tools.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md).
+- **Infraestructura:** Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) + Docker Compose + 2 replicas API + zero-downtime via `docker-rollout`. Registry: Docker Hub (ver abajo, ADR 0014). Ver [`../decisions/0008-infrastructure.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0008-infrastructure.md) y [`../specs/14-infrastructure.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/specs/14-infrastructure.md).
+- **Proxy en 2 capas:** **nginx-proxy-manager al borde** (TLS Let's Encrypt + subdominios para todos los proyectos del VPS) + **Traefik interno per-stack** para balanceo dinámico entre réplicas. Supersede la decisión de Traefik-único del ADR 0008. Ver [`../decisions/0010-proxy-two-tier.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0010-proxy-two-tier.md).
+- **Registry Docker Hub:** imágenes a **Docker Hub** por defecto (cuenta `fenixcoreenterprises`); registry configurable por repo con las variables `DOCKER_HUB_*` (GHCR solo apuntándolas explícitamente) porque en repos privados consume storage pago. Supersede el "GHCR primary" del ADR 0008. Ver [`../decisions/0014-container-registry-docker-hub.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0014-container-registry-docker-hub.md).
 - **Configuración tipada:** toda variable se lee con `config::Reader` (nunca `env::var` suelto) y se valida al arrancar: inválida = el proceso termina con la lista completa. `APP_MODE=persistent` en producción (DB obligatoria, dependencias arriba o no arranca). Ver [`../decisions/0015-typed-validated-config.md`](../decisions/0015-typed-validated-config.md).
-- **Convenciones PR + ramas:** Gitflow simplificado (`feature/`, `fix/`, `hotfix/`, `chore/`, `refactor/`, `release/`). Títulos en Conventional Commits, primera línea del body repite el título. IA debe entregar en este orden: (1) **≥3 títulos**, (2) **body**, (3) **≥3 ramas al final** — **cada opción en su propio bloque de código**, sin numeración. Ver [`../decisions/0011-pr-and-branch-conventions.md`](../decisions/0011-pr-and-branch-conventions.md).
-- **Convenciones código:** identificadores + comentarios + logs en **inglés**. Naming **descriptivo** (`index` > `i`, `currencies` > `arr`). Excepción: nombres propios (BCV, BCRA, VES). Docs en `.ai/` en español. READMEs mínimos. Ver [`../decisions/0009-code-conventions.md`](../decisions/0009-code-conventions.md).
+- **Convenciones PR + ramas:** Gitflow simplificado (`feature/`, `fix/`, `hotfix/`, `chore/`, `refactor/`, `release/`). Títulos en Conventional Commits, primera línea del body repite el título. IA debe entregar en este orden: (1) **≥3 títulos**, (2) **body**, (3) **≥3 ramas al final** — **cada opción en su propio bloque de código**, sin numeración. Ver [`../decisions/0011-pr-and-branch-conventions.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0011-pr-and-branch-conventions.md).
+- **Convenciones código:** identificadores + comentarios + logs en **inglés**. Naming **descriptivo** (`index` > `i`, `currencies` > `arr`). Excepción: nombres propios (BCV, BCRA, VES). Docs en `.ai/` en español. READMEs mínimos. Ver [`../decisions/0009-code-conventions.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0009-code-conventions.md).
 
 ## Convenciones rápidas
 

@@ -1,12 +1,12 @@
 # current-state.md — Qué existe HOY en el repo
 
-> Snapshot del estado actual del código. Útil para que la IA distinga lo planeado (en `ROADMAP.md`) de lo construido. **Mantener actualizado al final de cada fase.**
+> Snapshot del estado actual del código. Útil para que la IA distinga lo planeado (en el roadmap del hub) de lo construido. **Mantener actualizado al final de cada fase.**
 
-Última actualización: **2026-12-27** (health y métricas #80, apagado ordenado #79, configuración tipada #82, `PROVIDERS_ENABLED` #84, circuit breaker #89, `APP_ROLE` #91, dependencias #94, Rust 1.101 / edición 2024 #95). Anteriores: 2026-12-22, webhooks self-service #76 y stream SSE #77; 2026-10-03, cierre de la Fase 1, PRs #53–#59 + ADR 0013 etapas 1 y 2.
+Última actualización: **2026-12-27** (métrica de cuotas #97, health y métricas #80, apagado ordenado #79, configuración tipada #82, `PROVIDERS_ENABLED` #84, circuit breaker #89, `APP_ROLE` #91, dependencias #94, Rust 1.101 / edición 2024 #95). Anteriores: 2026-12-22, webhooks self-service #76 y stream SSE #77; 2026-10-03, cierre de la Fase 1, PRs #53–#59 + ADR 0013 etapas 1 y 2.
 
 ## Resumen ejecutivo
 
-API REST en Rust + **Axum 0.8** con persistencia en **PostgreSQL 19** (sqlx), cache in-memory o Redis-compatible, **scheduler** cron por provider con retries, lock distribuido y auditoría, **importador masivo** (CSV genérico + formatos nativos declarativos de cada banco central) y **6 providers en 4 países**. La Fase 1 (API libre funcional) está al 97 %: quedan 3 tareas (ver al final).
+API REST en Rust + **Axum 0.8** con persistencia en **PostgreSQL 19** (sqlx), cache in-memory o Redis-compatible, **scheduler** cron por provider con retries, lock distribuido y auditoría, **importador masivo** (CSV genérico + formatos nativos declarativos de cada banco central) y **6 providers en 4 países**. La Fase 1 (API libre funcional) está al 97 %: quedan 3 tareas (ver la [Fase 1](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/checklists/fase-1-free-functional-api.md)).
 
 Fase 4 en curso: cuentas de usuario (`/auth/*`, JWT + refresh rotativo), API keys (`/me/keys`) con cuotas por plan/usuario/key sobre `/v1/*` (que sigue abierto sin key), rate limit por IP y `/me/usage`. RBAC normalizado en `/admin/*` (roles de staff con permisos; `ADMIN_API_TOKEN` como break-glass) y `/admin/users`. Faltan los flujos de email (verificación, recuperar contraseña). No hay planes, billing ni OpenAPI; el portal público vive en `exchange-rates-web` y la app de gestión en `exchange-rates-frontend` (el portal, aún sin desplegar); hay webhooks de admin y self-service (`/me/webhooks`) y un stream SSE de eventos (`/v1/events`).
 
@@ -124,28 +124,6 @@ Outbox `domain_events` (`rate.published`, `rate.effective` diferido a `valid_fro
 
 `APP_MODE`, `APP_ROLE`, `PROVIDERS_ENABLED`, `PROVIDER_CIRCUIT_THRESHOLD`, `PROVIDER_CIRCUIT_COOLDOWN_S`, `METRICS_PORT`, `SHUTDOWN_GRACE_PERIOD_S`, `PROBLEM_TYPE_BASE_URL`, `SSE_*`, `WEBHOOKS_MAX_PER_USER`, `WEBHOOK_ALLOW_PRIVATE_TARGETS`, `SCHEDULER_ENABLED`, `SCHEDULER_RELOAD_INTERVAL_S`, `SCHEDULER_LOCK_TTL_S`, `ADMIN_API_TOKEN`, `IMPORT_SPOOL_DIR`, `BANXICO_TOKEN`, `BINANCE_P2P_TRANS_AMOUNT`, `NOTIFICATIONS_ENABLED`, `NOTIFICATIONS_POLL_INTERVAL_S`, `WEBHOOK_SIGNING_KEY`, `WEBHOOK_TIMEOUT_S`, `WEBHOOK_ALLOW_HTTP`, `JWT_SECRET`, `JWT_ACCESS_TTL_S`, `JWT_REFRESH_TTL_DAYS`, `API_KEY_ENV`, `API_KEYS_MAX_PER_USER`, `RATE_LIMIT_ANON_PER_MIN`, `RATE_LIMIT_AUTH_PER_MIN`, `TRUSTED_PROXY_HOPS`. Documentadas en `README.md`, `docker/env_template.env`, compose y Dockerfiles.
 
-## Infraestructura en producción (docs 2026-10-18; endpoints reverificados 2026-12-27)
+## Imagen y despliegue
 
-Contabo Cloud VPS 20 + Cloudflare; `https://rates-api.jeaninformatico.com/` detrás de nginx-proxy-manager (ADR 0010). Traefik interno, réplicas y `deploy.sh` (docker-rollout) listos en `exchange-rates-stack` (#2, 2026-10-18), pendientes de activar en el VPS: instalar docker-rollout, apuntar NPM a `exchange-rates_traefik:8181|3000` y el target de `backup-stack`. Postgres en producción: pendiente de habilitar con este código.
-
-Últimos releases: API `0.0.025`, web `0.0.006`, app de gestión `0.0.004` (fijados en el stack `0.0.1`). La versión desplegada de la API es anterior: `/v1/ve/bcv/usd/history` responde **502** (sin persistencia) y `/v1/public/widget/ve/bcv` responde **404** (anterior a #67). Ambos bloquean tareas de la Fase 2 (gráfico histórico y snippet del widget).
-
-Imágenes: Docker Hub `fenixcoreenterprises/exchange-rates-api` ([ADR 0014](../decisions/0014-container-registry-docker-hub.md)).
-
-## Frontend web (Fase 2)
-
-Repo separado [`fenix-core/exchange-rates-web`](https://github.com/fenix-core/exchange-rates-web) — Nuxt 4 SSR + SPA (ADR 0001 del repo web). Desde 2026-10-10: dashboard Venezuela (BCV, Binance P2P, Dólar Promedio, brecha), calculadora mixta (`100$ + 1000Bs`), BFF Nitro cacheado, captcha Turnstile/reCAPTCHA y slots AdSense activables por `.env`, imagen publicada a Docker Hub en cada Release. Release `0.0.006`; aún sin desplegar. Detalle en [`../checklists/fase-2-web-frontend-ads.md`](../checklists/fase-2-web-frontend-ads.md).
-
-## App de gestión
-
-Repo separado [`fenix-core/exchange-rates-frontend`](https://github.com/fenix-core/exchange-rates-frontend) — Nuxt 4 (SPA + BFF Nitro). Login, usuarios (suspender, banear, roles, límites), roles (solo lectura), planes, webhooks y política global de notificaciones. Requiere API `0.0.020` o posterior. Release `0.0.004`; servicio opcional `frontend` (perfil `admin`) en `exchange-rates-stack`.
-
-## Pendiente de la Fase 1
-
-1. **Formato nativo MX/Banxico**: los exports oficiales requieren token; usar el importador genérico mientras tanto.
-2. **Verificación manual Binance**: contrastar con la app.
-3. **Etapa 2b de notificaciones** (Telegram, Discord, Slack, email, RSS): diferida por decisión 2026-10-03.
-
-## Próximo paso esperado
-
-Desplegar la versión actual de la API (desbloquea `/history` y el widget) y la web (imágenes ya publicadas; falta el VPS), luego solicitar AdSense. Ver pendientes en [`../checklists/fase-2-web-frontend-ads.md`](../checklists/fase-2-web-frontend-ads.md).
+Imágenes en Docker Hub: `fenixcoreenterprises/exchange-rates-api` ([ADR 0014](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0014-container-registry-docker-hub.md)). Qué versión está desplegada, los demás repos y lo que falta en el VPS: [estado del ecosistema](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/context/current-state.md) en el hub. Tareas pendientes: [checklist](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/checklist.md).

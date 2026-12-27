@@ -15,7 +15,7 @@ tools: Read, Write, Edit, Bash, Grep, Glob
 
 > **Skills relacionados:** invocar `rust-best-practices` al implementar el handler; invocar `postgresql-expert` si el endpoint requiere queries no triviales.
 
-> **Convenciones de código ([ADR 0009](../decisions/0009-code-conventions.md)):** identificadores en inglés (`get_rate_handler`, no `obtener_tasa`), comentarios en inglés, mensajes log/error en inglés. Naming descriptivo: `currency_code` no `c`, `payload` específico (`CreateKeyPayload`) no genérico. RFC 7807 `detail` en inglés.
+> **Convenciones de código ([ADR 0009](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0009-code-conventions.md)):** identificadores en inglés (`get_rate_handler`, no `obtener_tasa`), comentarios en inglés, mensajes log/error en inglés. Naming descriptivo: `currency_code` no `c`, `payload` específico (`CreateKeyPayload`) no genérico. RFC 7807 `detail` en inglés.
 
 ## Información requerida
 
@@ -179,9 +179,9 @@ async fn create_key_400_on_empty_name(pool: PgPool) {
 
 `utoipa::OpenApi` macro debería recoger automáticamente el endpoint si está anotado con `#[utoipa::path(...)]`. Verificar en `/docs`.
 
-### 7. Actualizar el ROADMAP / current-state si aplica
+### 7. Actualizar el checklist del hub / current-state si aplica
 
-Si el endpoint es entregable de una fase, marcarlo en `ROADMAP.md` o agregar nota en `current-state.md`.
+Si el endpoint es entregable de una fase, marcarlo en el [checklist del hub](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/checklist.md) y agregar nota en `current-state.md`.
 
 ## Checklist final
 

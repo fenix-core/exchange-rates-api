@@ -1,11 +1,11 @@
 # `.githooks/`
 
 Git hooks versionados con el repo. Implementan la **regla cero** del
-[ADR 0011 (PR & branch conventions)](../.ai/decisions/0011-pr-and-branch-conventions.md):
+[ADR 0011 (PR & branch conventions)](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0011-pr-and-branch-conventions.md):
 nunca commits directos a `main`.
 
 Como Branch Protection / Rulesets de GitHub son funcionalidades **paid-only**
-en repos privados (chocan con [ADR 0007 — Only free tools](../.ai/decisions/0007-only-free-tools.md)),
+en repos privados (chocan con [ADR 0007 — Only free tools](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md)),
 este pre-push hook es el mecanismo client-side gratuito que cierra el agujero.
 
 ## Activación (una sola vez por clone)

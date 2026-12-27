@@ -18,7 +18,7 @@ tools: Read, Write, Edit, Bash, Grep, Glob
 
 > **Convención obligatoria de tablas:** [ADR 0006](../decisions/0006-table-convention.md). Toda tabla nueva debe cumplir el template de abajo, **sin excepciones**.
 
-> **Convenciones de código ([ADR 0009](../decisions/0009-code-conventions.md)):** nombres de tablas, columnas, índices, triggers en inglés. Comentarios SQL en inglés. Excepción: catálogos de dominio donde los códigos son nombres propios (`iso2`, `code` con valores `VES`, `BCV`, etc.).
+> **Convenciones de código ([ADR 0009](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0009-code-conventions.md)):** nombres de tablas, columnas, índices, triggers en inglés. Comentarios SQL en inglés. Excepción: catálogos de dominio donde los códigos son nombres propios (`iso2`, `code` con valores `VES`, `BCV`, etc.).
 
 ## Información requerida
 

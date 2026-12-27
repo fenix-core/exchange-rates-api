@@ -114,5 +114,5 @@ utoipa-swagger-ui = { version = "8", features = ["axum"] }
 ## Reglas operativas
 
 1. Toda spec que mencione Actix-web debe actualizarse: [`01-framework.md`](../specs/01-framework.md) (rewrite completo), [`04-rest-api.md`](../specs/04-rest-api.md) (utoipa), [`08-importer.md`](../specs/08-importer.md) (multipart), [`09-auth.md`](../specs/09-auth.md) (middleware → tower layers), [`12-observability.md`](../specs/12-observability.md) (tracing-actix-web → tower-http TraceLayer).
-2. Tarea 0 de Fase 1 en [`ROADMAP.md`](../ROADMAP.md): migrar el binario actual a Axum **antes** de tocar providers o DB.
+2. Tarea 0 de Fase 1 en [`ROADMAP.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md): migrar el binario actual a Axum **antes** de tocar providers o DB.
 3. Verificación: tests existentes (cuando se escriban) deben pasar; benchmark `wrk -t4 -c100 /v1/ve/bcv/usd` debe estar en el orden de magnitud actual.
