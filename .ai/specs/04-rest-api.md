@@ -1,5 +1,7 @@
 # Spec 04 — Diseño REST API
 
+> **Estado (2026-12-27):** OpenAPI con `utoipa` y los filtros RSQL están planeados, no construidos. Las rutas que existen están en [`current-state.md`](../context/current-state.md).
+
 ## Versionado
 
 - Prefijo `/v1/...` en todas las rutas públicas. Breaking changes → `/v2/...` en paralelo.

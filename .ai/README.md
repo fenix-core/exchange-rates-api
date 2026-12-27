@@ -10,7 +10,7 @@ Esta carpeta contiene la documentación específica del proyecto que asiste a de
 
 ```
 .ai/
-├── CLAUDE.md          ← Brief de entrada para IA
+├── CLAUDE.md          ← Mapa corto de la carpeta
 ├── README.md          ← Este archivo
 ├── skills.md          ← Catálogo de skills externos por fase (npx skills)
 │
@@ -28,7 +28,7 @@ Esta carpeta contiene la documentación específica del proyecto que asiste a de
 │   ├── new-endpoint.md
 │   └── new-migration.md
 │
-├── decisions/         ← ADRs congelados de la API
+├── decisions/         ← ADRs congelados de la API (índice en README.md)
 │   └── 0001..0006, 0013, 0015
 │
 ├── prompts/           ← Prompts maestros reusables
@@ -42,7 +42,7 @@ Esta carpeta contiene la documentación específica del proyecto que asiste a de
 
 | Cuando necesites… | Ve a |
 |---|---|
-| Onboarding rápido (qué es esto) | [`CLAUDE.md`](CLAUDE.md) |
+| Onboarding rápido (qué es esto) | [`AGENTS.md`](../AGENTS.md) |
 | Saber **qué** y **cuándo** se construye (estratégico) | [`ROADMAP.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md) |
 | Elegir **qué hacer hoy** según tiempo/prioridad disponible (vista cronológica) | [`checklist.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/checklist.md) |
 | Trabajar un dominio completo (ej. todo lo de auth, o todo lo de cache) (vista organizativa) | [`checklist-vertical.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/checklist-vertical.md) |
@@ -54,14 +54,9 @@ Esta carpeta contiene la documentación específica del proyecto que asiste a de
 | Por qué se decidió algo | [`decisions/`](decisions/) |
 | Reusar prompt maestro | [`prompts/`](prompts/) |
 
-## Para una IA leyendo esto por primera vez
+## Para una IA
 
-1. Lee [`CLAUDE.md`](CLAUDE.md) — brief de entrada.
-2. Lee [`context/MEMORY.md`](context/MEMORY.md) — índice por situación.
-3. Si vas a implementar algo, lee la sección relevante de [`ROADMAP.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md) (qué) y la spec correspondiente de [`specs/`](specs/) (cómo).
-4. Si vas a tomar una decisión arquitectónica, revisa [`decisions/`](decisions/) primero — puede que ya esté resuelta.
-5. Para tareas repetitivas, usa los playbooks en [`playbooks/`](playbooks/).
-6. Cuando escribas Rust, invoca el skill [`rust-best-practices`](../.agents/skills/rust-best-practices/SKILL.md). Cuando diseñes SQL/schema, invoca [`postgresql-expert`](../.agents/skills/postgresql-expert/SKILL.md).
+Empezar por [`AGENTS.md`](../AGENTS.md): tiene las reglas y qué leer según la tarea. No hace falta leer esta carpeta entera.
 
 ## Convenciones
 

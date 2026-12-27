@@ -96,7 +96,7 @@ impl ProviderDescriptor for {ProviderName}Provider {
 
     fn schedule_hint(&self) -> ScheduleHint {
         ScheduleHint {
-            cron: "0 16 * * MON-FRI".into(),  // ajustar
+            cron: "0 0 16 * * MON-FRI".into(),  // 6 campos: empieza en segundos
             timezone: "America/...".into(),
         }
     }
@@ -134,45 +134,47 @@ impl RateFetcher for {ProviderName}Provider {
 // `bulk_format_versions` (spec 08) — no lo parsea el provider.
 ```
 
-### 4. Registrar en `ProviderRegistry`
+### 4. Registrar en el catálogo
 
-En `src/main.rs` (`run_serve`), agregarlo a `provider_list`. Con eso quedan servidas automáticamente `/v1/{country}`, `/v1/{country}/{slug}[/{currency}]` y `/history`, y el scheduler registra su job cron si la fila de `providers` tiene `schedule_cron`. Si necesita credenciales, exponer `from_env() -> Option<Self>` y registrarlo solo cuando estén (ver `BanxicoProvider`).
+En `src/providers/catalog.rs`: exponer `pub const CODE` en el módulo, agregarlo a `KNOWN_PROVIDERS` y sumar su caso en `build`:
 
 ```rust
-Arc::new(providers::{country}::{provider_short}::{ProviderName}Provider::new()),
+{country}::{provider_short}::CODE => Ok(Arc::new({country}::{provider_short}::{ProviderName}Provider::new())),
 ```
 
-### 5. Insertar fila en la tabla `providers`
+Con eso quedan servidas `/v1/{country}`, `/v1/{country}/{slug}[/{currency}]` y `/history`, y el scheduler crea su job si la fila de `providers` tiene `schedule_cron`. Si necesita una credencial, declararla en `ProvidersConfig` y devolver `Unavailable::MissingSetting` cuando falte (ver Banxico).
 
-Crear migración `migrations/{timestamp}_add_provider_{code}.sql`:
+### 5. Migración con país, moneda y proveedor
+
+Tomar como modelo `migrations/20261002020000_seed_ar_co_mx_catalog.sql`. Las filas se enlazan por id, resuelto con una subconsulta:
 
 ```sql
-INSERT INTO providers (code, name, country_iso2, kind, base_currency, base_url, schedule_cron, validity_rule, retry_policy, active)
-VALUES (
-    '{provider_code}',
-    '{Nombre humano}',
-    '{ISO2}',
-    '{kind}',
-    '{LOCAL}',
-    '{url}',
-    '{cron}',
-    '{validity_rule_json}'::jsonb,
-    '{"max_attempts":3,"base_delay_s":60,"max_delay_s":900,"jitter":true}'::jsonb,
-    true
-);
+INSERT INTO countries (code, name, region, dial_code, default_timezone, holidays_calendar)
+VALUES ('{ISO2}', '{País}', 'LATAM', '+{dial}', '{America/...}', '{ISO2}')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO currencies (code, iso_numeric, name, symbol, decimals, is_crypto)
+VALUES ('{LOCAL}', {iso_numeric}, '{Nombre}', '$', 2, false)
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO providers (
+    code, name, description,
+    countries_id, kind, base_currencies_id,
+    base_url, schedule_cron, validity_rule
+) VALUES (
+    '{provider_code}', '{Nombre humano}', '{Descripción}',
+    (SELECT countries_id FROM countries WHERE code = '{ISO2}'),
+    'central_bank'::provider_kind,
+    (SELECT currencies_id FROM currencies WHERE code = '{LOCAL}'),
+    '{url}', '0 0 16 * * MON-FRI',
+    '{"type": "immediate", "timezone": "{America/...}"}'::jsonb
+) ON CONFLICT (code) DO NOTHING;
 ```
 
-Asegurarse que `{LOCAL}` exista en `currencies`. Si no, agregarla en la misma migración.
+### 6. Monedas y feriados
 
-### 6. Asegurar `country` en `countries`
-
-Si es un país nuevo, agregar:
-
-```sql
-INSERT INTO countries (iso2, name, default_timezone, holidays_calendar)
-VALUES ('AR', 'Argentina', 'America/Argentina/Buenos_Aires', 'AR')
-ON CONFLICT DO NOTHING;
-```
+- Registrar en `provider_currencies` las monedas que publica, como hace esa misma migración.
+- País nuevo: cargar sus feriados en `holidays` si alguna regla depende de ellos.
 
 ### 7. Tests
 
@@ -214,8 +216,7 @@ Con la app corriendo + DB + Redis:
 # 1. Aplicar migración
 sqlx migrate run
 
-# 2. Reiniciar la app (el reload loop del scheduler aún no existe) — el log
-#    debe mostrar "Registered provider fetch job. provider=…"
+# 2. Reiniciar la app: el log debe mostrar "Registered provider fetch job. provider=…"
 
 # 3. Consultar (sin datos en DB, el handler hace un fetch en vivo si
 #    `allow_live_fetch()`, persiste y responde)
@@ -229,7 +230,7 @@ Resultado esperado: tasa con `previous_rate`, `change.direction`, `valid_from`, 
 
 - [ ] Módulo `src/providers/{country}/{provider_short}.rs` creado.
 - [ ] `ProviderDescriptor` (metadata, supported_currencies, schedule_hint, …) y `RateFetcher` (fetch) implementados.
-- [ ] Registrado en `provider_list` (`src/main.rs`).
+- [ ] Registrado en `src/providers/catalog.rs` (`KNOWN_PROVIDERS` y `build`).
 - [ ] Migración con INSERT en `providers` (+ `currencies` si nueva moneda).
 - [ ] País agregado en `countries` si es nuevo.
 - [ ] `validity_rule` definida (o omitida si `immediate`).

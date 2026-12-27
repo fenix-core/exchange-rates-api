@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./docker/.env)",
+      "Read(./docker/overwrite.env)",
+      "Read(./docker/secrets/**)",
+      "Read(./target/**)"
+    ]
+  }
+}

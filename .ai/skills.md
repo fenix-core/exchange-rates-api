@@ -4,6 +4,8 @@
 
 > **Política del proyecto ([ADR 0007](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md)):** solo se permiten herramientas OSS, free-tier permanente, o procesadores de pago transaccionales. **No** se aceptan SaaS con trial o que se vuelvan paid pasado un umbral. Antes de instalar skills nuevos, verificar que el stack que recomiendan cumpla la política.
 
+> **Skills propios:** `new-provider`, `new-endpoint` y `new-migration` son carpetas reales en `.claude/skills/`, remiten a su playbook y se editan a mano. Todo lo de abajo trata de los externos.
+
 ## Sintaxis CLI
 
 ```bash
@@ -97,11 +99,10 @@ npx skills find prestashop          # plugin PrestaShop (Fase 4)
 
 **Nota auth:** auth se construye self-hosted siguiendo [`specs/09-auth.md`](specs/09-auth.md) (JWT + argon2). No instalar Clerk, Auth0 ni similares — excluidos por [ADR 0007](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md). Skills relevantes que sí podés sumar: `npx skills find jwt`, `npx skills find argon2`, `npx skills find session-management`.
 
-### Fase 5 (frontend + mobile)
+### App móvil
 
 ```bash
 npx skills find flutter             # si la app va con Flutter
-npx skills find next-js             # frontend web
 ```
 
 ### Fase 6 (observabilidad)

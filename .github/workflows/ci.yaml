@@ -7,6 +7,8 @@ on:
       - master
     paths-ignore:
       - '**/*.md'
+      - '.ai/**'
+      - '.claude/**'
       - docker/**
   pull_request:
     branches:
@@ -14,6 +16,8 @@ on:
       - master
     paths-ignore:
       - '**/*.md'
+      - '.ai/**'
+      - '.claude/**'
       - docker/**
   # Reused by publish.yaml: a release is only built from code that passes CI.
   workflow_call:

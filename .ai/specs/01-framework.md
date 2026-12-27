@@ -1,5 +1,7 @@
 # Spec 01 — Framework HTTP (Axum)
 
+> **Estado (2026-12-27):** diseño inicial. Las versiones y dependencias reales están en `Cargo.toml`, las rutas en `src/routes.rs` y los errores en `src/error.rs`.
+
 > **Decisión arquitectónica:** Axum 0.8 reemplaza a Actix-web. Ver [ADR 0005](../decisions/0005-framework-axum.md) para razones.
 
 ## Versión

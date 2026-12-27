@@ -1,81 +1,25 @@
-# Prompt para arrancar sesión con Claude
+# Plantillas para abrir una sesión
 
-> Copiá-pegá este prompt al inicio de **cada sesión nueva** de Claude/Cursor/Copilot/etc. en este repo. Reemplazá la sección **"Lo que voy a hacer en esta sesión"** con la tarea concreta.
-
----
-
-## Pre-arranque (terminal)
-
-```bash
-npx claude-mem start
-```
-
-(Solo si tenés Bun instalado y querés memoria persistente entre sesiones. Opcional pero útil.)
-
----
-
-## Prompt copy-paste
-
-```
-Hola. Este es el repo `exchange-rates-api`. Antes de hacer cualquier cosa:
-
-1. Lee .ai/CLAUDE.md — brief de entrada.
-2. Lee .ai/context/MEMORY.md — índice navegable por situación.
-3. Lee .ai/context/current-state.md — qué existe HOY (no asumir lo que dice el roadmap).
-4. Lee .ai/playbooks/working-with-claude.md — reglas operativas de esta sesión.
-
-## Reglas que aplican siempre
-
-- Las decisiones de .ai/decisions/ y los comunes de ../exchange-rates-stack/.ai/decisions/ están CONGELADAS. No re-discutirlas salvo escribiendo un ADR nuevo que las supersede.
-- Código + comentarios + logs en inglés (ADR 0009). Docs en .ai/ en español. Excepción: nombres propios (BCV, BCRA, VES, ARS).
-- Solo OSS o free-tier permanente; cero paid SaaS / trials (ADR 0007). Excepción: procesadores fee-transaccional (Stripe, MercadoPago, BinancePay).
-- Toda tabla DB: PK {tabla}_id BIGINT + uuid + is_active + status enum + timestamps + trigger updated_at (ADR 0006).
-- Decimal nunca f64 para money. Siempre rust_decimal::Decimal + NUMERIC(28,12) (ADR 0002).
-- Framework HTTP: Axum 0.8 + Tower (ADR 0005). No volver a actix-web.
-- Naming descriptivo: index no i, currencies no arr, payload específico no genérico (ADR 0009).
-- Skills externos viven en .agents/skills/, instalados con npx skills add. Catálogo en .ai/skills.md.
-- Antes de proponer una librería/SaaS nueva, verificá contra ADR 0007.
-
-## Antes de codear cosas grandes
-
-- Si la tarea es nueva fase del roadmap (ej. "Fase 1 Tarea 1") → entrá en plan mode (Shift+Tab) y propuesta de plan ANTES de tocar código.
-- Si es agregar provider nuevo → leé .ai/playbooks/new-provider.md y seguilo punto por punto.
-- Si es nuevo endpoint REST → leé .ai/playbooks/new-endpoint.md.
-- Si es nueva migración DB → leé .ai/playbooks/new-migration.md.
-
-## Lo que voy a hacer en esta sesión
-
-[REEMPLAZAR ACÁ con la tarea concreta. Ver "Variantes rápidas según tipo de sesión" más abajo en este archivo si necesitás template]
-
-## Antes de cerrar la sesión
-
-1. Actualizá .ai/context/current-state.md con: qué se completó hoy, qué quedó pendiente, último commit hash.
-2. Si hay decisiones arquitectónicas nuevas, sugerime abrir un ADR.
-3. Sugerí los commits que armarías agrupados por área/intención (no un mega-commit).
-4. Si quedaron cosas a medio hacer, dejá un comentario // TODO(session-YYYY-MM-DD): ... en el código.
-```
+El brief ([`AGENTS.md`](../../AGENTS.md)) se carga solo en Claude Code y en las herramientas que leen `AGENTS.md`: basta con pedir la tarea. Si la herramienta no lo lee, empezar con: `Lee AGENTS.md y sigue su tabla de qué leer según la tarea.`
 
 ---
 
 ## Variantes rápidas según tipo de sesión
 
-Pegá el prompt de arriba y reemplazá la sección **"Lo que voy a hacer en esta sesión"** con uno de estos:
+Copiar la que aplique y completar lo que está entre corchetes.
 
 ### Continuar fase del roadmap
 
 ```
-Continuar Fase 1 Tarea 1: sqlx + Postgres + Redis + provider trait.
-Lee también: specs/02-database, specs/03-orm, specs/05-cache, specs/06-providers,
-playbooks/new-migration, playbooks/new-provider.
+Continuar [Fase X, tarea Y] del checklist del hub (../exchange-rates-stack/.ai/checklists/).
+Verificá en el código qué parte ya existe.
 Entrá en plan mode antes de tocar código.
 ```
 
 ### Agregar provider nuevo
 
 ```
-Agregar provider BCRA (Argentina).
-Lee playbooks/new-provider, specs/06-providers, specs/13-domain-rules.
-Invocá skills rust-best-practices + web-scraping.
+Agregar el proveedor [nombre] de [país]. Fuente: [URL]. Usá el skill new-provider.
 ```
 
 ### Code review
@@ -136,4 +80,3 @@ Confirmar paridad funcional con tests existentes antes de mergear.
 - Este archivo NO es un ADR ni una spec — es un template operativo para humanos que abren sesiones de IA.
 - Si querés actualizarlo, hacelo libremente. No hace falta ADR para cambiar este prompt.
 - El playbook completo de cómo trabajar con Claude está en [`.ai/playbooks/working-with-claude.md`](../playbooks/working-with-claude.md).
-- Si la sesión es desde claude.ai/code (web) en vez de Claude Code CLI, el `npx claude-mem start` no aplica — saltátelo.

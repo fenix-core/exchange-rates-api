@@ -1,5 +1,7 @@
 # Spec 07 — Scheduler (`tokio-cron-scheduler`)
 
+> **Estado (2026-12-27):** los ejemplos son del diseño inicial, anterior a Axum (`web::Data`). El código real está en `src/scheduler/`.
+
 ## Objetivo
 
 Disparar `provider.fetch()` automáticamente según `providers.schedule_cron`, manejar retries con backoff, registrar resultados en `rate_fetch_attempts`, persistir tasas, invalidar cache, emitir webhooks.
