@@ -591,6 +591,12 @@ fn bcv_value_date(days: i64) -> chrono::DateTime<chrono::Utc> {
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
 async fn current_rate_by_default_next_rate_on_request(pool: PgPool) {
+	// The value dates are relative to today. Around a holiday both can share
+	// the previous business day, i.e. the same `published_at`, and the second
+	// row is dropped as a duplicate. Without holidays that cannot happen: the
+	// dates are 3 days apart and a weekend only spans 2.
+	sqlx::query("DELETE FROM holidays").execute(&pool).await.unwrap();
+
 	let (providers_id, _) = ids(&pool, BCV, "USD").await;
 	// In force: value date yesterday. Published ahead: value date in 2 days.
 	let mut rates = bcv_publication("866.5612", bcv_value_date(-1));
