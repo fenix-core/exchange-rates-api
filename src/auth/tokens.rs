@@ -5,9 +5,8 @@
 // store them (no salt / slow hash needed, unlike passwords) and lets the
 // lookup be an indexed equality.
 
-use rand::distributions::{Alphanumeric, DistString};
-use rand::rngs::OsRng;
-use rand::Rng;
+use rand::distr::{Alphanumeric, SampleString};
+use rand::RngExt;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -23,12 +22,13 @@ pub fn digest_matches(stored: &str, computed: &str) -> bool {
 
 /// `length` random `[A-Za-z0-9]` characters (≈ 5.95 bits each).
 pub fn random_alphanumeric(length: usize) -> String {
-	Alphanumeric.sample_string(&mut OsRng, length)
+	Alphanumeric.sample_string(&mut rand::rng(), length)
 }
 
 /// `length` random characters from `alphabet`.
 pub fn random_from(alphabet: &[u8], length: usize) -> String {
-	(0..length).map(|_| char::from(alphabet[OsRng.gen_range(0..alphabet.len())])).collect()
+	let mut rng = rand::rng();
+	(0..length).map(|_| char::from(alphabet[rng.random_range(0..alphabet.len())])).collect()
 }
 
 /// Opaque refresh token: 64 alphanumerics ≈ 380 bits.

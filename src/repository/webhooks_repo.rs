@@ -13,7 +13,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value as JsonValue;
-use sqlx::{FromRow, PgExecutor, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgExecutor, PgPool};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -48,11 +48,11 @@ pub struct NewSubscription<'a> {
 }
 
 pub async fn create(pool: &PgPool, input: NewSubscription<'_>) -> Result<WebhookSubscriptionRow, sqlx::Error> {
-	sqlx::query_as::<_, WebhookSubscriptionRow>(&format!(
+	sqlx::query_as::<_, WebhookSubscriptionRow>(AssertSqlSafe(format!(
 		"INSERT INTO webhook_subscriptions (name, url, events, providers, currencies, users_id)
 		 VALUES ($1, $2, $3, $4, $5, $6)
 		 RETURNING {SUBSCRIPTION_COLUMNS}"
-	))
+	)))
 	.bind(input.name)
 	.bind(input.url)
 	.bind(input.events)
@@ -64,17 +64,17 @@ pub async fn create(pool: &PgPool, input: NewSubscription<'_>) -> Result<Webhook
 }
 
 pub async fn list(pool: &PgPool) -> Result<Vec<WebhookSubscriptionRow>, sqlx::Error> {
-	sqlx::query_as::<_, WebhookSubscriptionRow>(&format!(
+	sqlx::query_as::<_, WebhookSubscriptionRow>(AssertSqlSafe(format!(
 		"SELECT {SUBSCRIPTION_COLUMNS} FROM webhook_subscriptions ORDER BY webhook_subscriptions_id"
-	))
+	)))
 	.fetch_all(pool)
 	.await
 }
 
 pub async fn find(pool: &PgPool, id: i64) -> Result<Option<WebhookSubscriptionRow>, sqlx::Error> {
-	sqlx::query_as::<_, WebhookSubscriptionRow>(&format!(
+	sqlx::query_as::<_, WebhookSubscriptionRow>(AssertSqlSafe(format!(
 		"SELECT {SUBSCRIPTION_COLUMNS} FROM webhook_subscriptions WHERE webhook_subscriptions_id = $1"
-	))
+	)))
 	.bind(id)
 	.fetch_optional(pool)
 	.await
@@ -94,11 +94,11 @@ pub async fn deactivate(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
 
 /// Subscriptions owned by `users_id`, active first, newest first.
 pub async fn list_for_user(pool: &PgPool, users_id: i64) -> Result<Vec<WebhookSubscriptionRow>, sqlx::Error> {
-	sqlx::query_as::<_, WebhookSubscriptionRow>(&format!(
+	sqlx::query_as::<_, WebhookSubscriptionRow>(AssertSqlSafe(format!(
 		"SELECT {SUBSCRIPTION_COLUMNS} FROM webhook_subscriptions
 		 WHERE users_id = $1
 		 ORDER BY is_active DESC, webhook_subscriptions_id DESC"
-	))
+	)))
 	.bind(users_id)
 	.fetch_all(pool)
 	.await
@@ -110,9 +110,9 @@ pub async fn find_for_user(
 	users_id: i64,
 	uuid: Uuid,
 ) -> Result<Option<WebhookSubscriptionRow>, sqlx::Error> {
-	sqlx::query_as::<_, WebhookSubscriptionRow>(&format!(
+	sqlx::query_as::<_, WebhookSubscriptionRow>(AssertSqlSafe(format!(
 		"SELECT {SUBSCRIPTION_COLUMNS} FROM webhook_subscriptions WHERE uuid = $1 AND users_id = $2"
-	))
+	)))
 	.bind(uuid)
 	.bind(users_id)
 	.fetch_optional(pool)

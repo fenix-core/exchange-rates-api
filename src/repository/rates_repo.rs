@@ -16,7 +16,7 @@
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde_json::Value as JsonValue;
-use sqlx::{FromRow, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgPool};
 use uuid::Uuid;
 
 use crate::providers::{source_hash_key, TradeSide};
@@ -272,7 +272,7 @@ pub async fn latest_rate(
 		columns = RATE_COLUMNS,
 	);
 
-	sqlx::query_as::<_, RateRow>(&query)
+	sqlx::query_as::<_, RateRow>(AssertSqlSafe(query))
 		.bind(providers_id)
 		.bind(currencies_id)
 		.bind(trade_side)
@@ -308,7 +308,7 @@ pub async fn history_range(
 		columns = RATE_COLUMNS,
 	);
 
-	sqlx::query_as::<_, RateRow>(&query)
+	sqlx::query_as::<_, RateRow>(AssertSqlSafe(query))
 		.bind(providers_id)
 		.bind(currencies_id)
 		.bind(from)
@@ -401,7 +401,7 @@ async fn select_one(
 		 LIMIT 1",
 		columns = RATE_COLUMNS,
 	);
-	sqlx::query_as::<_, RateRow>(&query)
+	sqlx::query_as::<_, RateRow>(AssertSqlSafe(query))
 		.bind(providers_id)
 		.bind(currencies_id)
 		.bind(trade_side)
@@ -495,13 +495,13 @@ pub async fn history_page(pool: &PgPool, query: &HistoryQuery<'_>) -> Result<(Ve
 		columns = RATE_COLUMNS,
 	);
 
-	let rows = sqlx::query_as::<_, RateRow>(&format!(
+	let rows = sqlx::query_as::<_, RateRow>(AssertSqlSafe(format!(
 		"{picked}
 		 SELECT {columns} FROM picked
 		 ORDER BY published_at ASC
 		 LIMIT $8 OFFSET $9",
 		columns = RATE_COLUMNS,
-	))
+	)))
 	.bind(query.providers_id)
 	.bind(query.currencies_id)
 	.bind(query.from)
@@ -514,7 +514,7 @@ pub async fn history_page(pool: &PgPool, query: &HistoryQuery<'_>) -> Result<(Ve
 	.fetch_all(pool)
 	.await?;
 
-	let total: i64 = sqlx::query_scalar(&format!("{picked} SELECT COUNT(*) FROM picked"))
+	let total: i64 = sqlx::query_scalar(AssertSqlSafe(format!("{picked} SELECT COUNT(*) FROM picked")))
 		.bind(query.providers_id)
 		.bind(query.currencies_id)
 		.bind(query.from)

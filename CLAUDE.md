@@ -33,8 +33,8 @@ Para agregar más: ver [`.ai/skills.md`](.ai/skills.md) — catálogo recomendad
 
 - **Lenguaje:** Rust 2021
 - **HTTP:** Axum 0.8 + Tower (migración pendiente desde Actix-web 4 — ver [ADR 0005](.ai/decisions/0005-framework-axum.md))
-- **DB:** PostgreSQL 16 + sqlx (planeado)
-- **Cache:** Redis 7 (planeado)
+- **DB:** PostgreSQL 19 + sqlx (planeado)
+- **Cache:** Redis 8 (planeado)
 - **Scheduler:** tokio-cron-scheduler (planeado)
 - **Decimal:** rust_decimal + NUMERIC(28,12) (obligatorio para money — ver [ADR 0002](.ai/decisions/0002-decimal-precision.md))
 - **API docs:** Swagger UI vía utoipa (planeado)

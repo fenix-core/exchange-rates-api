@@ -173,16 +173,16 @@ Precedencia (de mayor a menor):
 1. `REDIS_TEST_URL` ya contiene `@` (userinfo presente) → se confía verbatim.
 2. `REDIS_TEST_PASSWORD_FILE` seteada + archivo legible + no vacío → inyectado como `default:<password>@`.
 3. `REDIS_TEST_PASSWORD` no vacío → inyectado como `default:<password>@`.
-4. Nada → `redis://localhost:6379` (sin auth) — útil para `docker run -p 6379:6379 redis:7-alpine` o cualquier servidor Redis-protocol no autenticado (Valkey, DragonflyDB, KeyDB).
+4. Nada → `redis://localhost:6379` (sin auth) — útil para `docker run -p 6379:6379 redis:8-alpine` o cualquier servidor Redis-protocol no autenticado (Valkey, DragonflyDB, KeyDB).
 
 El usuario inyectado es `default` — el usuario implícito de Redis 6+ contra el cual AUTH funciona en servidores `requirepass`-only. Usá el DSN completo si necesitás otro usuario.
 
 #### Tests de integración con Postgres (`#[sqlx::test]`)
 
-Las suites de repositorio, servicio, scheduler, importador y endpoints corren contra un Postgres 16 real: cada test recibe una base efímera con todas las migraciones (y los seeds) aplicadas. El cluster necesita los cuatro roles del proyecto y `search_path = app, public` — prepararlo una vez con [`.github/ci/test-db-roles.sql`](.github/ci/test-db-roles.sql) (nunca contra un cluster compartido):
+Las suites de repositorio, servicio, scheduler, importador y endpoints corren contra un Postgres 19 real: cada test recibe una base efímera con todas las migraciones (y los seeds) aplicadas. El cluster necesita los cuatro roles del proyecto y `search_path = app, public` — prepararlo una vez con [`.github/ci/test-db-roles.sql`](.github/ci/test-db-roles.sql) (nunca contra un cluster compartido):
 
 ```bash
-docker run -d --name era-test-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:16-alpine
+docker run -d --name era-test-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:19-alpine
 psql postgres://postgres:postgres@localhost:55432/postgres -f .github/ci/test-db-roles.sql
 DATABASE_URL=postgres://postgres:postgres@localhost:55432/postgres cargo test -- --ignored
 ```

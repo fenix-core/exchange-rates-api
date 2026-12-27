@@ -31,9 +31,9 @@ Primer corte en `src/auth/` (Fase 4). Diferencias con los snippets de abajo, del
 ## Crates
 
 ```toml
-jsonwebtoken = "9"
-argon2 = "0.5"
-rand = "0.8"
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
+argon2 = "0.6"
+rand = "0.10"
 sha2 = "0.10"
 hex = "0.4"
 uuid = { version = "1", features = ["v4"] }

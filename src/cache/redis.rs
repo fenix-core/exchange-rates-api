@@ -167,7 +167,7 @@ mod integration_tests {
 	//! customise via the full DSN form if you need a different user.
 	//!
 	//! With no env vars at all the tests default to `redis://localhost:6379`
-	//! (no auth) — useful for a plain `docker run -p 6379:6379 redis:7-alpine`
+	//! (no auth) — useful for a plain `docker run -p 6379:6379 redis:8-alpine`
 	//! or any unauthenticated Redis-protocol server (Valkey, DragonflyDB,
 	//! KeyDB).
 

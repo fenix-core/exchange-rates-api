@@ -36,7 +36,8 @@ pub fn issue_access(user_uuid: Uuid, role: &str, secret: &[u8], ttl: Duration) -
 		exp:  now + i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX / 2),
 		jti:  Uuid::new_v4(),
 	};
-	encode(&Header::new(Algorithm::HS256), &claims, &EncodingKey::from_secret(secret))
+	let key = EncodingKey::from_secret(secret).internal("jwt key")?;
+	encode(&Header::new(Algorithm::HS256), &claims, &key)
 		.internal("jwt encode")
 }
 
@@ -45,7 +46,8 @@ pub fn decode_access(token: &str, secret: &[u8]) -> Result<Claims, AppError> {
 	let mut validation = Validation::new(Algorithm::HS256);
 	validation.set_issuer(&[ISSUER]);
 	validation.leeway = 5;
-	decode::<Claims>(token, &DecodingKey::from_secret(secret), &validation)
+	let key = DecodingKey::from_secret(secret).internal("jwt key")?;
+	decode::<Claims>(token, &key, &validation)
 		.map(|data| data.claims)
 		.map_err(|_| AppError::Unauthorized)
 }
@@ -81,7 +83,7 @@ mod tests {
 			exp:  now - 60,
 			jti:  Uuid::new_v4(),
 		};
-		let token = encode(&Header::new(Algorithm::HS256), &claims, &EncodingKey::from_secret(SECRET)).unwrap();
+		let token = encode(&Header::new(Algorithm::HS256), &claims, &EncodingKey::from_secret(SECRET).unwrap()).unwrap();
 		assert!(decode_access(&token, SECRET).is_err());
 	}
 
@@ -95,7 +97,7 @@ mod tests {
 			exp:  Utc::now().timestamp() + 60,
 			jti:  Uuid::new_v4(),
 		};
-		let token = encode(&Header::new(Algorithm::HS512), &claims, &EncodingKey::from_secret(SECRET)).unwrap();
+		let token = encode(&Header::new(Algorithm::HS512), &claims, &EncodingKey::from_secret(SECRET).unwrap()).unwrap();
 		assert!(decode_access(&token, SECRET).is_err());
 	}
 }

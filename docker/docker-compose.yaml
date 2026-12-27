@@ -98,7 +98,7 @@ services:
 
 
   postgres:
-    image: postgres:16.4-alpine3.20
+    image: postgres:19.0-alpine3.25
     container_name: "${COMPOSE_PROJECT_NAME}_postgres-db"
     restart: on-failure
     profiles:
@@ -129,12 +129,12 @@ services:
     networks:
       - exchange_network
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
       - ./postgres/set_timezone.sql:/docker-entrypoint-initdb.d/00_set_timezone.sql:ro
       - ./postgres/01-create-roles.sh:/docker-entrypoint-initdb.d/01-create-roles.sh:ro
 
   pgadmin:
-    image: dpage/pgadmin4:9.5.0
+    image: dpage/pgadmin4:9.20.0
     container_name: "${COMPOSE_PROJECT_NAME}_pgadmin"
     restart: on-failure
     profiles:
@@ -158,7 +158,7 @@ services:
 
 
   redis:
-    image: redis:7.4.5-alpine3.21
+    image: redis:8.12.2-alpine3.23
     container_name: "${COMPOSE_PROJECT_NAME}_redis-cache"
     restart: on-failure
     profiles:
@@ -183,7 +183,7 @@ services:
       - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
 
   redis-commander:
-    image: ghcr.io/joeferner/redis-commander:0.9.1
+    image: ghcr.io/joeferner/redis-commander:1.0.2
     container_name: "${COMPOSE_PROJECT_NAME}_redis-commander"
     restart: on-failure
     profiles:

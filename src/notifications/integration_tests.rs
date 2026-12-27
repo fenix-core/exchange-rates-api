@@ -96,7 +96,7 @@ async fn tick(pool: &PgPool) -> TickReport {
 	dispatcher::tick(pool, &config(), &webhook::Clients::new(&config())).await.unwrap()
 }
 
-async fn count(pool: &PgPool, sql: &str) -> i64 {
+async fn count(pool: &PgPool, sql: &'static str) -> i64 {
 	sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 

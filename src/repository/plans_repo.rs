@@ -5,7 +5,7 @@
 
 use rust_decimal::Decimal;
 use serde::Serialize;
-use sqlx::{FromRow, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgPool};
 
 #[derive(Debug, Clone, FromRow, Serialize)]
 pub struct PlanRow {
@@ -23,7 +23,7 @@ pub struct PlanRow {
 const PLAN_COLUMNS: &str = "code, name, daily_quota, monthly_quota, trial_days, is_default, price_usd, status::TEXT AS status";
 
 pub async fn list(pool: &PgPool) -> Result<Vec<PlanRow>, sqlx::Error> {
-	sqlx::query_as::<_, PlanRow>(&format!("SELECT {PLAN_COLUMNS} FROM plans ORDER BY plans_id"))
+	sqlx::query_as::<_, PlanRow>(AssertSqlSafe(format!("SELECT {PLAN_COLUMNS} FROM plans ORDER BY plans_id")))
 		.fetch_all(pool)
 		.await
 }
@@ -36,11 +36,11 @@ pub async fn set_limits(
 	monthly_quota: Option<i32>,
 	trial_days:    i32,
 ) -> Result<Option<PlanRow>, sqlx::Error> {
-	sqlx::query_as::<_, PlanRow>(&format!(
+	sqlx::query_as::<_, PlanRow>(AssertSqlSafe(format!(
 		"UPDATE plans SET daily_quota = $2, monthly_quota = $3, trial_days = $4
 		 WHERE code = $1
 		 RETURNING {PLAN_COLUMNS}"
-	))
+	)))
 	.bind(code)
 	.bind(daily_quota)
 	.bind(monthly_quota)
