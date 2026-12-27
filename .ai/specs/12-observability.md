@@ -2,7 +2,7 @@
 
 > **Stack HTTP:** Axum + tower-http (ver [ADR 0005](../decisions/0005-framework-axum.md)).
 >
-> **Política ([ADR 0007](../decisions/0007-only-free-tools.md)):** todo el stack de observabilidad es **OSS self-hosted**. Datadog, NewRelic, Sentry SaaS, Logtail y Better Uptime están **excluidos** (trial → paid). Aceptamos el overhead de operación a cambio de cero costo recurrente.
+> **Política ([ADR 0007](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md)):** todo el stack de observabilidad es **OSS self-hosted**. Datadog, NewRelic, Sentry SaaS, Logtail y Better Uptime están **excluidos** (trial → paid). Aceptamos el overhead de operación a cambio de cero costo recurrente.
 
 ## Stack
 

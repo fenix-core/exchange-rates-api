@@ -566,7 +566,7 @@ mod tests {
 	// Pure unit tests that exercise the type plumbing without touching a DB.
 	// Live-DB integration tests using `#[sqlx::test]` belong to the broader
 	// "Integration tests with #[sqlx::test] covering scrape → persist → cache
-	// → serve" task in `.ai/checklists/fase-1-free-functional-api.md`.
+	// → serve" task in the Fase 1 checklist (exchange-rates-stack).
 
 	fn sample_timestamp() -> DateTime<Utc> {
 		DateTime::parse_from_rfc3339("2026-05-23T16:00:00Z")

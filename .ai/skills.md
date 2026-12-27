@@ -2,7 +2,7 @@
 
 > Skills externos instalados y recomendados. Los skills viven canónicamente en [`../.agents/skills/`](../.agents/skills/) gestionados por `npx skills add`, con symlinks en [`../.claude/skills/`](../.claude/skills/) para descubrimiento Claude Code. Estado en `skills-lock.json` al root.
 
-> **Política del proyecto ([ADR 0007](decisions/0007-only-free-tools.md)):** solo se permiten herramientas OSS, free-tier permanente, o procesadores de pago transaccionales. **No** se aceptan SaaS con trial o que se vuelvan paid pasado un umbral. Antes de instalar skills nuevos, verificar que el stack que recomiendan cumpla la política.
+> **Política del proyecto ([ADR 0007](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md)):** solo se permiten herramientas OSS, free-tier permanente, o procesadores de pago transaccionales. **No** se aceptan SaaS con trial o que se vuelvan paid pasado un umbral. Antes de instalar skills nuevos, verificar que el stack que recomiendan cumpla la política.
 
 ## Sintaxis CLI
 
@@ -39,7 +39,7 @@ npx skills add <repo> --list           # inspecciona repo sin instalar
 
 | Skill | Removido el | Razón |
 |---|---|---|
-| `clerk-webhooks` (`clerk/skills`) | 2026-05-02 | Excluido por [ADR 0007](decisions/0007-only-free-tools.md): Clerk es free hasta 10k MAU, luego paid. Auth se construye self-hosted ([spec 09-auth.md](specs/09-auth.md)). |
+| `clerk-webhooks` (`clerk/skills`) | 2026-05-02 | Excluido por [ADR 0007](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md): Clerk es free hasta 10k MAU, luego paid. Auth se construye self-hosted ([spec 09-auth.md](specs/09-auth.md)). |
 
 > Documentar aquí cualquier skill que se instale y luego se remueva, con razón. Evita que alguien lo re-instale en el futuro sin entender por qué se descartó.
 
@@ -48,7 +48,7 @@ npx skills add <repo> --list           # inspecciona repo sin instalar
 | Skill | Source | Cuándo invocarlo |
 |---|---|---|
 | `docker-expert` | `sickn33/antigravity-awesome-skills` | Dockerfiles, compose, multi-stage, healthchecks, networks |
-| `traefik` | `davidcastagnetoa/skills` | Reverse proxy + LB + TLS Let's Encrypt. Config Docker labels para auto-discovery. **Nota:** la skill es K8s-céntrica; adaptar a Docker Compose siguiendo [`specs/14-infrastructure.md`](specs/14-infrastructure.md). |
+| `traefik` | `davidcastagnetoa/skills` | Reverse proxy + LB + TLS Let's Encrypt. Config Docker labels para auto-discovery. **Nota:** la skill es K8s-céntrica; adaptar a Docker Compose siguiendo [`specs/14-infrastructure.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/specs/14-infrastructure.md). |
 | `github-actions-docs` | `xixu-me/skills` | CI/CD pipelines, workflows, matrix builds, secrets |
 
 ### Datos y dominio
@@ -95,7 +95,7 @@ npx skills find shopify             # plugin Shopify (Fase 4)
 npx skills find prestashop          # plugin PrestaShop (Fase 4)
 ```
 
-**Nota auth:** auth se construye self-hosted siguiendo [`specs/09-auth.md`](specs/09-auth.md) (JWT + argon2). No instalar Clerk, Auth0 ni similares — excluidos por [ADR 0007](decisions/0007-only-free-tools.md). Skills relevantes que sí podés sumar: `npx skills find jwt`, `npx skills find argon2`, `npx skills find session-management`.
+**Nota auth:** auth se construye self-hosted siguiendo [`specs/09-auth.md`](specs/09-auth.md) (JWT + argon2). No instalar Clerk, Auth0 ni similares — excluidos por [ADR 0007](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md). Skills relevantes que sí podés sumar: `npx skills find jwt`, `npx skills find argon2`, `npx skills find session-management`.
 
 ### Fase 5 (frontend + mobile)
 
@@ -118,12 +118,12 @@ Cuando un mismo nombre aparece en múltiples repos:
 
 | Criterio | Por qué |
 |---|---|
-| **Política proyecto** | Si el skill recomienda SaaS paid o con trial como única opción (sin alternativa OSS) → **descartar el skill**. Ver [ADR 0007](decisions/0007-only-free-tools.md). |
+| **Política proyecto** | Si el skill recomienda SaaS paid o con trial como única opción (sin alternativa OSS) → **descartar el skill**. Ver [ADR 0007](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md). |
 | **Installs** | Más alto = más probada por la comunidad |
 | **Especialización** | Descartar las que sean para otro stack (ej. `web-scraping-python` no sirve si scrapeás con Rust) |
 | **Mantenimiento** | Fecha del último commit en GitHub |
 | **Scope** | Preferir granular sobre monolítica |
-| **License** | Compatible con el proyecto (BUSL-1.1 — ver [ADR 0012](decisions/0012-license-busl.md)). Descartar copyleft (GPL/AGPL): es incompatible con BUSL. |
+| **License** | Compatible con el proyecto (BUSL-1.1 — ver [ADR 0012](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0012-license-busl.md)). Descartar copyleft (GPL/AGPL): es incompatible con BUSL. |
 
 ## Mapeo skill → playbook → spec
 
@@ -150,7 +150,7 @@ Cuando un mismo nombre aparece en múltiples repos:
 | [`specs/11-webhooks.md`](specs/11-webhooks.md) | `api-security-best-practices` (HMAC, idempotencia, dead-letter). Nuestros webhooks son **outgoing** (API → cliente del SaaS) — sin dependencia de proveedores externos. |
 | [`specs/12-observability.md`](specs/12-observability.md) | (pendiente: instalar observability/prometheus) |
 | [`specs/13-domain-rules.md`](specs/13-domain-rules.md) | `rust-best-practices` |
-| [`specs/14-infrastructure.md`](specs/14-infrastructure.md) | `docker-expert`, `traefik` |
+| [`specs/14-infrastructure.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/specs/14-infrastructure.md) | `docker-expert`, `traefik` |
 
 ## Mantenimiento
 

@@ -339,7 +339,7 @@ El conocimiento de esta spec (endpoint, forma del payload, semántica de `tradeT
 
 Existe una implementación pública previa del mismo dominio (`binance-bcv-dolar`, **GPLv3**) que sirvió para *identificar* la existencia del endpoint. **No se copió ni tradujo código de ese proyecto**, y no debe hacerse: una traducción línea por línea constituiría obra derivada y arrastraría GPLv3 a este repositorio.
 
-La licencia del proyecto lo impide. Bajo **BUSL-1.1** ([ADR 0012](../decisions/0012-license-busl.md)) no hay compatibilidad alguna con copyleft. Tampoco la había bajo Apache-2.0, la licencia anterior: la compatibilidad con GPL es unidireccional — se puede incorporar Apache en un proyecto GPL, pero no al revés sin relicenciar la obra completa bajo GPLv3. Como además el roadmap distribuye artefactos (imágenes GHCR/Docker Hub, plugins, app móvil), las obligaciones de copyleft se activarían al distribuir.
+La licencia del proyecto lo impide. Bajo **BUSL-1.1** ([ADR 0012](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0012-license-busl.md)) no hay compatibilidad alguna con copyleft. Tampoco la había bajo Apache-2.0, la licencia anterior: la compatibilidad con GPL es unidireccional — se puede incorporar Apache en un proyecto GPL, pero no al revés sin relicenciar la obra completa bajo GPLv3. Como además el roadmap distribuye artefactos (imágenes GHCR/Docker Hub, plugins, app móvil), las obligaciones de copyleft se activarían al distribuir.
 
 **Regla operativa: cualquier implementación se escribe desde esta especificación**, no leyendo código GPL.
 

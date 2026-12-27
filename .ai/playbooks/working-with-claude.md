@@ -60,7 +60,7 @@ Si la respuesta es vaga o inventa, **algo no leyó bien** — pedile que vuelva 
 
 Updateá:
 - `.ai/context/current-state.md` (estado del código).
-- `.ai/ROADMAP.md` (marcar tareas completas con ✅).
+- El checklist de la fase en el hub (`../exchange-rates-stack/.ai/checklists/`), en un PR de ese repo.
 - `.ai/skills.md` si instalaste/removiste skills.
 
 ## Reglas que protegen contra "regresiones de IA"
@@ -309,7 +309,7 @@ Cortá, resetea, replantá la tarea más acotada.
 - Brief inicial IA: [`.ai/CLAUDE.md`](../CLAUDE.md).
 - Índice por situación: [`.ai/context/MEMORY.md`](../context/MEMORY.md).
 - Estado actual del código: [`.ai/context/current-state.md`](../context/current-state.md).
-- Roadmap: [`.ai/ROADMAP.md`](../ROADMAP.md).
+- Roadmap: [`.ai/ROADMAP.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md).
 - Decisiones congeladas: [`.ai/decisions/`](../decisions/).
 - Specs técnicas: [`.ai/specs/`](../specs/).
 - Otros playbooks: [`.ai/playbooks/`](../playbooks/).

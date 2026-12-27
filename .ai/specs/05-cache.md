@@ -11,7 +11,7 @@ El módulo [`src/cache/`](../../src/cache/) expone un façade `Cache` enum con d
 
 ### ⚠️ Aviso multi-instancia (`InMemoryCache`)
 
-`InMemoryCache` vive en el heap de cada proceso. En despliegues de **≥2 réplicas detrás de un load balancer** — default productivo per [ADR 0008](../decisions/0008-infrastructure.md) (2 réplicas) + [ADR 0010](../decisions/0010-proxy-two-tier.md) (Traefik interno reparte requests) — el comportamiento DIVERGE entre réplicas:
+`InMemoryCache` vive en el heap de cada proceso. En despliegues de **≥2 réplicas detrás de un load balancer** — default productivo per [ADR 0008](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0008-infrastructure.md) (2 réplicas) + [ADR 0010](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0010-proxy-two-tier.md) (Traefik interno reparte requests) — el comportamiento DIVERGE entre réplicas:
 
 | Operación | Consecuencia con `InMemoryCache` en multi-replica |
 |---|---|
@@ -46,7 +46,7 @@ Cambiar de backend (ej. Redis → Valkey) NO requiere cambio de código, solo de
 
 1. Levantar el nuevo backend en paralelo al actual (distintos puertos / hostnames).
 2. Cambiar `CACHE_URL` (o `CACHE_HOST` / `CACHE_PORT` / `CACHE_PASSWORD_FILE`) en el `.env` / docker-compose / VPS de prod.
-3. Rolling restart de las réplicas vía `docker-rollout` per [ADR 0008](../decisions/0008-infrastructure.md). Cada réplica conecta al nuevo backend en su próximo arranque.
+3. Rolling restart de las réplicas vía `docker-rollout` per [ADR 0008](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0008-infrastructure.md). Cada réplica conecta al nuevo backend en su próximo arranque.
 4. La primera request a cada key recalienta el cache vía la cadena cache → DB → scrape — no hay migración de keys.
 5. Decomisionar el backend viejo después de validar que las métricas (hit rate, latency) son equivalentes.
 

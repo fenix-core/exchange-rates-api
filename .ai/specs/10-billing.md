@@ -9,7 +9,7 @@
 | **Developer** | USD 99/mes | ilimitado | ilimitado | scope geográfico configurable | 50 | 20 |
 | **Enterprise** | USD 499+/mes | ilimitado | ilimitado | global | ilimitado | ilimitado |
 
-Precios sugeridos (sujetos a validación — ver `ROADMAP.md` riesgos). Configurables vía tabla `plans`.
+Precios sugeridos (sujetos a validación — ver los riesgos del [roadmap](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md)). Configurables vía tabla `plans`.
 
 ## Quota enforcement (middleware `QuotaGuard`)
 
@@ -75,7 +75,7 @@ Job cada 5 min recorre las keys cerradas de Redis y persiste en PostgreSQL (para
 
 ### Procesadores
 
-> **Política ([ADR 0007](../decisions/0007-only-free-tools.md)):** los procesadores siguientes son **fee-transaccional** (sin suscripción ni trial). Solo cobran un % sobre transacciones recibidas — cero costo si no hay ingresos. Por eso están permitidos a pesar de no ser OSS.
+> **Política ([ADR 0007](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md)):** los procesadores siguientes son **fee-transaccional** (sin suscripción ni trial). Solo cobran un % sobre transacciones recibidas — cero costo si no hay ingresos. Por eso están permitidos a pesar de no ser OSS.
 
 - **Stripe**: USD/EUR globales fuera de VE. Fee típico ~2.9% + USD 0.30/cobro. Sin cuota mensual.
 - **MercadoPago**: LATAM, incluye VE en algunos casos. Fee variable por país (~3-5%). Sin cuota mensual.

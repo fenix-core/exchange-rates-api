@@ -127,7 +127,7 @@ mod tests {
 	// Pure unit tests over the type plumbing. Live-DB integration tests via
 	// `#[sqlx::test]` belong to the broader
 	// "Tests for scheduler firing, validity windows, importer happy path +
-	// errors" task in `.ai/checklists/fase-1-free-functional-api.md`.
+	// errors" task in the Fase 1 checklist (exchange-rates-stack).
 
 	#[test]
 	fn fetch_status_serializes_as_snake_case() {

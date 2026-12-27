@@ -4,7 +4,7 @@ Español | [English](./README.md)
 
 API RESTful de alto rendimiento para consultas de tasas de cambio multi-país (BCV, BCRA, Banrep, etc.) con persistencia, caché, scheduler, autenticación y planes de suscripción.
 
-> La documentación del proyecto vive en [`.ai/`](.ai/). Empezar por [`.ai/README.md`](.ai/README.md) para el panorama completo (roadmap, specs, ADRs, playbooks).
+> La documentación del proyecto vive en [`.ai/`](.ai/). Empezar por [`.ai/README.md`](.ai/README.md) para el panorama completo (specs, ADRs, playbooks).
 
 ## Stack
 
@@ -12,7 +12,7 @@ Rust + Axum + PostgreSQL + Redis + Traefik. Ver [`CLAUDE.md`](CLAUDE.md) para el
 
 ## Setup local (una vez por clone)
 
-Activar los git hooks versionados (`.githooks/pre-push` bloquea pushes directos a `main` per [ADR 0011](.ai/decisions/0011-pr-and-branch-conventions.md) — regla cero):
+Activar los git hooks versionados (`.githooks/pre-push` bloquea pushes directos a `main` per [ADR 0011](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0011-pr-and-branch-conventions.md) — regla cero):
 
 ```bash
 git config core.hooksPath .githooks
@@ -24,7 +24,7 @@ Verificar:
 git config --get core.hooksPath   # esperado: .githooks
 ```
 
-Branch Protection en GitHub es paid-only en repos privados (incompatible con [ADR 0007](.ai/decisions/0007-only-free-tools.md) — solo herramientas free), por eso este hook client-side es el fallback gratis. Detalles en [`.githooks/README.md`](.githooks/README.md).
+Branch Protection en GitHub es paid-only en repos privados (incompatible con [ADR 0007](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0007-only-free-tools.md) — solo herramientas free), por eso este hook client-side es el fallback gratis. Detalles en [`.githooks/README.md`](.githooks/README.md).
 
 ## Variables de entorno
 
@@ -260,10 +260,10 @@ OpenAPI / Swagger UI completo se servirá en `/docs` cuando se integre `utoipa` 
 
 ## Documentación
 
-- [`.ai/ROADMAP.md`](.ai/ROADMAP.md) — fases, entregables, timeline.
+- [Roadmap (`exchange-rates-stack`)](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md) — fases, entregables, timeline.
 - [`.ai/specs/`](.ai/specs/) — specs técnicas por área (framework, DB, ORM, REST, cache, auth, billing, …).
 - [`.ai/decisions/`](.ai/decisions/) — decisiones arquitectónicas congeladas (ADRs).
-- [`.ai/context/`](.ai/context/) — glosario del dominio, estado actual, modelo de monetización, proyecciones financieras.
+- [`.ai/context/`](.ai/context/) — estado actual. El glosario, el modelo de negocio y los ADR comunes viven en el [hub del ecosistema](https://github.com/fenix-core/exchange-rates-stack/tree/main/.ai).
 
 ## Licencia
 
@@ -273,4 +273,4 @@ OpenAPI / Swagger UI completo se servirá en `/docs` cuando se integre `utoipa` 
 - El **uso en producción** está permitido, salvo ofrecer el software a terceros de forma hosteada o embebida como un servicio comercial de tasas de cambio que compita con la oferta del Licensor. Ver el *Additional Use Grant* en [`LICENSE`](./LICENSE).
 - En la **Change Date (2030-07-20)** esta versión pasa a la **Change License**, [Apache-2.0](./LICENSE-APACHE). Cada versión publicada convierte en su propia fecha, como máximo cuatro años después de su publicación.
 
-Fundamento en [ADR 0012](.ai/decisions/0012-license-busl.md). Las versiones publicadas antes de este cambio siguen bajo Apache-2.0.
+Fundamento en [ADR 0012](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0012-license-busl.md). Las versiones publicadas antes de este cambio siguen bajo Apache-2.0.
