@@ -6,8 +6,10 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 0 | 0 | 0 | 0% | 🔲 Por iniciar |
+| 17 | 15 | 2 | 88% | 🟡 En progreso |
 <!-- resumen-totales:end -->
+
+> Cuenta: Fase 4 completa.
 
 ## Alcance
 
@@ -23,9 +25,9 @@ Es el gate que separa el tier Free (ratelimited) del paid (Pro/Developer). Sin e
 
 ## Hitos (links a tareas canónicas)
 
-- **[Auth + límites + trials](fase-4-auth-limites.md)** (Fase 4, completa) — JWT, argon2, API keys, extractors, `quota_guard`, endpoints `/auth/*` y `/me/*`, trial expiry, configurable limits, admin endpoints.
+- **[Auth + límites + trials](fase-4-auth-limites.md)** (Fase 4; faltan verificación de email y recuperar contraseña) — JWT, argon2, API keys, extractors, `quota_guard`, endpoints `/auth/*` y `/me/*`, trial expiry, configurable limits, admin endpoints.
 
-## Pre-requisitos antes de empezar Fase 4
+## Pre-requisitos para cerrar la Fase 4
 
 - ADR de email provider (Postfix / Mailtrap / SES) — bloqueante para email verification + forgot-password.
 

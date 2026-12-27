@@ -1,8 +1,8 @@
 # exchange-rates-api
 
-API REST en Rust + Axum (planeado) / Actix-web (actual) para servir tasas de cambio multi-país (BCV, BCRA, Banrep, etc.) con persistencia, cache, scheduler, autenticación, planes de suscripción y webhooks.
+API REST en Rust + Axum para servir tasas de cambio multi-país (BCV, BCRA, Banrep, etc.) con persistencia, cache, scheduler, autenticación, planes de suscripción y webhooks.
 
-**Estado actual:** PoC con un solo proveedor (BCV Venezuela), stateless, scrapea HTML on-demand. Plan completo de evolución a SaaS en [`.ai/ROADMAP.md`](.ai/ROADMAP.md).
+**Estado actual:** 6 proveedores en 4 países, con persistencia, cache, scheduler, cuentas, API keys, cuotas, webhooks y stream SSE; sin billing. Detalle en [`.ai/context/current-state.md`](.ai/context/current-state.md). Plan completo de evolución a SaaS en [`.ai/ROADMAP.md`](.ai/ROADMAP.md).
 
 ## Documentación viva del proyecto
 
@@ -32,10 +32,10 @@ Para agregar más: ver [`.ai/skills.md`](.ai/skills.md) — catálogo recomendad
 ## Stack
 
 - **Lenguaje:** Rust 1.101.0 (edición 2024; versión fijada en [`rust-toolchain.toml`](rust-toolchain.toml))
-- **HTTP:** Axum 0.8 + Tower (migración pendiente desde Actix-web 4 — ver [ADR 0005](.ai/decisions/0005-framework-axum.md))
-- **DB:** PostgreSQL 19 + sqlx (planeado)
-- **Cache:** Redis 8 (planeado)
-- **Scheduler:** tokio-cron-scheduler (planeado)
+- **HTTP:** Axum 0.8 + Tower ([ADR 0005](.ai/decisions/0005-framework-axum.md))
+- **DB:** PostgreSQL 19 + sqlx 0.9
+- **Cache:** Redis 8 o en memoria
+- **Scheduler:** tokio-cron-scheduler
 - **Decimal:** rust_decimal + NUMERIC(28,12) (obligatorio para money — ver [ADR 0002](.ai/decisions/0002-decimal-precision.md))
 - **API docs:** Swagger UI vía utoipa (planeado)
 - **Filtering:** RSQL para query params complejos (planeado)

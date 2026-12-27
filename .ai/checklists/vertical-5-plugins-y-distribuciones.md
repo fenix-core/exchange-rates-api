@@ -6,8 +6,10 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 0 | 0 | 0 | 0% | 🔲 |
+| 14 | 0 | 14 | 0% | 🔲 Por iniciar |
 <!-- resumen-totales:end -->
+
+> Cuenta: Fase 7 y sub-tarea 8.2.
 
 ## Alcance
 

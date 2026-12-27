@@ -6,8 +6,10 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 0 | 0 | 0 | 0% | 🟡 En curso |
+| 48 | 37 | 11 | 77% | 🟡 En progreso |
 <!-- resumen-totales:end -->
+
+> Cuenta: Fase 1: cache de 1.1, tareas 1.2 y 1.5; wishlist del scheduler (transversal).
 
 ## Alcance
 

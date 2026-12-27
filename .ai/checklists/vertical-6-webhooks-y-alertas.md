@@ -6,8 +6,10 @@
 <!-- resumen-totales:start -->
 | Tareas | Hechas | Pendientes | % avance | Estado |
 |---|---|---|---|---|
-| 8 | 5 | 3 | 63% | 🟡 En progreso |
+| 12 | 8 | 4 | 67% | 🟡 En progreso |
 <!-- resumen-totales:end -->
+
+> Cuenta: Fase 1, tarea 1.6, y sub-tarea 8.3.
 
 ## Alcance
 

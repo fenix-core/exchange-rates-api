@@ -66,7 +66,7 @@
 
 ## Decisiones congeladas (no re-discutir sin nuevo ADR)
 
-- **Stack:** Rust + Actix-web + PostgreSQL + Redis. Ver [`../decisions/0001-stack.md`](../decisions/0001-stack.md).
+- **Stack:** Rust + Axum + PostgreSQL + Redis. Ver [`../decisions/0001-stack.md`](../decisions/0001-stack.md) (framework HTTP reemplazado por el [ADR 0005](../decisions/0005-framework-axum.md)).
 - **Decimal:** `rust_decimal::Decimal` + `NUMERIC(28,12)`. Nunca `f64`. Ver [`../decisions/0002-decimal-precision.md`](../decisions/0002-decimal-precision.md).
 - **Validity rules:** declarativas en JSONB, no hardcoded. Ver [`../decisions/0003-validity-rule-jsonb.md`](../decisions/0003-validity-rule-jsonb.md).
 - **Cache TTL:** dinámico (`valid_until - now()`), no fijo. Ver [`../decisions/0004-cache-strategy.md`](../decisions/0004-cache-strategy.md).
@@ -76,7 +76,7 @@
 - **Framework HTTP:** Axum 0.8 + Tower (migración Tarea 0 Fase 1). Ver [`../decisions/0005-framework-axum.md`](../decisions/0005-framework-axum.md).
 - **Convención de tablas:** PK `{tabla}_id` + `uuid` + `is_active` + `status` + timestamps en TODA tabla. Índices en cada FK + columnas de filtrado. Ver [`../decisions/0006-table-convention.md`](../decisions/0006-table-convention.md).
 - **Política de herramientas:** solo OSS, free-tier permanente o procesadores fee-transaccional. Excluidos: Clerk, Auth0, Datadog, Sentry SaaS, etc. Ver [`../decisions/0007-only-free-tools.md`](../decisions/0007-only-free-tools.md).
-- **Infraestructura:** Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) + Docker Compose + 2 replicas API + zero-downtime via `docker-rollout`. Registry **GHCR primary + Docker Hub mirror** (CI dual-push). Ver [`../decisions/0008-infrastructure.md`](../decisions/0008-infrastructure.md) y [`../specs/14-infrastructure.md`](../specs/14-infrastructure.md).
+- **Infraestructura:** Contabo Cloud VPS 20 + Cloudflare (registrar + DNS + R2 ready) + Docker Compose + 2 replicas API + zero-downtime via `docker-rollout`. Registry: Docker Hub (ver abajo, ADR 0014). Ver [`../decisions/0008-infrastructure.md`](../decisions/0008-infrastructure.md) y [`../specs/14-infrastructure.md`](../specs/14-infrastructure.md).
 - **Proxy en 2 capas:** **nginx-proxy-manager al borde** (TLS Let's Encrypt + subdominios para todos los proyectos del VPS) + **Traefik interno per-stack** para balanceo dinámico entre réplicas. Supersede la decisión de Traefik-único del ADR 0008. Ver [`../decisions/0010-proxy-two-tier.md`](../decisions/0010-proxy-two-tier.md).
 - **Registry Docker Hub:** imágenes a **Docker Hub** por defecto (cuenta `fenixcoreenterprises`); registry configurable por repo con las variables `DOCKER_HUB_*` (GHCR solo apuntándolas explícitamente) porque en repos privados consume storage pago. Supersede el "GHCR primary" del ADR 0008. Ver [`../decisions/0014-container-registry-docker-hub.md`](../decisions/0014-container-registry-docker-hub.md).
 - **Configuración tipada:** toda variable se lee con `config::Reader` (nunca `env::var` suelto) y se valida al arrancar: inválida = el proceso termina con la lista completa. `APP_MODE=persistent` en producción (DB obligatoria, dependencias arriba o no arranca). Ver [`../decisions/0015-typed-validated-config.md`](../decisions/0015-typed-validated-config.md).
