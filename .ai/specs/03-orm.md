@@ -1,5 +1,7 @@
 # Spec 03 — ORM (sqlx)
 
+> **Estado (2026-12-27):** el código no usa las macros `query!` ni `.sqlx/`, sino `sqlx::query_as` con `.bind()`, verificado por los tests `#[sqlx::test]`. Lo que sigue sobre verificación al compilar y builds offline es diseño no adoptado. Los repositorios reales están en `src/repository/`.
+
 > **Convención obligatoria:** ver [ADR 0006](../decisions/0006-table-convention.md). Este spec asume que toda tabla tiene `{tabla}_id BIGINT PK + uuid + is_active + status + timestamps`.
 
 ## Por qué sqlx (no diesel)

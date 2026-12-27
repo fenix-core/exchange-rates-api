@@ -8,7 +8,7 @@ Esta carpeta contiene las **especificaciones técnicas** del proyecto: cómo imp
 |---|---|---|
 | 01 | [framework.md](01-framework.md) | Axum: setup, extractors, tower layers, error handling |
 | 02 | [database.md](02-database.md) | PostgreSQL: schema completo, índices, naming, tipos |
-| 03 | [orm.md](03-orm.md) | sqlx: query macros, migrations, transacciones |
+| 03 | [orm.md](03-orm.md) | sqlx: consultas, migraciones, transacciones |
 | 04 | [rest-api.md](04-rest-api.md) | Diseño REST: rutas, versionado, status codes, paginación |
 | 05 | [cache.md](05-cache.md) | Redis: keys, TTL dinámico, locks, invalidación |
 | 06 | [providers.md](06-providers.md) | Trait `ExchangeProvider`, registro, errores |
@@ -66,8 +66,7 @@ Esta carpeta contiene las **especificaciones técnicas** del proyecto: cómo imp
 
 ## Convenciones globales
 
-- **Idioma de código y nombres:** inglés.
-- **Idioma de comentarios y docs:** español.
+- **Idioma:** código, comentarios y logs en inglés; docs en español ([ADR 0009](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/decisions/0009-code-conventions.md)).
 - **Decimal:** `rust_decimal::Decimal`, nunca `f64`. Ver [decisions/0002-decimal-precision.md](../decisions/0002-decimal-precision.md).
 - **Errores:** tipos propios con `thiserror`. Conversión a HTTP vía `axum::response::IntoResponse` impl en `AppError` (problem+json).
 - **Logging:** `tracing` con spans estructurados. Ver [12-observability.md](12-observability.md).

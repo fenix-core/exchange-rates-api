@@ -8,7 +8,7 @@ A high-performance RESTful API for multi-country exchange rate queries (BCV, BCR
 
 ## Stack
 
-Rust + Axum + PostgreSQL + Redis + Traefik. See [`CLAUDE.md`](CLAUDE.md) for the full stack overview.
+Rust + Axum + PostgreSQL + Redis + Traefik. See [`.ai/context/current-state.md`](.ai/context/current-state.md) for the full stack overview.
 
 ## Local clone setup (one-time)
 

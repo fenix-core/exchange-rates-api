@@ -10,7 +10,7 @@ tools: Read, Write, Edit, Bash, Grep, Glob
 
 # Cómo trabajar con Claude en este proyecto
 
-> Meta-playbook para hacer sesiones de IA productivas y mantener consistencia entre sesiones. Complementario al [`session-bootstrap.md`](../prompts/session-bootstrap.md) raíz, que es el prompt copy-paste de arranque.
+> Meta-playbook para hacer sesiones de IA productivas y mantener consistencia entre sesiones.
 
 ## Filosofía
 
@@ -31,13 +31,9 @@ npx claude-mem start
 
 Solo si tenés Bun instalado. Le da memoria persistente entre sesiones (búsqueda de observaciones pasadas).
 
-### Paso 2: Pegar el prompt de [`session-bootstrap.md`](../prompts/session-bootstrap.md)
+### Paso 2: Pedir la tarea
 
-Reemplazando la sección "Lo que voy a hacer en esta sesión" con tu tarea concreta. El prompt fuerza a Claude a:
-
-1. Leer brief, índice y current-state antes de tocar nada.
-2. Aplicar las reglas globales (ADRs congelados, idioma, OSS-only).
-3. Cerrar la sesión actualizando current-state.md.
+El brief ([`AGENTS.md`](../../AGENTS.md)) se carga solo y dice qué leer según la tarea: no hace falta pegar un prompt de arranque. [`session-bootstrap.md`](../prompts/session-bootstrap.md) conserva plantillas por tipo de sesión.
 
 ### Paso 3: Confirmar que leyó
 
@@ -119,7 +115,7 @@ Pidele a Claude: `Armá los commits agrupados por área e intención. Mensajes e
 
 ### Co-author
 
-No agregar co-author de Claude por defecto, salvo que lo pidas explícitamente. Los commits deben verse como tuyos.
+Nunca agregar co-autor de IA ni menciones a la herramienta, en commits ni en PR.
 
 ## Tooling útil
 
@@ -133,7 +129,6 @@ Costo: ~2 min extra por sesión, pero ahorra horas de undo.
 
 Cuándo: ediciones mecánicas (renames, traducciones, formato).
 Cuándo NO: decisiones arquitectónicas, debugging complejo.
-Solo Opus 4.6.
 
 ### Background Bash (`run_in_background: true`)
 
@@ -142,7 +137,7 @@ Beneficio: Claude sigue trabajando en otras cosas mientras corre.
 
 ### Skills (`npx skills list`)
 
-14 skills instalados al 2026-05-03. Claude los invoca automáticamente cuando matchea contexto. Si Claude no los está usando para algo obvio (ej. PostgreSQL para diseño de schema), pedile explícitamente: `Invocá el skill postgresql-expert para esto.`
+Claude los invoca automáticamente cuando matchea contexto. Si Claude no los está usando para algo obvio (ej. PostgreSQL para diseño de schema), pedile explícitamente: `Invocá el skill postgresql-expert para esto.`
 
 ### `claude-mem`
 
@@ -275,7 +270,7 @@ Antes de aplicar [decisión], explícame:
 ```
 Antes de terminar:
 1. Actualizá .ai/context/current-state.md.
-2. Sugerí 2-3 commits separados con mensajes conventional commits en inglés.
+2. Dame título, cuerpo y rama del PR (ADR 0018).
 3. Listame TODOs que quedaron pendientes.
 ```
 
@@ -306,7 +301,7 @@ Cortá, resetea, replantá la tarea más acotada.
 ## Referencias
 
 - Prompt template: [`session-bootstrap.md`](../prompts/session-bootstrap.md) en root.
-- Brief inicial IA: [`.ai/CLAUDE.md`](../CLAUDE.md).
+- Brief: [`AGENTS.md`](../../AGENTS.md).
 - Índice por situación: [`.ai/context/MEMORY.md`](../context/MEMORY.md).
 - Estado actual del código: [`.ai/context/current-state.md`](../context/current-state.md).
 - Roadmap: [`.ai/ROADMAP.md`](https://github.com/fenix-core/exchange-rates-stack/blob/main/.ai/ROADMAP.md).

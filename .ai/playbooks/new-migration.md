@@ -5,7 +5,7 @@ description: >
   alter type, seed data). Enforces ADR 0006 table convention (PK {table}_id + uuid +
   is_active + status), naming conventions, type choices (NUMERIC for money, TIMESTAMPTZ
   for time, JSONB not JSON), index strategies on FKs and filtering columns, ON DELETE
-  actions, updated_at triggers, and verifies cargo sqlx prepare. Triggers on requests
+  actions and updated_at triggers. Triggers on requests
   like "add migration", "new table", "alter schema", "agregar tabla/columna/índice/migración".
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
@@ -107,26 +107,23 @@ sqlx migrate revert  # opcional, marca como no aplicada
 sqlx migrate run
 ```
 
-### 4. Regenerar `.sqlx/` para builds offline
+### 4. Actualizar las consultas
 
-```bash
-cargo sqlx prepare
-git add .sqlx
-```
+El proyecto no usa las macros `query!` ni `.sqlx/`: las consultas se verifican al ejecutarse. Buscar con `grep` en `src/repository/` las que usan lo que cambió, y cubrirlas con un test.
 
 ### 5. Tests
 
-Cualquier `#[sqlx::test]` correrá las migraciones automáticamente. Si la migración rompe queries existentes, los tests fallarán.
+Cada `#[sqlx::test]` aplica todas las migraciones en una base nueva. Necesitan Postgres y por eso están marcados `#[ignore]`: `cargo test` solo no los corre.
 
 ```bash
-cargo test
+cargo test -- --ignored
 ```
 
 ### 6. Commit
 
 ```bash
-git add migrations/{timestamp}_*.sql .sqlx/
-git commit -m "migration: create alert_rules table"
+git add migrations/{timestamp}_*.sql src/repository/
+git commit -m "feat: Add alert rules table"
 ```
 
 ## Convenciones SQL
@@ -147,7 +144,7 @@ git commit -m "migration: create alert_rules table"
 | PK | `BIGINT GENERATED ALWAYS AS IDENTITY` (siempre — incluso catálogos) |
 | UUID externo | `UUID NOT NULL UNIQUE DEFAULT gen_random_uuid()` (siempre — requiere `pgcrypto`) |
 | FK | `BIGINT` referenciando `{tabla_destino}_id` |
-| Texto corto (códigos) | `CHAR(N)` con UNIQUE (ej. `iso2 CHAR(2)`, `code CHAR(3)`) |
+| Texto corto (códigos) | `CHAR(N)` con UNIQUE (ej. `countries.code CHAR(2)`) |
 | Email | `CITEXT` con UNIQUE |
 | Importes monetarios | `NUMERIC(28, 12)` ([ADR 0002](../decisions/0002-decimal-precision.md)) |
 | Timestamps | `TIMESTAMPTZ` (siempre) |
@@ -214,7 +211,7 @@ ALTER TYPE provider_kind ADD VALUE 'wallet' AFTER 'p2p';
 ALTER TABLE rates RENAME COLUMN previous_rate TO last_rate;
 ```
 
-Verificar que no haya queries en `.sqlx/` que dependan del nombre viejo. Regenerar `cargo sqlx prepare`.
+Durante el rollout la versión anterior de la API sigue usando el nombre viejo. En vez de renombrar: agregar la columna nueva, copiar los datos, cambiar el código y eliminar la vieja en otro release.
 
 ### Agregar columna NOT NULL a tabla con datos
 
@@ -282,8 +279,8 @@ ON CONFLICT (code) DO NOTHING;
 - [ ] SQL idempotente cuando posible (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`).
 - [ ] Tipos correctos (`NUMERIC(28,12)` para money, `TIMESTAMPTZ` para tiempo, `JSONB` no `JSON`).
 - [ ] Probada localmente: `sqlx migrate run` sin error.
-- [ ] `cargo sqlx prepare` regenerado y commiteado.
-- [ ] `cargo test` pasa.
+- [ ] Compatible con la versión anterior de la API.
+- [ ] `cargo test -- --ignored` pasa.
 - [ ] Si modifica schema usado por queries existentes → queries actualizadas.
 
 ## Errores comunes
@@ -294,11 +291,10 @@ ON CONFLICT (code) DO NOTHING;
 - **Olvidar `is_active`/`status`:** rompe el patrón de soft-disable y workflow tracking.
 - **No declarar el enum `{tabla}_status`:** debe estar en la misma migración que la tabla.
 - **No agregar índice en una FK:** queries con JOIN serán seq scan en producción.
-- **Olvidar `cargo sqlx prepare`:** CI fallará en build offline.
 - **Migrar datos dentro de una transacción gigantesca:** lockea la tabla. Hacer en batches fuera de la migración.
 - **`JSON` en lugar de `JSONB`:** `JSON` no es indexable y es slow. Siempre `JSONB`.
 - **`TIMESTAMP` en lugar de `TIMESTAMPTZ`:** `TIMESTAMP` (sin timezone) es ambiguo. Siempre `TIMESTAMPTZ`.
 - **`FLOAT` o `REAL` para money:** ¡prohibido! Siempre `NUMERIC(28,12)`.
-- **No probar con `cargo test`:** una migración puede romper queries verificadas en compile-time.
+- **Correr solo `cargo test`:** no ejecuta los tests de base de datos; una consulta rota pasa sin aviso.
 - **Eliminar columna usada en código:** primero remover el uso del código, deploy, luego migración.
 - **Exponer `{tabla}_id` numérico en API responses:** viola ADR 0006. Siempre exponer el `uuid`.

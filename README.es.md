@@ -8,7 +8,7 @@ API RESTful de alto rendimiento para consultas de tasas de cambio multi-país (B
 
 ## Stack
 
-Rust + Axum + PostgreSQL + Redis + Traefik. Ver [`CLAUDE.md`](CLAUDE.md) para el stack completo.
+Rust + Axum + PostgreSQL + Redis + Traefik. Ver [`.ai/context/current-state.md`](.ai/context/current-state.md) para el stack completo.
 
 ## Setup local (una vez por clone)
 
