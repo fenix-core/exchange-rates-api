@@ -79,6 +79,16 @@ impl RateFetcher for ScriptedProvider {
 	}
 }
 
+/// Rate limits count per clock minute, so a test that crosses into the next
+/// one sees its counter restart. Waits for a new minute when little is left.
+pub async fn avoid_minute_rollover() {
+	const NEEDED_SECONDS: i64 = 20;
+	let left = 60 - Utc::now().timestamp().rem_euclid(60);
+	if left < NEEDED_SECONDS {
+		tokio::time::sleep(std::time::Duration::from_secs(left.unsigned_abs())).await;
+	}
+}
+
 pub fn dec(value: &str) -> Decimal {
 	Decimal::from_str(value).unwrap()
 }

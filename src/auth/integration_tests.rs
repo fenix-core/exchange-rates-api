@@ -318,6 +318,7 @@ async fn per_ip_limits_for_anonymous_and_credential_routes(pool: PgPool) {
 	let state = auth_state(pool).with_rate_limits(limits);
 	let anonymous = |ip: &str| Request::builder().uri("/v1").header("x-forwarded-for", ip).body(Body::empty()).unwrap();
 
+	avoid_minute_rollover().await;
 	for _ in 0..2 {
 		assert_eq!(send(state.clone(), anonymous("203.0.113.1")).await.0, StatusCode::OK);
 	}
@@ -335,6 +336,7 @@ async fn per_ip_limits_for_anonymous_and_credential_routes(pool: PgPool) {
 			.body(Body::from(json!({"email": "a@b.com", "password": PASSWORD}).to_string()))
 			.unwrap()
 	};
+	avoid_minute_rollover().await;
 	assert_eq!(send(state.clone(), login("198.51.100.1")).await.0, StatusCode::UNAUTHORIZED);
 	assert_eq!(send(state, login("198.51.100.1")).await.0, StatusCode::TOO_MANY_REQUESTS);
 }
