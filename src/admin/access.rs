@@ -5,20 +5,20 @@
 //   * `Authorization: Bearer <ADMIN_API_TOKEN>` — break-glass super admin
 //     (every permission). Bootstraps the first staff roles.
 //   * `Authorization: Bearer <access token>` of an active user with staff
-//     roles — the permissions of those roles (resolved user → roles →
-//     permissions, cached [`PERMISSIONS_CACHE_TTL`]; role changes evict).
+//     roles — the permissions of the *active* role only: the assigned role
+//     named in [`STAFF_ROLE_HEADER`], else the user's default role
+//     (assigned roles are cached [`ROLES_CACHE_TTL`]; role changes evict).
 //
 // Each route requires one permission ([`required_permission`], keyed by the
 // matched route and method); a route missing from the table is denied to
 // staff, so a new admin route is closed until it is classified. 401 = no
 // valid credentials, 403 = valid but not allowed.
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use axum::extract::{FromRequestParts, MatchedPath, Request, State};
 use axum::http::header::AUTHORIZATION;
-use axum::http::Method;
+use axum::http::{HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::Response;
 use tracing::warn;
@@ -27,22 +27,26 @@ use crate::app_state::AppState;
 use crate::auth::extract::UserAuth;
 use crate::cache::{Cache, CacheKey};
 use crate::error::AppError;
-use crate::repository::rbac_repo;
+use crate::repository::rbac_repo::{self, AssignedRole};
 
-pub const PERMISSIONS_CACHE_TTL: Duration = Duration::from_secs(60);
+/// Names the assigned role a request acts with.
+pub const STAFF_ROLE_HEADER: &str = "x-staff-role";
+pub const ROLES_CACHE_TTL: Duration = Duration::from_secs(60);
 
 /// The caller of an admin route, available to handlers as an extension.
 #[derive(Debug, Clone)]
 pub enum AdminPrincipal {
 	BreakGlass,
-	Staff { users_id: i64, permissions: BTreeSet<String> },
+	/// `roles` holds every assigned role, the default one first; `active`
+	/// is the one whose permissions apply to this request.
+	Staff { users_id: i64, active: AssignedRole, roles: Vec<AssignedRole> },
 }
 
 impl AdminPrincipal {
 	pub fn has(&self, permission: &str) -> bool {
 		match self {
 			AdminPrincipal::BreakGlass => true,
-			AdminPrincipal::Staff { permissions, .. } => permissions.contains(permission),
+			AdminPrincipal::Staff { active, .. } => active.permissions.iter().any(|granted| granted == permission),
 		}
 	}
 
@@ -119,29 +123,40 @@ async fn resolve_principal(state: &AppState, parts: &mut axum::http::request::Pa
 	}
 
 	let user = UserAuth::from_request_parts(parts, state).await?;
-	let permissions = permissions_of(state, user.users_id).await?;
-	if permissions.is_empty() {
-		return Err(AppError::Forbidden("not a staff member".to_string()));
-	}
-	Ok(AdminPrincipal::Staff { users_id: user.users_id, permissions })
+	let roles = assigned_roles(state, user.users_id).await?;
+	let active = active_role(&roles, parts.headers.get(STAFF_ROLE_HEADER))?.clone();
+	Ok(AdminPrincipal::Staff { users_id: user.users_id, active, roles })
 }
 
-async fn permissions_of(state: &AppState, users_id: i64) -> Result<BTreeSet<String>, AppError> {
+/// The role a request acts with. A requested role that is not assigned is an
+/// error, never a silent fallback to another role's permissions.
+fn active_role<'a>(roles: &'a [AssignedRole], requested: Option<&HeaderValue>) -> Result<&'a AssignedRole, AppError> {
+	let default = roles.first().ok_or_else(|| AppError::Forbidden("not a staff member".to_string()))?;
+	let Some(requested) = requested else {
+		return Ok(default);
+	};
+	roles
+		.iter()
+		.find(|role| role.code.as_bytes() == requested.as_bytes())
+		.ok_or_else(|| AppError::Forbidden("the requested staff role is not assigned to this account".to_string()))
+}
+
+async fn assigned_roles(state: &AppState, users_id: i64) -> Result<Vec<AssignedRole>, AppError> {
 	let key = CacheKey::permissions(users_id);
 	if let Some(cached) = state.cache.get(&key).await.ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok()) {
 		return Ok(cached);
 	}
 	let pool = state.pool.as_ref().ok_or(AppError::Unauthorized)?;
-	let permissions: BTreeSet<String> = rbac_repo::permissions_for_user(pool, users_id).await?.into_iter().collect();
-	if let Ok(serialized) = serde_json::to_string(&permissions)
-		&& let Err(error) = state.cache.set_ex(&key, &serialized, PERMISSIONS_CACHE_TTL).await
+	let roles = rbac_repo::roles_for_user(pool, users_id).await?;
+	if let Ok(serialized) = serde_json::to_string(&roles)
+		&& let Err(error) = state.cache.set_ex(&key, &serialized, ROLES_CACHE_TTL).await
 	{
-		warn!(%error, "Could not cache staff permissions.");
+		warn!(%error, "Could not cache staff roles.");
 	}
-	Ok(permissions)
+	Ok(roles)
 }
 
-/// Drop a user's cached permissions (staff roles or status changed).
+/// Drop a user's cached staff roles and permissions (roles or status changed).
 pub async fn evict_permissions(cache: &Cache, users_id: i64) {
 	if let Err(error) = cache.del(&CacheKey::permissions(users_id)).await {
 		warn!(users_id, %error, "Could not evict staff permissions — they expire within the TTL.");
@@ -164,8 +179,26 @@ mod tests {
 	#[test]
 	fn break_glass_has_everything_staff_only_their_set() {
 		assert!(AdminPrincipal::BreakGlass.has("roles:write"));
-		let staff = AdminPrincipal::Staff { users_id: 1, permissions: BTreeSet::from(["users:read".to_string()]) };
+		let roles = vec![role("read_only_auditor", &["users:read"]), role("user_manager", &["users:read", "users:write"])];
+		let staff = AdminPrincipal::Staff { users_id: 1, active: roles[0].clone(), roles };
 		assert!(staff.has("users:read"));
-		assert!(!staff.has("users:write"));
+		assert!(!staff.has("users:write"), "only the active role counts");
+	}
+
+	fn role(code: &str, permissions: &[&str]) -> AssignedRole {
+		AssignedRole {
+			code:        code.to_string(),
+			name:        code.to_string(),
+			permissions: permissions.iter().map(ToString::to_string).collect(),
+		}
+	}
+
+	#[test]
+	fn active_role_is_the_requested_one_or_the_default() {
+		let roles = [role("read_only_auditor", &[]), role("user_manager", &[])];
+		assert_eq!(active_role(&roles, None).unwrap().code, "read_only_auditor");
+		assert_eq!(active_role(&roles, Some(&HeaderValue::from_static("user_manager"))).unwrap().code, "user_manager");
+		assert!(active_role(&roles, Some(&HeaderValue::from_static("super_admin"))).is_err(), "not assigned");
+		assert!(active_role(&[], None).is_err(), "not staff");
 	}
 }

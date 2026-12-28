@@ -4,33 +4,31 @@
 // users ─< user_roles >─ roles ─< role_permissions >─ permissions. Only
 // active rows count at every hop.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
 
-/// Effective permission codes of a user, sorted.
-pub async fn permissions_for_user(pool: &PgPool, users_id: i64) -> Result<Vec<String>, sqlx::Error> {
-	sqlx::query_scalar(
-		"SELECT DISTINCT p.code
-		 FROM user_roles ur
-		 JOIN roles r             ON r.roles_id = ur.roles_id AND r.is_active AND r.status = 'active'
-		 JOIN role_permissions rp ON rp.roles_id = r.roles_id AND rp.is_active AND rp.status = 'active'
-		 JOIN permissions p       ON p.permissions_id = rp.permissions_id AND p.is_active AND p.status = 'active'
-		 WHERE ur.users_id = $1 AND ur.is_active AND ur.status = 'active'
-		 ORDER BY p.code",
-	)
-	.bind(users_id)
-	.fetch_all(pool)
-	.await
+/// A staff role assigned to a user, with the permissions it grants.
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct AssignedRole {
+	pub code:        String,
+	pub name:        String,
+	pub permissions: Vec<String>,
 }
 
-/// Staff role codes of a user, sorted.
-pub async fn roles_for_user(pool: &PgPool, users_id: i64) -> Result<Vec<String>, sqlx::Error> {
-	sqlx::query_scalar(
-		"SELECT r.code
+/// Staff roles of a user, the default one first. Without a stored default,
+/// the first role assigned in catalog order takes its place.
+pub async fn roles_for_user(pool: &PgPool, users_id: i64) -> Result<Vec<AssignedRole>, sqlx::Error> {
+	sqlx::query_as::<_, AssignedRole>(
+		"SELECT r.code, r.name,
+		        COALESCE(ARRAY_AGG(p.code ORDER BY p.code) FILTER (WHERE p.code IS NOT NULL), '{}') AS permissions
 		 FROM user_roles ur
-		 JOIN roles r ON r.roles_id = ur.roles_id
+		 JOIN users u ON u.users_id = ur.users_id
+		 JOIN roles r ON r.roles_id = ur.roles_id AND r.is_active AND r.status = 'active'
+		 LEFT JOIN role_permissions rp ON rp.roles_id = r.roles_id AND rp.is_active AND rp.status = 'active'
+		 LEFT JOIN permissions p       ON p.permissions_id = rp.permissions_id AND p.is_active AND p.status = 'active'
 		 WHERE ur.users_id = $1 AND ur.is_active AND ur.status = 'active'
-		 ORDER BY r.code",
+		 GROUP BY r.roles_id, u.default_roles_id
+		 ORDER BY (r.roles_id = u.default_roles_id) DESC NULLS LAST, r.roles_id",
 	)
 	.bind(users_id)
 	.fetch_all(pool)
@@ -61,13 +59,16 @@ pub async fn list_roles(pool: &PgPool) -> Result<Vec<RoleRow>, sqlx::Error> {
 	.await
 }
 
-/// Replace a user's staff roles with `role_codes`. `Err(unknown)` lists
-/// codes that are not active roles (nothing is changed then).
+/// Replace a user's staff roles with `role_codes`. `default_role` must be one
+/// of them; without it the current default stays while still assigned, else
+/// the first role takes its place. `Err(unknown)` lists codes that are not
+/// active roles (nothing is changed then).
 pub async fn set_user_roles(
-	pool:       &PgPool,
-	users_id:   i64,
-	role_codes: &[String],
-	granted_by: Option<i64>,
+	pool:         &PgPool,
+	users_id:     i64,
+	role_codes:   &[String],
+	default_role: Option<&str>,
+	granted_by:   Option<i64>,
 ) -> Result<Result<(), Vec<String>>, sqlx::Error> {
 	let known: Vec<String> =
 		sqlx::query_scalar("SELECT code FROM roles WHERE code = ANY($1) AND is_active AND status = 'active'")
@@ -96,6 +97,19 @@ pub async fn set_user_roles(
 	.bind(users_id)
 	.bind(role_codes)
 	.bind(granted_by)
+	.execute(&mut *transaction)
+	.await?;
+	// Removing the default's assignment has already cleared it (foreign key).
+	sqlx::query(
+		"UPDATE users u
+		 SET default_roles_id = COALESCE(
+		     (SELECT roles_id FROM roles WHERE code = $2),
+		     u.default_roles_id,
+		     (SELECT MIN(roles_id) FROM user_roles WHERE users_id = $1))
+		 WHERE u.users_id = $1",
+	)
+	.bind(users_id)
+	.bind(default_role)
 	.execute(&mut *transaction)
 	.await?;
 	transaction.commit().await?;

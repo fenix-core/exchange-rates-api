@@ -273,11 +273,13 @@ GET|DELETE /admin/webhooks/{id}, GET /admin/webhooks/{id}/deliveries, POST /admi
 GET /admin/plans, PUT /admin/plans/{code} → Plan quotas (null = unlimited) and trial days
 PUT /admin/users/{id}/limits           → Per-user quota overrides + trial end
 PUT /admin/api-keys/{id}/limits        → Per-key caps
-GET /admin/me, GET /admin/roles         → Caller's permissions; staff roles and their permissions
+GET /admin/me, GET /admin/roles         → Caller's roles, active role and its permissions; staff roles catalog
+                                         (`X-Staff-Role: <code>` acts with another assigned role)
 GET /admin/users[?status=&email=&skip=&limit=], GET /admin/users/{id}
 PUT /admin/users/{id}/status|role      → Suspend/ban (revokes sessions and keys at once) / business role
 GET|PUT /admin/users/{id}/staff-roles  → Staff roles (RBAC: super_admin, provider_manager, user_manager,
                                          billing_manager, read_only_auditor); PUT needs `roles:write`
+                                         and takes an optional `default_role` (the one used after sign-in)
 ```
 
 Full OpenAPI / Swagger UI will be served at `/docs` once `utoipa` is wired (Phase 4+).

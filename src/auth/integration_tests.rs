@@ -459,6 +459,71 @@ async fn staff_roles_grant_exactly_their_permissions(pool: PgPool) {
 	assert_eq!(roles["data"].as_array().unwrap().len(), 5);
 }
 
+fn as_role(mut request: Request<Body>, role: &str) -> Request<Body> {
+	request.headers_mut().insert(crate::admin::access::STAFF_ROLE_HEADER, role.parse().unwrap());
+	request
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn staff_act_with_one_role_at_a_time_starting_with_the_default(pool: PgPool) {
+	let state = auth_state(pool.clone()).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let (carol, token, _) = account(&state, "carol@example.com").await;
+	let staff_roles = format!("/admin/users/{carol}/staff-roles");
+	let assign = |body: JsonValue| send(state.clone(), admin_request("PUT", &staff_roles, ADMIN_TOKEN, Some(body)));
+	let me = || admin_request("GET", "/admin/me", &token, None);
+
+	let (status, _, _) = assign(json!({"roles": ["user_manager"], "default_role": "billing_manager"})).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "the default must be assigned");
+	let (status, _, body) =
+		assign(json!({"roles": ["user_manager", "read_only_auditor"], "default_role": "read_only_auditor"})).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["data"]["roles"], json!(["read_only_auditor", "user_manager"]));
+	assert_eq!(body["data"]["default_role"], "read_only_auditor");
+
+	// Without the header: the default role, and none of the other's permissions.
+	let (_, _, body) = send(state.clone(), me()).await;
+	assert_eq!(body["data"]["active_role"], "read_only_auditor");
+	assert_eq!(body["data"]["roles"].as_array().unwrap().len(), 2);
+	assert!(!body["data"]["permissions"].as_array().unwrap().contains(&json!("users:write")));
+	let (_, dave_token, _) = account(&state, "dave@example.com").await;
+	let (_, _, dave) = send(state.clone(), get("/me", &dave_token)).await;
+	let suspend = || {
+		let uri = format!("/admin/users/{}/status", dave["id"].as_str().unwrap());
+		admin_request("PUT", &uri, &token, Some(json!({"status": "suspended"})))
+	};
+	assert_eq!(send(state.clone(), suspend()).await.0, StatusCode::FORBIDDEN);
+
+	// Switched: the other role's permissions, and no longer the auditor's.
+	assert_eq!(send(state.clone(), as_role(suspend(), "user_manager")).await.0, StatusCode::OK);
+	let plans = || admin_request("GET", "/admin/plans", &token, None);
+	assert_eq!(send(state.clone(), plans()).await.0, StatusCode::OK);
+	assert_eq!(send(state.clone(), as_role(plans(), "user_manager")).await.0, StatusCode::FORBIDDEN);
+	assert_eq!(send(state.clone(), as_role(me(), "super_admin")).await.0, StatusCode::FORBIDDEN, "not assigned");
+
+	// Omitting the default keeps it; removing its role hands it to another.
+	let (_, _, body) = assign(json!({"roles": ["billing_manager", "read_only_auditor"]})).await;
+	assert_eq!(body["data"]["default_role"], "read_only_auditor");
+	let (_, _, body) = assign(json!({"roles": ["billing_manager"]})).await;
+	assert_eq!(body["data"]["default_role"], "billing_manager");
+	let (_, _, body) = send(state.clone(), me()).await;
+	assert_eq!(body["data"]["active_role"], "billing_manager", "cached roles evicted");
+
+	// Rows written by the previous API version carry no default.
+	sqlx::query("UPDATE users SET default_roles_id = NULL").execute(&pool).await.unwrap();
+	let (_, _, body) = send(state.clone(), admin_request("GET", &staff_roles, ADMIN_TOKEN, None)).await;
+	assert_eq!(body["data"]["default_role"], "billing_manager");
+
+	let (_, _, body) = assign(json!({"roles": []})).await;
+	assert_eq!(body["data"]["default_role"], JsonValue::Null);
+	assert_eq!(send(state.clone(), me()).await.0, StatusCode::FORBIDDEN);
+
+	// The mutual references between `users` and `user_roles` do not block deletion.
+	assign(json!({"roles": ["billing_manager"]})).await;
+	let deleted = sqlx::query("DELETE FROM users WHERE email = 'carol@example.com'").execute(&pool).await.unwrap();
+	assert_eq!(deleted.rows_affected(), 1);
+}
+
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
 async fn admin_routes_mount_with_accounts_even_without_the_shared_token(pool: PgPool) {

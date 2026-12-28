@@ -65,7 +65,7 @@ impl CacheKey {
 		Self(format!("auth:key:{prefix}"))
 	}
 
-	/// Effective admin permissions of a user.
+	/// Assigned staff roles of a user, with their permissions.
 	pub fn permissions(users_id: i64) -> Self {
 		Self(format!("auth:perms:{users_id}"))
 	}

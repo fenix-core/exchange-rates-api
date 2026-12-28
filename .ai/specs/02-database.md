@@ -457,6 +457,7 @@ CREATE TABLE users (
     email             CITEXT NOT NULL UNIQUE,
     password_hash     TEXT NOT NULL,                            -- argon2id
     role              user_role NOT NULL DEFAULT 'user',
+    default_roles_id  BIGINT,                                   -- rol de staff al iniciar sesión; FK (users_id, default_roles_id) → user_roles
     locale            TEXT NOT NULL DEFAULT 'es',
     countries_id      BIGINT REFERENCES countries(countries_id) ON DELETE SET NULL,
     email_verified_at TIMESTAMPTZ,
