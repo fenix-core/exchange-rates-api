@@ -50,6 +50,14 @@ impl AdminPrincipal {
 		}
 	}
 
+	/// Whether the request acts with that role (the break-glass token acts with any).
+	pub fn acts_as(&self, role: &str) -> bool {
+		match self {
+			AdminPrincipal::BreakGlass => true,
+			AdminPrincipal::Staff { active, .. } => active.code == role,
+		}
+	}
+
 	/// The staff user's id (`None` for the break-glass token).
 	pub fn users_id(&self) -> Option<i64> {
 		match self {
@@ -60,14 +68,14 @@ impl AdminPrincipal {
 }
 
 /// Permission each admin route requires. `None` = any authenticated staff
-/// member (`/admin/me`); unknown routes require the impossible `"-"`.
+/// member (`/admin/me` and their own default role); unknown routes require the impossible `"-"`.
 pub fn required_permission(method: &Method, route: &str) -> Option<&'static str> {
 	let read = *method == Method::GET;
 	let pick = |read_permission: &'static str, write_permission: &'static str| {
 		Some(if read { read_permission } else { write_permission })
 	};
 	match route {
-		"/admin/me" => None,
+		"/admin/me" | "/admin/me/default-role" => None,
 		"/admin/providers/{code}/import" | "/admin/imports/{id}" => Some("imports:write"),
 		"/admin/notification-policy"
 		| "/admin/providers/{code}/notification-policy"
@@ -83,8 +91,9 @@ pub fn required_permission(method: &Method, route: &str) -> Option<&'static str>
 		| "/admin/users/{id}/role"
 		| "/admin/users/{id}/limits"
 		| "/admin/api-keys/{id}/limits"
-		| "/admin/roles" => pick("users:read", "users:write"),
-		"/admin/users/{id}/staff-roles" => pick("users:read", "roles:write"),
+		| "/admin/roles"
+		| "/admin/permissions" => pick("users:read", "users:write"),
+		"/admin/users/{id}/staff-roles" | "/admin/roles/{code}/permissions" => pick("users:read", "roles:write"),
 		_ => Some("-"),
 	}
 }
@@ -172,7 +181,10 @@ mod tests {
 		assert_eq!(required_permission(&Method::GET, "/admin/webhooks"), Some("providers:read"));
 		assert_eq!(required_permission(&Method::POST, "/admin/webhooks"), Some("providers:write"));
 		assert_eq!(required_permission(&Method::PUT, "/admin/users/{id}/staff-roles"), Some("roles:write"));
+		assert_eq!(required_permission(&Method::PUT, "/admin/roles/{code}/permissions"), Some("roles:write"));
+		assert_eq!(required_permission(&Method::GET, "/admin/permissions"), Some("users:read"));
 		assert_eq!(required_permission(&Method::GET, "/admin/me"), None);
+		assert_eq!(required_permission(&Method::PUT, "/admin/me/default-role"), None);
 		assert_eq!(required_permission(&Method::GET, "/admin/new-thing"), Some("-"), "closed by default");
 	}
 
@@ -183,6 +195,8 @@ mod tests {
 		let staff = AdminPrincipal::Staff { users_id: 1, active: roles[0].clone(), roles };
 		assert!(staff.has("users:read"));
 		assert!(!staff.has("users:write"), "only the active role counts");
+		assert!(staff.acts_as("read_only_auditor"));
+		assert!(!staff.acts_as("user_manager"), "assigned but not active");
 	}
 
 	fn role(code: &str, permissions: &[&str]) -> AssignedRole {
