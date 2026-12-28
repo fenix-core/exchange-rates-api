@@ -124,6 +124,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn the_window_caps_requests_per_ip() {
+		crate::test_support::avoid_minute_rollover().await;
 		let cache = Cache::InMemory(InMemoryCache::new());
 		let ip = Some("203.0.113.7".parse().unwrap());
 		for _ in 0..3 {

@@ -2,13 +2,13 @@
 //
 // Account administration (Fase 4):
 //
-//   GET /admin/me                         → caller's kind and permissions
+//   GET /admin/me                         → caller's kind, roles, active role and its permissions
 //   GET /admin/users?status=&email=&skip=&limit=
 //   GET /admin/users/{id}                 → account + staff roles + limits
 //   PUT /admin/users/{id}/status          ← {"status": "active|suspended|banned|deleted"}
 //   PUT /admin/users/{id}/role            ← {"role": "user|developer|admin"}   (business role)
 //   GET /admin/users/{id}/staff-roles
-//   PUT /admin/users/{id}/staff-roles     ← {"roles": ["provider_manager", …]} (replaces)
+//   PUT /admin/users/{id}/staff-roles     ← {"roles": ["provider_manager", …], "default_role"?: "…"} (replaces)
 //   GET /admin/roles                      → staff roles with their permissions
 //
 // Taking an account out of `active` revokes its sessions and evicts its
@@ -16,7 +16,7 @@
 // Staff cannot change their own status or staff roles (no self-lockout,
 // no self-escalation); the break-glass token can.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use axum::extract::{Path, Query, State};
 use axum::{Extension, Json};
@@ -29,7 +29,8 @@ use super::access::{evict_permissions, AdminPrincipal};
 use crate::app_state::AppState;
 use crate::auth::extract::evict_api_key;
 use crate::error::AppError;
-use crate::repository::{api_keys_repo, rbac_repo, refresh_tokens_repo, users_repo};
+use crate::repository::rbac_repo::{self, AssignedRole};
+use crate::repository::{api_keys_repo, refresh_tokens_repo, users_repo};
 
 const DEFAULT_PAGE: i64 = 50;
 const MAX_PAGE: i64 = 200;
@@ -48,7 +49,8 @@ pub struct RoleChange {
 
 #[derive(Debug, Deserialize)]
 pub struct StaffRoles {
-	roles: Vec<String>,
+	roles:        Vec<String>,
+	default_role: Option<String>,
 }
 
 fn pool(state: &AppState) -> Result<&sqlx::PgPool, AppError> {
@@ -72,8 +74,38 @@ fn ensure_not_self(principal: &AdminPrincipal, users_id: i64, what: &str) -> Res
 pub async fn me(Extension(principal): Extension<AdminPrincipal>) -> Json<JsonValue> {
 	Json(match principal {
 		AdminPrincipal::BreakGlass => json!({ "data": { "kind": "break_glass", "permissions": ["*"] } }),
-		AdminPrincipal::Staff { permissions, .. } => json!({ "data": { "kind": "staff", "permissions": permissions } }),
+		AdminPrincipal::Staff { active, roles, .. } => json!({
+			"data": {
+				"kind": "staff",
+				"permissions": active.permissions,
+				"active_role": active.code,
+				"default_role": default_role(&roles),
+				"roles": roles.iter().map(|role| json!({ "code": role.code, "name": role.name })).collect::<Vec<_>>(),
+			}
+		}),
 	})
+}
+
+/// Repositories return the default role first.
+fn default_role(roles: &[AssignedRole]) -> Option<&str> {
+	roles.first().map(|role| role.code.as_str())
+}
+
+fn role_codes(roles: &[AssignedRole]) -> BTreeSet<&str> {
+	roles.iter().map(|role| role.code.as_str()).collect()
+}
+
+/// `permissions` is everything the user can reach by switching roles.
+fn staff_roles_body(id: Uuid, roles: &[AssignedRole]) -> Json<JsonValue> {
+	let permissions: BTreeSet<&String> = roles.iter().flat_map(|role| &role.permissions).collect();
+	Json(json!({
+		"data": {
+			"id": id,
+			"roles": role_codes(roles),
+			"default_role": default_role(roles),
+			"permissions": permissions,
+		}
+	}))
 }
 
 pub async fn list_users(
@@ -121,7 +153,8 @@ pub async fn get_user(State(state): State<AppState>, Path(id): Path<Uuid>) -> Re
 			"email_verified_at": user.email_verified_at,
 			"last_login_at": user.last_login_at,
 			"created_at": user.created_at,
-			"staff_roles": staff_roles,
+			"staff_roles": role_codes(&staff_roles),
+			"default_role": default_role(&staff_roles),
 			"limits": limits,
 			"api_keys": keys,
 		}
@@ -173,8 +206,7 @@ pub async fn get_staff_roles(State(state): State<AppState>, Path(id): Path<Uuid>
 	let pool = pool(&state)?;
 	let user = user_by_uuid(pool, id).await?;
 	let roles = rbac_repo::roles_for_user(pool, user.users_id).await?;
-	let permissions = rbac_repo::permissions_for_user(pool, user.users_id).await?;
-	Ok(Json(json!({ "data": { "id": id, "roles": roles, "permissions": permissions } })))
+	Ok(staff_roles_body(id, &roles))
 }
 
 pub async fn put_staff_roles(
@@ -189,14 +221,19 @@ pub async fn put_staff_roles(
 	let mut roles: Vec<String> = body.roles.iter().map(|role| role.trim().to_string()).filter(|role| !role.is_empty()).collect();
 	roles.sort();
 	roles.dedup();
+	let default_role = body.default_role.as_deref().map(str::trim).filter(|role| !role.is_empty());
+	if let Some(role) = default_role
+		&& !roles.iter().any(|assigned| assigned == role)
+	{
+		return Err(AppError::bad_request("invalid-default-role", format!("`default_role` `{role}` must be one of `roles`")));
+	}
 
-	if let Err(unknown) = rbac_repo::set_user_roles(pool, user.users_id, &roles, principal.users_id()).await? {
+	if let Err(unknown) = rbac_repo::set_user_roles(pool, user.users_id, &roles, default_role, principal.users_id()).await? {
 		return Err(AppError::bad_request("invalid-roles", format!("unknown roles: {unknown:?}")));
 	}
 	evict_permissions(&state.cache, user.users_id).await;
-	info!(target: "audit", user = %id, roles = ?roles, by = ?principal.users_id(), "staff roles changed");
-	let permissions = rbac_repo::permissions_for_user(pool, user.users_id).await?;
-	Ok(Json(json!({ "data": { "id": id, "roles": roles, "permissions": permissions } })))
+	info!(target: "audit", user = %id, roles = ?roles, default_role, by = ?principal.users_id(), "staff roles changed");
+	Ok(staff_roles_body(id, &rbac_repo::roles_for_user(pool, user.users_id).await?))
 }
 
 pub async fn list_roles(State(state): State<AppState>) -> Result<Json<JsonValue>, AppError> {
