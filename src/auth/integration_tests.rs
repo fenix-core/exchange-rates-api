@@ -503,6 +503,27 @@ async fn staff_act_with_one_role_at_a_time_starting_with_the_default(pool: PgPoo
 	assert_eq!(send(state.clone(), as_role(plans(), "user_manager")).await.0, StatusCode::FORBIDDEN);
 	assert_eq!(send(state.clone(), as_role(me(), "super_admin")).await.0, StatusCode::FORBIDDEN, "not assigned");
 
+	// She picks which of her own roles she starts with; only among those.
+	let own_default = |token: &str, role: &str| {
+		send(state.clone(), admin_request("PUT", "/admin/me/default-role", token, Some(json!({"role": role}))))
+	};
+	assert_eq!(own_default(&token, "super_admin").await.0, StatusCode::BAD_REQUEST, "not assigned");
+	assert_eq!(own_default(ADMIN_TOKEN, "super_admin").await.0, StatusCode::BAD_REQUEST, "no account");
+	assert_eq!(own_default(&dave_token, "user_manager").await.0, StatusCode::FORBIDDEN, "suspended, and not staff");
+	assert_eq!(own_default(&token, "user_manager").await.0, StatusCode::OK);
+	let (_, _, body) = send(state.clone(), me()).await;
+	assert_eq!(body["data"]["active_role"], "user_manager", "next request without the header");
+
+	// The list shows the default and filters by role.
+	let (_, _, listed) = send(state.clone(), admin_request("GET", "/admin/users?role=user_manager", ADMIN_TOKEN, None)).await;
+	assert_eq!(listed["meta"]["total"], 1);
+	assert_eq!(listed["data"][0]["default_role"], "user_manager");
+	let (_, _, listed) = send(state.clone(), admin_request("GET", "/admin/users?role=super_admin", ADMIN_TOKEN, None)).await;
+	assert_eq!(listed["meta"]["total"], 0);
+	let (_, _, listed) = send(state.clone(), admin_request("GET", "/admin/users?email=dave", ADMIN_TOKEN, None)).await;
+	assert_eq!(listed["data"][0]["default_role"], JsonValue::Null);
+	assert_eq!(own_default(&token, "read_only_auditor").await.0, StatusCode::OK);
+
 	// Omitting the default keeps it; removing its role hands it to another.
 	let (_, _, body) = assign(json!({"roles": ["billing_manager", "read_only_auditor"]})).await;
 	assert_eq!(body["data"]["default_role"], "read_only_auditor");
@@ -524,6 +545,50 @@ async fn staff_act_with_one_role_at_a_time_starting_with_the_default(pool: PgPoo
 	assign(json!({"roles": ["billing_manager"]})).await;
 	let deleted = sqlx::query("DELETE FROM users WHERE email = 'carol@example.com'").execute(&pool).await.unwrap();
 	assert_eq!(deleted.rows_affected(), 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn role_permissions_can_be_edited(pool: PgPool) {
+	let state = auth_state(pool).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let (erin, token, _) = account(&state, "erin@example.com").await;
+	let assign = admin_request("PUT", &format!("/admin/users/{erin}/staff-roles"), ADMIN_TOKEN, Some(json!({"roles": ["user_manager"]})));
+	assert_eq!(send(state.clone(), assign).await.0, StatusCode::OK);
+	let edit = |role: &str, bearer: &str, permissions: JsonValue| {
+		let uri = format!("/admin/roles/{role}/permissions");
+		send(state.clone(), admin_request("PUT", &uri, bearer, Some(json!({"permissions": permissions}))))
+	};
+	let plans = || send(state.clone(), admin_request("GET", "/admin/plans", &token, None));
+
+	let (_, _, catalog) = send(state.clone(), admin_request("GET", "/admin/permissions", &token, None)).await;
+	assert_eq!(catalog["data"].as_array().unwrap().len(), 10);
+	assert_eq!(catalog["data"][0]["code"], "providers:read");
+
+	assert_eq!(plans().await.0, StatusCode::FORBIDDEN, "now cached");
+	assert_eq!(edit("user_manager", &token, json!(["roles:write"])).await.0, StatusCode::FORBIDDEN, "no self-escalation");
+	assert_eq!(edit("user_manager", ADMIN_TOKEN, json!([])).await.0, StatusCode::BAD_REQUEST);
+	assert_eq!(edit("user_manager", ADMIN_TOKEN, json!(["users:read", "users:fly"])).await.0, StatusCode::BAD_REQUEST);
+	assert_eq!(edit("nobody", ADMIN_TOKEN, json!(["users:read"])).await.0, StatusCode::NOT_FOUND);
+
+	let (status, _, body) = edit("user_manager", ADMIN_TOKEN, json!(["users:read", "billing:read"])).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(plans().await.0, StatusCode::OK, "granted at once: the holders' cache is evicted");
+	let (_, _, me) = send(state.clone(), admin_request("GET", "/admin/me", &token, None)).await;
+	assert_eq!(me["data"]["permissions"], json!(["billing:read", "users:read"]), "users:write is gone");
+
+	// `super_admin` is edited only by whoever acts with it, and cannot lock itself out.
+	let (status, _, body) = edit("user_manager", ADMIN_TOKEN, json!(["users:read", "roles:write"])).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let safe = json!(["users:read", "roles:write"]);
+	assert_eq!(edit("super_admin", &token, safe.clone()).await.0, StatusCode::FORBIDDEN, "roles:write through another role");
+	let (sam, sam_token, _) = account(&state, "sam@example.com").await;
+	let assign = admin_request("PUT", &format!("/admin/users/{sam}/staff-roles"), ADMIN_TOKEN, Some(json!({"roles": ["super_admin"]})));
+	assert_eq!(send(state.clone(), assign).await.0, StatusCode::OK);
+	assert_eq!(edit("super_admin", &sam_token, json!(["users:read", "users:write"])).await.0, StatusCode::BAD_REQUEST, "no self-lockout");
+	assert_eq!(edit("super_admin", ADMIN_TOKEN, json!(["roles:write"])).await.0, StatusCode::BAD_REQUEST, "nor through the token");
+	assert_eq!(edit("super_admin", &sam_token, safe).await.0, StatusCode::OK);
+	let everything: Vec<_> = catalog["data"].as_array().unwrap().iter().map(|permission| permission["code"].clone()).collect();
+	assert_eq!(edit("super_admin", &sam_token, json!(everything)).await.0, StatusCode::OK, "it can grant itself the rest back");
 }
 
 #[sqlx::test(migrations = "./migrations")]

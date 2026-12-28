@@ -140,6 +140,8 @@ pub struct AdminUserRow {
 	pub status:        String,
 	pub plan:          Option<String>,
 	pub staff_roles:   Vec<String>,
+	/// Role the account starts with (same rule as `rbac_repo::roles_for_user`).
+	pub default_role:  Option<String>,
 	pub trial_ends_at: Option<DateTime<Utc>>,
 	pub last_login_at: Option<DateTime<Utc>>,
 	pub created_at:    DateTime<Utc>,
@@ -149,6 +151,8 @@ pub struct AdminUserRow {
 pub struct UserFilter<'a> {
 	pub status: Option<&'a str>,
 	pub email:  Option<&'a str>,
+	/// Code of a staff role the user must have.
+	pub role:   Option<&'a str>,
 	pub skip:   i64,
 	pub limit:  i64,
 }
@@ -156,22 +160,31 @@ pub struct UserFilter<'a> {
 /// Page of users (newest first) and the total matching `filter`.
 pub async fn list_for_admin(pool: &PgPool, filter: UserFilter<'_>) -> Result<(Vec<AdminUserRow>, i64), sqlx::Error> {
 	const WHERE: &str = "WHERE ($1::TEXT IS NULL OR u.status::TEXT = $1)
-		   AND ($2::TEXT IS NULL OR u.email ILIKE '%' || $2 || '%')";
+		   AND ($2::TEXT IS NULL OR u.email ILIKE '%' || $2 || '%')
+		   AND ($3::TEXT IS NULL OR EXISTS (
+		       SELECT 1 FROM user_roles ur JOIN roles r ON r.roles_id = ur.roles_id
+		       WHERE ur.users_id = u.users_id AND ur.is_active AND ur.status = 'active' AND r.code = $3))";
 	let rows = sqlx::query_as::<_, AdminUserRow>(AssertSqlSafe(format!(
 		"SELECT u.uuid, u.email::TEXT AS email, u.role::TEXT AS role, u.status::TEXT AS status,
 		        p.code AS plan,
 		        COALESCE((SELECT ARRAY_AGG(r.code ORDER BY r.code)
 		                  FROM user_roles ur JOIN roles r ON r.roles_id = ur.roles_id
 		                  WHERE ur.users_id = u.users_id AND ur.is_active), '{{}}') AS staff_roles,
+		        (SELECT r.code
+		         FROM user_roles ur JOIN roles r ON r.roles_id = ur.roles_id AND r.is_active AND r.status = 'active'
+		         WHERE ur.users_id = u.users_id AND ur.is_active AND ur.status = 'active'
+		         ORDER BY (r.roles_id = u.default_roles_id) DESC NULLS LAST, r.roles_id
+		         LIMIT 1) AS default_role,
 		        u.trial_ends_at, u.last_login_at, u.created_at
 		 FROM users u
 		 LEFT JOIN plans p ON p.plans_id = u.plans_id
 		 {WHERE}
 		 ORDER BY u.created_at DESC, u.users_id DESC
-		 OFFSET $3 LIMIT $4"
+		 OFFSET $4 LIMIT $5"
 	)))
 	.bind(filter.status)
 	.bind(filter.email)
+	.bind(filter.role)
 	.bind(filter.skip)
 	.bind(filter.limit)
 	.fetch_all(pool)
@@ -179,6 +192,7 @@ pub async fn list_for_admin(pool: &PgPool, filter: UserFilter<'_>) -> Result<(Ve
 	let total: i64 = sqlx::query_scalar(AssertSqlSafe(format!("SELECT COUNT(*) FROM users u {WHERE}")))
 		.bind(filter.status)
 		.bind(filter.email)
+		.bind(filter.role)
 		.fetch_one(pool)
 		.await?;
 	Ok((rows, total))

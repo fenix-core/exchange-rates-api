@@ -59,6 +59,23 @@ pub async fn list_roles(pool: &PgPool) -> Result<Vec<RoleRow>, sqlx::Error> {
 	.await
 }
 
+/// Change the default among the roles already assigned to the user. `false`
+/// when `role_code` is not one of them.
+pub async fn set_default_role(pool: &PgPool, users_id: i64, role_code: &str) -> Result<bool, sqlx::Error> {
+	let updated = sqlx::query(
+		"UPDATE users u
+		 SET default_roles_id = ur.roles_id
+		 FROM user_roles ur
+		 JOIN roles r ON r.roles_id = ur.roles_id AND r.is_active AND r.status = 'active'
+		 WHERE u.users_id = $1 AND ur.users_id = u.users_id AND ur.is_active AND ur.status = 'active' AND r.code = $2",
+	)
+	.bind(users_id)
+	.bind(role_code)
+	.execute(pool)
+	.await?;
+	Ok(updated.rows_affected() > 0)
+}
+
 /// Replace a user's staff roles with `role_codes`. `default_role` must be one
 /// of them; without it the current default stays while still assigned, else
 /// the first role takes its place. `Err(unknown)` lists codes that are not
@@ -114,4 +131,77 @@ pub async fn set_user_roles(
 	.await?;
 	transaction.commit().await?;
 	Ok(Ok(()))
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct PermissionRow {
+	pub code:        String,
+	pub description: String,
+}
+
+pub async fn list_permissions(pool: &PgPool) -> Result<Vec<PermissionRow>, sqlx::Error> {
+	sqlx::query_as::<_, PermissionRow>(
+		"SELECT code, description FROM permissions WHERE is_active AND status = 'active' ORDER BY permissions_id",
+	)
+	.fetch_all(pool)
+	.await
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RolePermissionsUpdate {
+	/// Saved; carries the users holding the role, whose cached roles are stale.
+	Saved(Vec<i64>),
+	UnknownRole,
+	UnknownPermissions(Vec<String>),
+}
+
+/// Replace the permissions a role grants. Nothing changes unless `Saved`.
+pub async fn set_role_permissions(
+	pool:             &PgPool,
+	role_code:        &str,
+	permission_codes: &[String],
+) -> Result<RolePermissionsUpdate, sqlx::Error> {
+	let known: Vec<String> =
+		sqlx::query_scalar("SELECT code FROM permissions WHERE code = ANY($1) AND is_active AND status = 'active'")
+			.bind(permission_codes)
+			.fetch_all(pool)
+			.await?;
+	let unknown: Vec<String> = permission_codes.iter().filter(|code| !known.contains(code)).cloned().collect();
+	if !unknown.is_empty() {
+		return Ok(RolePermissionsUpdate::UnknownPermissions(unknown));
+	}
+
+	let mut transaction = pool.begin().await?;
+	// The lock makes two simultaneous edits of one role apply one after the other.
+	let role: Option<i64> =
+		sqlx::query_scalar("SELECT roles_id FROM roles WHERE code = $1 AND is_active AND status = 'active' FOR UPDATE")
+			.bind(role_code)
+			.fetch_optional(&mut *transaction)
+			.await?;
+	let Some(roles_id) = role else {
+		return Ok(RolePermissionsUpdate::UnknownRole);
+	};
+	sqlx::query(
+		"DELETE FROM role_permissions rp USING permissions p
+		 WHERE rp.permissions_id = p.permissions_id AND rp.roles_id = $1 AND NOT (p.code = ANY($2))",
+	)
+	.bind(roles_id)
+	.bind(permission_codes)
+	.execute(&mut *transaction)
+	.await?;
+	sqlx::query(
+		"INSERT INTO role_permissions (roles_id, permissions_id)
+		 SELECT $1, permissions_id FROM permissions WHERE code = ANY($2)
+		 ON CONFLICT (roles_id, permissions_id) DO UPDATE SET is_active = true, status = 'active'",
+	)
+	.bind(roles_id)
+	.bind(permission_codes)
+	.execute(&mut *transaction)
+	.await?;
+	let holders = sqlx::query_scalar("SELECT users_id FROM user_roles WHERE roles_id = $1")
+		.bind(roles_id)
+		.fetch_all(&mut *transaction)
+		.await?;
+	transaction.commit().await?;
+	Ok(RolePermissionsUpdate::Saved(holders))
 }

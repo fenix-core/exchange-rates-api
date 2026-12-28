@@ -3,18 +3,22 @@
 // Account administration (Fase 4):
 //
 //   GET /admin/me                         → caller's kind, roles, active role and its permissions
-//   GET /admin/users?status=&email=&skip=&limit=
+//   PUT /admin/me/default-role            ← {"role": "…"}  (one of the caller's own roles)
+//   GET /admin/users?status=&email=&role=&skip=&limit=
 //   GET /admin/users/{id}                 → account + staff roles + limits
 //   PUT /admin/users/{id}/status          ← {"status": "active|suspended|banned|deleted"}
 //   PUT /admin/users/{id}/role            ← {"role": "user|developer|admin"}   (business role)
 //   GET /admin/users/{id}/staff-roles
 //   PUT /admin/users/{id}/staff-roles     ← {"roles": ["provider_manager", …], "default_role"?: "…"} (replaces)
 //   GET /admin/roles                      → staff roles with their permissions
+//   GET /admin/permissions                → every permission a role can grant
+//   PUT /admin/roles/{code}/permissions   ← {"permissions": ["users:read", …]} (replaces)
 //
 // Taking an account out of `active` revokes its sessions and evicts its
 // API keys and permissions from the cache, so it loses access at once.
 // Staff cannot change their own status or staff roles (no self-lockout,
-// no self-escalation); the break-glass token can.
+// no self-escalation); the break-glass token can. Choosing which of their
+// own roles they start with is neither, so any staff member may.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -29,12 +33,17 @@ use super::access::{evict_permissions, AdminPrincipal};
 use crate::app_state::AppState;
 use crate::auth::extract::evict_api_key;
 use crate::error::AppError;
-use crate::repository::rbac_repo::{self, AssignedRole};
+use crate::repository::rbac_repo::{self, AssignedRole, RolePermissionsUpdate};
 use crate::repository::{api_keys_repo, refresh_tokens_repo, users_repo};
 
 const DEFAULT_PAGE: i64 = 50;
 const MAX_PAGE: i64 = 200;
 const STATUSES: &[&str] = &["active", "suspended", "banned", "deleted"];
+/// Only edited by someone acting with it, and never without
+/// [`SUPER_ADMIN_PERMISSIONS`]: with those it can grant itself the rest back,
+/// so no edit leaves the system without someone able to manage roles.
+const SUPER_ADMIN: &str = "super_admin";
+const SUPER_ADMIN_PERMISSIONS: &[&str] = &["users:read", "roles:write"];
 const BUSINESS_ROLES: &[&str] = &["user", "developer", "admin"];
 
 #[derive(Debug, Deserialize)]
@@ -51,6 +60,11 @@ pub struct RoleChange {
 pub struct StaffRoles {
 	roles:        Vec<String>,
 	default_role: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RolePermissions {
+	permissions: Vec<String>,
 }
 
 fn pool(state: &AppState) -> Result<&sqlx::PgPool, AppError> {
@@ -84,6 +98,23 @@ pub async fn me(Extension(principal): Extension<AdminPrincipal>) -> Json<JsonVal
 			}
 		}),
 	})
+}
+
+pub async fn put_my_default_role(
+	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
+	Json(body): Json<RoleChange>,
+) -> Result<Json<JsonValue>, AppError> {
+	let role = body.role.trim();
+	let users_id = principal
+		.users_id()
+		.ok_or_else(|| AppError::bad_request("no-account", "the shared admin token has no default role"))?;
+	if !rbac_repo::set_default_role(pool(&state)?, users_id, role).await? {
+		return Err(AppError::bad_request("invalid-default-role", format!("`{role}` is not one of your roles")));
+	}
+	evict_permissions(&state.cache, users_id).await;
+	info!(target: "audit", users_id, role, "own default staff role changed");
+	Ok(Json(json!({ "data": { "default_role": role } })))
 }
 
 /// Repositories return the default role first.
@@ -131,9 +162,10 @@ pub async fn list_users(
 		return Err(AppError::bad_request("invalid-query", format!("invalid `status` `{status}`")));
 	}
 	let email = params.get("email").map(|value| value.trim()).filter(|value| !value.is_empty());
+	let role = params.get("role").map(|value| value.trim()).filter(|value| !value.is_empty());
 
 	let (users, total) =
-		users_repo::list_for_admin(pool(&state)?, users_repo::UserFilter { status, email, skip, limit }).await?;
+		users_repo::list_for_admin(pool(&state)?, users_repo::UserFilter { status, email, role, skip, limit }).await?;
 	Ok(Json(json!({ "data": users, "meta": { "total": total, "skip": skip, "limit": limit } })))
 }
 
@@ -238,4 +270,44 @@ pub async fn put_staff_roles(
 
 pub async fn list_roles(State(state): State<AppState>) -> Result<Json<JsonValue>, AppError> {
 	Ok(Json(json!({ "data": rbac_repo::list_roles(pool(&state)?).await? })))
+}
+
+pub async fn list_permissions(State(state): State<AppState>) -> Result<Json<JsonValue>, AppError> {
+	Ok(Json(json!({ "data": rbac_repo::list_permissions(pool(&state)?).await? })))
+}
+
+pub async fn put_role_permissions(
+	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
+	Path(code): Path<String>,
+	Json(body): Json<RolePermissions>,
+) -> Result<Json<JsonValue>, AppError> {
+	if code == SUPER_ADMIN && !principal.acts_as(SUPER_ADMIN) {
+		return Err(AppError::Forbidden(format!("only `{SUPER_ADMIN}` can change its own permissions")));
+	}
+	let permissions: BTreeSet<String> =
+		body.permissions.iter().map(|code| code.trim().to_string()).filter(|code| !code.is_empty()).collect();
+	if permissions.is_empty() {
+		return Err(AppError::bad_request("invalid-permissions", "a role needs at least one permission"));
+	}
+	if code == SUPER_ADMIN && !SUPER_ADMIN_PERMISSIONS.iter().all(|required| permissions.contains(*required)) {
+		return Err(AppError::bad_request(
+			"invalid-permissions",
+			format!("`{SUPER_ADMIN}` must keep {SUPER_ADMIN_PERMISSIONS:?}"),
+		));
+	}
+	let permissions: Vec<String> = permissions.into_iter().collect();
+	match rbac_repo::set_role_permissions(pool(&state)?, &code, &permissions).await? {
+		RolePermissionsUpdate::UnknownRole => Err(AppError::NotFound(format!("role `{code}` not found"))),
+		RolePermissionsUpdate::UnknownPermissions(unknown) => {
+			Err(AppError::bad_request("invalid-permissions", format!("unknown permissions: {unknown:?}")))
+		}
+		RolePermissionsUpdate::Saved(holders) => {
+			for users_id in holders {
+				evict_permissions(&state.cache, users_id).await;
+			}
+			info!(target: "audit", role = %code, permissions = ?permissions, by = ?principal.users_id(), "role permissions changed");
+			Ok(Json(json!({ "data": { "code": code, "permissions": permissions } })))
+		}
+	}
 }
