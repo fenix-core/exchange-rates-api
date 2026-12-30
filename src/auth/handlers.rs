@@ -17,7 +17,8 @@
 //
 // Every response is `Cache-Control: no-store`. Login failures are a single
 // generic 401 with equal cost for unknown emails (no account enumeration
-// through timing); a known account that is suspended/banned gets 403.
+// through timing); a known account that is suspended/banned gets 403. Too many
+// failures on one email answer 429, whether or not it has an account.
 
 use axum::extract::{Path, State};
 use axum::http::header::{CACHE_CONTROL, PRAGMA};
@@ -25,7 +26,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -45,7 +46,8 @@ const MAX_KEY_EXPIRY_DAYS: i64 = 3650;
 const SUPPORTED_LOCALES: &[&str] = &["es", "en", "pt"];
 
 /// `/auth/*` and `/me/*`. Mounted only when auth is configured. The
-/// credential endpoints are rate limited per IP (brute force).
+/// credential endpoints are rate limited per IP (brute force), and login per
+/// account too.
 pub fn router(state: AppState) -> Router<AppState> {
 	let credentials = Router::new()
 		.route("/auth/register", post(register))
@@ -199,12 +201,22 @@ pub(crate) async fn create_account(pool: &PgPool, request: RegisterRequest) -> R
 		.ok_or_else(|| AppError::Conflict("email already registered".to_string()))
 }
 
-async fn login(State(state): State<AppState>, Json(request): Json<LoginRequest>) -> Result<Json<TokenPair>, AppError> {
+async fn login(
+	State(state): State<AppState>,
+	Extension(rate_limit::ClientIp(ip)): Extension<rate_limit::ClientIp>,
+	Json(request): Json<LoginRequest>,
+) -> Result<Json<TokenPair>, AppError> {
 	let (config, pool) = auth_dependencies(&state)?;
 	// Malformed emails cannot match an account, but still pay the hash cost.
-	let user = match normalize_email(&request.email) {
-		Ok(email) => users_repo::find_by_email(pool, &email).await?,
-		Err(_) => None,
+	let (user, attempt) = match normalize_email(&request.email) {
+		Ok(email) => {
+			let user = users_repo::find_by_email(pool, &email).await?;
+			let account = login_account(user.as_ref(), &email);
+			let limit = state.rate_limits.login_per_account;
+			let attempt = rate_limit::count_login(&state.cache, &account, ip, limit, Utc::now().timestamp()).await?;
+			(user, attempt)
+		}
+		Err(_) => (None, None),
 	};
 	let verified = password::verify_async(request.password, user.as_ref().map(|user| user.password_hash.clone())).await?;
 	let user = match user {
@@ -218,9 +230,22 @@ async fn login(State(state): State<AppState>, Json(request): Json<LoginRequest>)
 		return Err(AppError::Forbidden(format!("account is {}", user.status)));
 	}
 
+	if let Some(attempt) = attempt {
+		attempt.succeeded(&state.cache).await;
+	}
 	users_repo::touch_last_login(pool, user.users_id).await?;
 	info!(target: "auth", user = %user.uuid, method = "password", "auth ok");
 	issue_tokens(config, pool, &user, Uuid::new_v4()).await.map(Json)
+}
+
+/// Identifies an account in the login counters. By id when it exists, so every
+/// spelling the case-insensitive email column accepts shares one counter;
+/// otherwise by a hash, which keeps the email out of the cache.
+fn login_account(user: Option<&users_repo::UserRow>, email: &str) -> String {
+	match user {
+		Some(user) => format!("u{}", user.users_id),
+		None => format!("e{}", tokens::sha256_hex(&email.to_lowercase())),
+	}
 }
 
 async fn refresh(State(state): State<AppState>, Json(request): Json<RefreshRequest>) -> Result<Json<TokenPair>, AppError> {

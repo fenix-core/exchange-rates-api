@@ -93,6 +93,7 @@ Cargadas desde `.env` y validadas una vez al arrancar ([ADR 0015](.ai/decisions/
 | `API_KEYS_MAX_PER_USER` | `10` | API keys activas que puede tener un usuario. |
 | `RATE_LIMIT_ANON_PER_MIN` | `0` | Requests anónimos a `/v1/*` por IP de cliente por minuto (`0` = apagado). Los que llevan `X-Api-Key` usan las cuotas del plan. |
 | `RATE_LIMIT_AUTH_PER_MIN` | `20` | Requests a `/auth/register\|login\|refresh\|logout` por IP de cliente por minuto (`0` = apagado). |
+| `RATE_LIMIT_LOGIN_PER_ACCOUNT` | `20` | Intentos fallidos de `/auth/login` por cuenta cada 15 minutos, desde cualquier IP (`0` = apagado). Al superarlo, 429 aunque la contraseña sea correcta. Una IP desde la que la cuenta entró en los últimos 30 días lleva su propio contador, para que un ataque no bloquee al dueño. |
 | `TRUSTED_PROXY_HOPS` | `0` | Reverse proxies delante de la API; la IP del cliente se lee de `X-Forwarded-For` a esa cantidad de saltos desde la derecha (NPM = 1, NPM + Traefik = 2). `0` = IP del socket. |
 | `IMPORT_SPOOL_DIR` | *temp del sistema*`/exchange-rates-imports` | Directorio donde se guardan los uploads de importación mientras corre el job en segundo plano. |
 

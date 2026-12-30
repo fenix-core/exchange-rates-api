@@ -30,7 +30,7 @@ use crate::shutdown::Shutdown;
 //     auth lands (Fase 4). `None` = admin routes not mounted.
 //   * `auth` — JWT / API key settings (Fase 4). `None` = `/auth/*` and
 //     `/me/*` not mounted.
-//   * `rate_limits` — per-IP limits (anonymous `/v1`, `/auth/*`).
+//   * `rate_limits` — per-IP limits (anonymous `/v1`, `/auth/*`) and per-account sign-ins.
 //   * `usage` — in-memory per-key usage deltas, flushed to `usage_counters`.
 //   * `events` — this replica's SSE fan-out (`GET /v1/events`). `None` =
 //     stream not mounted.

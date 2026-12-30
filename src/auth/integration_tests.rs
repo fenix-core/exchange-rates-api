@@ -347,7 +347,12 @@ async fn keys_are_checked_against_route_scope_and_their_own_caps(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
 async fn per_ip_limits_for_anonymous_and_credential_routes(pool: PgPool) {
-	let limits = super::rate_limit::RateLimitConfig { anonymous_per_minute: 2, auth_per_minute: 1, trusted_proxy_hops: 1 };
+	let limits = super::rate_limit::RateLimitConfig {
+		anonymous_per_minute: 2,
+		auth_per_minute: 1,
+		trusted_proxy_hops: 1,
+		..Default::default()
+	};
 	let state = auth_state(pool).with_rate_limits(limits);
 	let anonymous = |ip: &str| Request::builder().uri("/v1").header("x-forwarded-for", ip).body(Body::empty()).unwrap();
 
@@ -372,6 +377,38 @@ async fn per_ip_limits_for_anonymous_and_credential_routes(pool: PgPool) {
 	avoid_minute_rollover().await;
 	assert_eq!(send(state.clone(), login("198.51.100.1")).await.0, StatusCode::UNAUTHORIZED);
 	assert_eq!(send(state, login("198.51.100.1")).await.0, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn login_is_limited_per_account_across_ips(pool: PgPool) {
+	let limits = super::rate_limit::RateLimitConfig { login_per_account: 2, trusted_proxy_hops: 1, ..Default::default() };
+	let state = auth_state(pool).with_rate_limits(limits);
+	register(&state, "ana@example.com").await;
+	let login = |email: &str, password: &str, ip: &str| {
+		let mut request = post("/auth/login", json!({"email": email, "password": password}), None);
+		request.headers_mut().insert("x-forwarded-for", ip.parse().unwrap());
+		send(state.clone(), request)
+	};
+
+	// Login windows start on a minute boundary, so this covers them too.
+	avoid_minute_rollover().await;
+	assert_eq!(login("ana@example.com", PASSWORD, "198.51.100.1").await.0, StatusCode::OK, "makes the IP known");
+
+	// Another IP each time, and another spelling of the same address.
+	assert_eq!(login("ana@example.com", "wrong password", "203.0.113.1").await.0, StatusCode::UNAUTHORIZED);
+	assert_eq!(login("ANA@example.com", "wrong password", "203.0.113.2").await.0, StatusCode::UNAUTHORIZED);
+	let (status, headers, blocked) = login("ana@example.com", PASSWORD, "203.0.113.3").await;
+	assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "even with the right password: {blocked}");
+	assert!(headers.contains_key("retry-after"));
+	assert_eq!(login("ana@example.com", PASSWORD, "198.51.100.1").await.0, StatusCode::OK, "the owner's usual IP");
+
+	// An email without an account behaves the same: nothing to enumerate.
+	assert_eq!(login("ghost@example.com", PASSWORD, "203.0.113.1").await.0, StatusCode::UNAUTHORIZED);
+	assert_eq!(login("Ghost@example.com", PASSWORD, "203.0.113.2").await.0, StatusCode::UNAUTHORIZED);
+	let (status, _, ghost) = login("ghost@example.com", PASSWORD, "203.0.113.3").await;
+	assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+	assert_eq!(ghost, blocked);
 }
 
 #[sqlx::test(migrations = "./migrations")]
