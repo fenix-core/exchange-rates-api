@@ -58,7 +58,8 @@ pub async fn serve(
 	(format!("http://{address}"), recorded)
 }
 
-/// One canned route for [`serve_routes`].
+/// One canned route for [`serve_routes`]. `path` may include a query, and then
+/// only answers that one.
 #[derive(Clone)]
 pub struct Route {
 	pub path:   &'static str,
@@ -75,7 +76,8 @@ struct Routes {
 async fn respond_route(State(routes): State<Routes>, request: Request) -> Response {
 	let path = request.uri().path().to_string();
 	routes.requested.lock().unwrap().push(path.clone());
-	match routes.routes.iter().find(|route| route.path == path) {
+	let full = request.uri().path_and_query().map_or(path.as_str(), |value| value.as_str());
+	match routes.routes.iter().find(|route| route.path == path || route.path == full) {
 		Some(route) => (route.status, route.body.clone()).into_response(),
 		None => StatusCode::NOT_FOUND.into_response(),
 	}

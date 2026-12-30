@@ -30,7 +30,7 @@ use tracing::{error, info, warn};
 
 use crate::importer::native_parser::{load_table, parse_sheets, NativeSpec, ParseContext};
 use crate::providers::{
-	http, CurrencyCode, ProviderDescriptor, RateFetcher, FetchContext, ProviderError, ProviderKind,
+	http, CurrencyCode, HistoryArchive, HistoryFile, ProviderDescriptor, RateFetcher, FetchContext, ProviderError, ProviderKind,
 	ProviderMetadata, RawRate, ScheduleHint, TradeSide, ValidityWindow,
 };
 
@@ -40,6 +40,10 @@ const COUNTRY_CODE: &str = "VE";
 const BASE_URL: &str = "https://www.bcv.org.ve/";
 /// Directory of the quarterly reference-rate workbooks.
 const HISTORY_BASE_URL: &str = "https://www.bcv.org.ve/sites/default/files/EstadisticasGeneral/";
+/// Page listing the workbooks, relative to the homepage. Paginated.
+const HISTORY_LIST_PATH: &str = "estadisticas/tipo-cambio-de-referencia-smc";
+/// Stops the listing if the site ever repeats pages forever (3 pages in 2026).
+const MAX_LIST_PAGES: usize = 20;
 /// Rates take effect at 08:00 Caracas on their value date.
 const VALID_FROM_TIME: NaiveTime = match NaiveTime::from_hms_opt(8, 0, 0) {
 	Some(time) => time,
@@ -165,6 +169,33 @@ fn quarter_file_name(date: NaiveDate) -> String {
 	format!("2_1_2{quarter}{:02}_smc.xls", date.year() % 100)
 }
 
+/// Listed workbook for a file name, or `None` when it is not one. The BCV
+/// re-uploads some with a suffix (`2_1_2c23_smc_60.xls`).
+fn history_file(name: &str) -> Option<HistoryFile> {
+	let (quarter_code, suffix) = name.strip_prefix("2_1_2")?.strip_suffix(".xls")?.split_once("_smc")?;
+	let [letter @ b'a'..=b'd', tens @ b'0'..=b'9', units @ b'0'..=b'9'] = quarter_code.as_bytes() else { return None };
+	if !suffix.is_empty() {
+		let digits = suffix.strip_prefix('_')?;
+		if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+			return None;
+		}
+	}
+	Some(HistoryFile {
+		name:    name.to_string(),
+		year:    2000 + i32::from(tens - b'0') * 10 + i32::from(units - b'0'),
+		quarter: letter - b'a' + 1,
+	})
+}
+
+/// Workbooks linked from one listing page.
+fn parse_history_list(body: &str) -> Vec<HistoryFile> {
+	let selector = Selector::parse("a[href]").expect("valid selector");
+	Html::parse_document(body)
+		.select(&selector)
+		.filter_map(|link| history_file(link.value().attr("href")?.rsplit('/').next()?))
+		.collect()
+}
+
 /// A day in the quarter before `date`'s.
 fn previous_quarter_day(date: NaiveDate) -> NaiveDate {
 	let first_month = (date.month() - 1) / 3 * 3 + 1;
@@ -174,14 +205,14 @@ fn previous_quarter_day(date: NaiveDate) -> NaiveDate {
 }
 
 /// Declarative spec of the quarterly workbook — identical to the seeded
-/// native bulk format `ve_bcv` / `v1`
-/// (`migrations/20261002010000_seed_bcv_bulk_format_v1.sql`; a test keeps
+/// native bulk format `ve_bcv` / `v2`
+/// (`migrations/20270102000000_seed_bcv_bulk_format_v2.sql`; a test keeps
 /// them in sync).
 fn history_spec() -> JsonValue {
 	json!({
 		"format_label": "BCV — Tipo de Cambio de Referencia SMC (XLS trimestral, una hoja por día)",
 		"format_url": "https://www.bcv.org.ve/estadisticas/tipo-cambio-de-referencia-smc",
-		"notes": "published_at = Fecha Valor (D5) a las 00:00 America/Caracas. Tasa = Venta (ASK) Bs./M.E.",
+		"notes": "published_at = Fecha Valor (D5) a las 00:00 America/Caracas. Tasa = Venta (ASK) Bs./M.E., en la unidad vigente desde 2021-10-01.",
 		"container": "spreadsheet",
 		"sheets": "all",
 		"header_row": 9,
@@ -189,6 +220,7 @@ fn history_spec() -> JsonValue {
 		"timezone": "America/Caracas",
 		"published_at_cell": {"cell": "D5", "format": "Fecha Valor: %d/%m/%Y"},
 		"stop_when": {"position": 2, "prefix": "NOTA"},
+		"redenominations": [{"before": "2021-10-01", "divide_by": "1000000"}],
 		"columns": [
 			{"position": 2, "source_name": "",             "type": "currency_code", "maps_to": "currency", "required": true, "on_unknown": "skip"},
 			{"position": 3, "source_name": "Moneda/País",  "type": "string"},
@@ -205,7 +237,7 @@ fn parse_history(bytes: &[u8], now: DateTime<Utc>) -> Result<Vec<RawRate>, Provi
 	let spec = NativeSpec::from_jsonb(&history_spec()).map_err(ProviderError::SchemaChanged)?;
 	let sheets = load_table(&spec, bytes).map_err(ProviderError::Parse)?;
 	let known: HashSet<String> = CURRENCY_IDS.iter().map(|(_, iso)| iso.to_string()).collect();
-	let output = parse_sheets(&spec, &sheets, &ParseContext { known_currencies: &known, version_label: "v1", now });
+	let output = parse_sheets(&spec, &sheets, &ParseContext { known_currencies: &known, version_label: "v2", now });
 	if !output.errors.is_empty() {
 		warn!(errors = output.errors.len(), "BCV: some workbook rows could not be parsed.");
 	}
@@ -307,6 +339,50 @@ impl ProviderDescriptor for BcvProvider {
 
 	fn supports_invalid_certs(&self) -> bool {
 		true
+	}
+
+	fn history_archive(&self) -> Option<&dyn HistoryArchive> {
+		Some(self)
+	}
+}
+
+#[async_trait]
+impl HistoryArchive for BcvProvider {
+	/// The names cannot be guessed: for some quarters the regular one is an
+	/// incomplete file and the full one has a suffix.
+	async fn list_files(&self, ctx: &FetchContext) -> Result<Vec<HistoryFile>, ProviderError> {
+		let mut files: Vec<HistoryFile> = Vec::new();
+		for page in 0..MAX_LIST_PAGES {
+			let url = format!("{}{HISTORY_LIST_PATH}?page={page}", self.home_url);
+			let body = self.download(&url, ctx).await?.text().await?;
+			let known = files.len();
+			for file in parse_history_list(&body) {
+				if !files.contains(&file) {
+					files.push(file);
+				}
+			}
+			if files.len() == known {
+				break;
+			}
+		}
+		if files.is_empty() {
+			return Err(ProviderError::SchemaChanged("no workbooks in the history listing".to_string()));
+		}
+		files.sort_by_key(|file| std::cmp::Reverse((file.year, file.quarter)));
+		Ok(files)
+	}
+
+	async fn download_file(&self, name: &str, max_bytes: usize, ctx: &FetchContext) -> Result<Vec<u8>, ProviderError> {
+		let file = history_file(name).ok_or(ProviderError::NotFound)?;
+		let mut response = self.download(&format!("{}{}", self.history_base_url, file.name), ctx).await?;
+		let mut bytes = Vec::new();
+		while let Some(chunk) = response.chunk().await? {
+			if bytes.len() + chunk.len() > max_bytes {
+				return Err(ProviderError::Parse(format!("workbook larger than {max_bytes} bytes")));
+			}
+			bytes.extend_from_slice(&chunk);
+		}
+		Ok(bytes)
 	}
 }
 
@@ -556,11 +632,55 @@ mod tests {
 
 	#[test]
 	fn history_spec_matches_the_seeded_native_format() {
-		let migration = std::fs::read_to_string("migrations/20261002010000_seed_bcv_bulk_format_v1.sql").unwrap();
+		let migration = std::fs::read_to_string("migrations/20270102000000_seed_bcv_bulk_format_v2.sql").unwrap();
 		let start = migration.find("'{").unwrap() + 1;
 		let end = migration.find("}'::jsonb").unwrap() + 1;
 		let seeded: JsonValue = serde_json::from_str(&migration[start..end]).unwrap();
 		assert_eq!(seeded, history_spec());
+	}
+
+	#[test]
+	fn only_workbook_names_are_accepted() {
+		let file = |name: &str| history_file(name).map(|file| (file.year, file.quarter));
+		assert_eq!(file("2_1_2d26_smc.xls"), Some((2026, 4)));
+		assert_eq!(file("2_1_2a21_smc_58.xls"), Some((2021, 1)));
+		for name in [
+			"", "2_1_2e26_smc.xls", "2_1_2d26_smc.xlsx", "2_1_2d26_smc_.xls", "2_1_2d26_smc_5a.xls", "2_1_2d26_smc/../x.xls",
+			"../2_1_2d26_smc.xls", "2_1_2d26_smc.xls?x=.xls", "https://evil.example/2_1_2d26_smc.xls", "2_1_2ñ6_smc.xls",
+		] {
+			assert_eq!(file(name), None, "{name}");
+		}
+	}
+
+	#[tokio::test]
+	async fn lists_every_page_and_downloads_by_name() {
+		use axum::http::StatusCode;
+		let page = |path, names: &[&str]| mock_http::Route {
+			path,
+			status: StatusCode::OK,
+			body: names
+				.iter()
+				.map(|name| format!(r#"<a href="https://www.bcv.org.ve/sites/default/files/EstadisticasGeneral/{name}">x</a>"#))
+				.collect::<String>()
+				.into_bytes(),
+		};
+		let (provider, requested) = provider_with(vec![
+			page("/estadisticas/tipo-cambio-de-referencia-smc?page=0", &["2_1_2d23_smc.xls", "2_1_2c23_smc_60.xls", "otro.pdf"]),
+			page("/estadisticas/tipo-cambio-de-referencia-smc?page=1", &["2_1_2b23_smc.xls"]),
+			page("/estadisticas/tipo-cambio-de-referencia-smc?page=2", &[]),
+			mock_http::Route { path: "/files/2_1_2c23_smc_60.xls", status: StatusCode::OK, body: vec![7; 10] },
+		])
+		.await;
+		let ctx = context("2026-10-04T16:00:00Z", false);
+
+		let names: Vec<String> = provider.list_files(&ctx).await.unwrap().into_iter().map(|file| file.name).collect();
+		assert_eq!(names, ["2_1_2d23_smc.xls", "2_1_2c23_smc_60.xls", "2_1_2b23_smc.xls"]);
+
+		assert_eq!(provider.download_file("2_1_2c23_smc_60.xls", 10, &ctx).await.unwrap(), vec![7; 10]);
+		assert!(matches!(provider.download_file("2_1_2c23_smc_60.xls", 9, &ctx).await, Err(ProviderError::Parse(_))));
+		let calls = requested.lock().unwrap().len();
+		assert!(matches!(provider.download_file("../secret.xls", 10, &ctx).await, Err(ProviderError::NotFound)));
+		assert_eq!(requested.lock().unwrap().len(), calls, "invalid names never reach the source");
 	}
 
 	#[test]

@@ -128,3 +128,39 @@ pub async fn find_by_id(pool: &PgPool, bulk_imports_id: i64) -> Result<Option<Bu
 	.fetch_optional(pool)
 	.await
 }
+
+/// Row of the admin list: no `error_log`, which can hold 1000 entries.
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct BulkImportSummary {
+	#[serde(rename = "id")]
+	pub bulk_imports_id: i64,
+	pub provider:        String,
+	pub provider_name:   String,
+	pub filename:        String,
+	pub format:          String,
+	pub dry_run:         bool,
+	#[serde(rename = "status")]
+	pub progress:        String,
+	pub rows_total:      Option<i32>,
+	pub rows_ok:         i32,
+	pub rows_err:        i32,
+	pub created_at:      DateTime<Utc>,
+	pub ended_at:        Option<DateTime<Utc>>,
+}
+
+/// Latest imports, newest first.
+pub async fn list_recent(pool: &PgPool, limit: i64) -> Result<Vec<BulkImportSummary>, sqlx::Error> {
+	sqlx::query_as::<_, BulkImportSummary>(
+		"SELECT i.bulk_imports_id, p.code AS provider, p.name AS provider_name, i.filename,
+		        i.format::TEXT AS format, i.dry_run, i.progress::TEXT AS progress,
+		        i.rows_total, i.rows_ok, i.rows_err, i.created_at, i.ended_at
+		 FROM bulk_imports i
+		 JOIN providers p USING (providers_id)
+		 WHERE i.is_active
+		 ORDER BY i.bulk_imports_id DESC
+		 LIMIT $1",
+	)
+	.bind(limit)
+	.fetch_all(pool)
+	.await
+}

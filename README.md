@@ -275,7 +275,11 @@ GET  /me/usage                        → Plan, trial, today/month usage vs limi
                                          X-RateLimit-Limit/Remaining/Reset headers). Without a key: per-IP limit.
 
 POST /admin/providers/{code}/import    → Bulk import (multipart; requires ADMIN_API_TOKEN)
+GET  /admin/imports                    → Latest imports
 GET  /admin/imports/{id}               → Import job status
+GET  /admin/import-formats             → Providers with a native file format
+GET  /admin/providers/{code}/history-files         → Files published by the source (BCV)
+POST /admin/providers/{code}/history-files/import  → Download one of them and import it
 GET|PUT /admin/notification-policy     → Global channel policy (channels + events)
 GET|PUT|DELETE /admin/providers/{code}/notification-policy → Per-provider override (DELETE = inherit) + effective policy
 GET|PUT /admin/providers/{code}/affects-average → Whether the provider counts toward the country average

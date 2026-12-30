@@ -5,6 +5,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
+use serde::Serialize;
 use thiserror::Error;
 
 pub mod ar;
@@ -402,6 +403,11 @@ pub trait ProviderDescriptor: Send + Sync {
 		false
 	}
 
+	/// The source's own archive of historical files, when it publishes one.
+	fn history_archive(&self) -> Option<&dyn HistoryArchive> {
+		None
+	}
+
 	/// Extra public route segments that resolve to this provider
 	/// (`/v1/ve/average` → Dólar Promedio, same as `/v1/ve/promedio`).
 	fn route_aliases(&self) -> Vec<String> {
@@ -414,6 +420,28 @@ pub trait ProviderDescriptor: Send + Sync {
 	fn average_currency(&self, currency: &str) -> String {
 		currency.to_string()
 	}
+}
+
+/// One historical file listed by a source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HistoryFile {
+	pub name:    String,
+	pub year:    i32,
+	pub quarter: u8,
+}
+
+/// Official historical files a source publishes, in the provider's native bulk
+/// format. Read on request by the bulk importer, never by the scheduler.
+#[allow(clippy::double_must_use)]
+#[async_trait]
+pub trait HistoryArchive: Send + Sync {
+	/// Files the source lists now, newest first.
+	async fn list_files(&self, ctx: &FetchContext) -> Result<Vec<HistoryFile>, ProviderError>;
+
+	/// Content of one listed file, at most `max_bytes`. `name` comes from the
+	/// client: anything that is not a file name of this archive must be
+	/// [`ProviderError::NotFound`], without calling the source.
+	async fn download_file(&self, name: &str, max_bytes: usize, ctx: &FetchContext) -> Result<Vec<u8>, ProviderError>;
 }
 
 /// Fetches fresh rates from the source.

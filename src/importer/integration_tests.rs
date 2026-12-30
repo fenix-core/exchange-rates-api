@@ -183,6 +183,17 @@ async fn dry_run_validates_without_writing(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
+async fn a_skipped_sheet_is_never_reported_as_completed(pool: PgPool) {
+	let mut unreadable = job(&pool, BCV_XLS, ImportFormat::Native, true).await;
+	let cell = unreadable.native.as_mut().unwrap().spec.published_at_cell.as_mut().unwrap();
+	cell.cell = "A1".to_string();
+	let summary = run_import(&pool, unreadable).await;
+	assert_eq!((summary.rows_err, summary.errors.len()), (0, 2), "sheet errors, no row errors");
+	assert_eq!(summary.progress, "failed");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
 async fn generic_file_without_required_headers_fails(pool: PgPool) {
 	let path = std::env::temp_dir().join(format!("bad-{}.csv", uuid::Uuid::new_v4()));
 	std::fs::write(&path, "fecha,moneda,tasa\n2026-09-28,USD,1\n").unwrap();
@@ -201,6 +212,8 @@ async fn prepare_native_resolves_versions(pool: PgPool) {
 	let (native, estimate) = prepare_native(&pool, providers_id, Some("v1"), BCV_XLS.as_ref()).await.unwrap();
 	assert_eq!(native.version_label, "v1");
 	assert!(estimate > 10);
+	let (current, _) = prepare_native(&pool, providers_id, None, BCV_XLS.as_ref()).await.unwrap();
+	assert_eq!(current.version_label, "v2", "v1 is deprecated");
 
 	assert!(matches!(
 		prepare_native(&pool, providers_id, Some("v9"), BCV_XLS.as_ref()).await,
@@ -322,7 +335,7 @@ async fn admin_native_import_runs_in_background(pool: PgPool) {
 	let (status, _, response) = send(state.clone(), import_request(BCV, Some(ADMIN_TOKEN), body)).await;
 	assert_eq!(status, StatusCode::ACCEPTED, "{response}");
 	assert_eq!(response["data"]["format"], "native");
-	assert_eq!(response["data"]["format_version"], "v1");
+	assert_eq!(response["data"]["format_version"], "v2");
 	let import_id = response["data"]["import_id"].as_i64().unwrap();
 	assert_eq!(response["meta"]["poll_url"], format!("/admin/imports/{import_id}"));
 
@@ -348,6 +361,98 @@ async fn admin_generic_import_infers_format_from_extension(pool: PgPool) {
 	let finished = wait_for_import(&state, response["data"]["import_id"].as_i64().unwrap()).await;
 	assert_eq!(finished["data"]["status"], "partial");
 	assert_eq!(finished["data"]["dry_run"], true);
+}
+
+/// Admin state whose BCV provider reads a mock site listing one workbook.
+async fn archive_state(pool: PgPool) -> AppState {
+	use crate::providers::mock_http::{serve_routes, Route};
+	let ok = |path, body: Vec<u8>| Route { path, status: StatusCode::OK, body };
+	let (url, _) = serve_routes(vec![
+		ok("/estadisticas/tipo-cambio-de-referencia-smc", br#"<a href="/files/2_1_2d26_smc.xls">x</a>"#.to_vec()),
+		ok("/files/2_1_2d26_smc.xls", bcv_xls()),
+		ok("/files/2_1_2c26_smc.xls", b"not a workbook".to_vec()),
+	])
+	.await;
+	let bcv = crate::providers::ve::bcv::BcvProvider::with_endpoints(format!("{url}/"), format!("{url}/files/"));
+	// Wrapped as in production: the wrapper must expose the archive too.
+	let registry = crate::providers::ProviderRegistry::from_providers(vec![Arc::new(bcv)]).with_resilience(Default::default());
+	let cache = crate::cache::Cache::InMemory(crate::cache::InMemoryCache::new());
+	AppState::new(Some(pool), cache, registry).with_admin_token(Some(Arc::from(ADMIN_TOKEN)))
+}
+
+fn history_import_request(provider: &str, body: JsonValue) -> Request<Body> {
+	Request::builder()
+		.method("POST")
+		.uri(format!("/admin/providers/{provider}/history-files/import"))
+		.header("content-type", "application/json")
+		.header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+		.body(Body::from(body.to_string()))
+		.unwrap()
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn admin_imports_a_file_from_the_source_archive(pool: PgPool) {
+	use crate::cache::CacheKey;
+	let state = archive_state(pool.clone()).await;
+	let get = |uri: &str| send(state.clone(), get_request(uri, Some(ADMIN_TOKEN)));
+
+	let (_, _, formats) = get("/admin/import-formats").await;
+	let formats = formats["data"].as_array().unwrap();
+	let bcv = formats.iter().find(|format| format["provider"] == BCV).unwrap();
+	assert_eq!((&bcv["format_version"], &bcv["has_history_files"]), (&json!("v2"), &json!(true)));
+	assert!(formats.iter().any(|format| format["provider"] == "ar_bcra" && format["has_history_files"] == false));
+
+	let (status, _, files) = get("/admin/providers/ve_bcv/history-files").await;
+	assert_eq!(status, StatusCode::OK, "{files}");
+	assert_eq!(files["data"], json!([{"name": "2_1_2d26_smc.xls", "year": 2026, "quarter": 4}]));
+
+	let cached = CacheKey::all_rates(BCV);
+	for key in &cached {
+		state.cache.set_ex(key, "stale", Duration::from_secs(60)).await.unwrap();
+	}
+	for (dry_run, stored) in [(true, 0_i64), (false, 10)] {
+		let request = history_import_request(BCV, json!({"file": "2_1_2d26_smc.xls", "dry_run": dry_run}));
+		let (status, _, response) = send(state.clone(), request).await;
+		assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+		let finished = wait_for_import(&state, response["data"]["import_id"].as_i64().unwrap()).await;
+		assert_eq!(finished["data"]["status"], "completed", "{finished}");
+		let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rates").fetch_one(&pool).await.unwrap();
+		assert_eq!(count, stored, "dry_run = {dry_run}");
+		if dry_run {
+			assert!(state.cache.get(cached.first().unwrap()).await.unwrap().is_some(), "nothing changed");
+		}
+	}
+	// The cache is dropped right after the job is marked as finished.
+	for _ in 0..100 {
+		if state.cache.get(cached.first().unwrap()).await.unwrap().is_none() {
+			break;
+		}
+		tokio::time::sleep(Duration::from_millis(20)).await;
+	}
+	assert!(state.cache.get(cached.first().unwrap()).await.unwrap().is_none(), "stale rates dropped");
+
+	let (_, _, list) = get("/admin/imports").await;
+	let list = list["data"].as_array().unwrap();
+	assert_eq!(list.len(), 2);
+	assert_eq!((&list[0]["dry_run"], &list[0]["provider"], &list[0]["status"]), (&json!(false), &json!(BCV), &json!("completed")));
+	assert!(list[0].get("error_log").is_none());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn admin_archive_import_rejects_bad_requests(pool: PgPool) {
+	let state = archive_state(pool).await;
+	for (provider, file, status, slug) in [
+		(BCV, "../secret.xls", StatusCode::NOT_FOUND, "not-found"),
+		("ar_bcra", "2_1_2d26_smc.xls", StatusCode::NOT_FOUND, "not-found"),
+		(BCV, "2_1_2a26_smc.xls", StatusCode::BAD_GATEWAY, "upstream-error"),
+		(BCV, "2_1_2c26_smc.xls", StatusCode::BAD_REQUEST, "native-format-unreadable"),
+	] {
+		let (actual, _, response) = send(state.clone(), history_import_request(provider, json!({"file": file}))).await;
+		assert_eq!(actual, status, "{file}: {response}");
+		assert_eq!(problem_type(&response), slug, "{file}");
+	}
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -384,26 +489,27 @@ async fn admin_dispatcher_rejects_bad_uploads(pool: PgPool) {
 	.await;
 	expect(status, &response, "native-format-version-not-found", StatusCode::BAD_REQUEST);
 
-	// v2 expects a different header text → the BCV file no longer matches.
+	// v3 expects a different header text → the BCV file no longer matches.
 	let providers_id = bcv_id(&pool).await;
-	let v1_spec: JsonValue = sqlx::query_scalar("SELECT spec FROM bulk_format_versions WHERE version_label = 'v1'")
+	let v1_spec: JsonValue = sqlx::query_scalar("SELECT spec FROM bulk_format_versions WHERE version_label = 'v1' AND providers_id = $1")
+		.bind(providers_id)
 		.fetch_one(&pool)
 		.await
 		.unwrap();
-	let mut v2_spec = v1_spec.clone();
-	v2_spec["columns"][1]["source_name"] = json!("Moneda");
+	let mut v3_spec = v1_spec.clone();
+	v3_spec["columns"][1]["source_name"] = json!("Moneda");
 	sqlx::query(
 		"INSERT INTO bulk_format_versions (providers_id, version_label, introduced_date, spec)
-		 VALUES ($1, 'v2', DATE '2027-01-01', $2)",
+		 VALUES ($1, 'v3', DATE '2027-01-01', $2)",
 	)
 	.bind(providers_id)
-	.bind(&v2_spec)
+	.bind(&v3_spec)
 	.execute(&pool)
 	.await
 	.unwrap();
 	let (status, _, response) = send(
 		state.clone(),
-		import_request(BCV, Some(ADMIN_TOKEN), multipart(&[("format", "native"), ("format_version", "v2")], Some(("x.xls", bcv_xls())))),
+		import_request(BCV, Some(ADMIN_TOKEN), multipart(&[("format", "native"), ("format_version", "v3")], Some(("x.xls", bcv_xls())))),
 	)
 	.await;
 	expect(status, &response, "native-format-header-mismatch", StatusCode::BAD_REQUEST);

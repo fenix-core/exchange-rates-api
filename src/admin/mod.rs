@@ -57,6 +57,10 @@ pub fn router(state: AppState) -> Router<AppState> {
 		.route("/admin/roles/{code}/permissions", put(roles::put_role_permissions))
 		.route("/admin/permissions", get(roles::list_permissions))
 		.route("/admin/providers/{code}/import", post(imports::start_import_handler))
+		.route("/admin/providers/{code}/history-files", get(imports::list_history_files))
+		.route("/admin/providers/{code}/history-files/import", post(imports::import_history_file))
+		.route("/admin/import-formats", get(imports::list_import_formats))
+		.route("/admin/imports", get(imports::list_imports))
 		.route("/admin/imports/{id}", get(imports::get_import_handler))
 		.route(
 			"/admin/notification-policy",

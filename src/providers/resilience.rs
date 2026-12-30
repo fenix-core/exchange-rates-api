@@ -26,7 +26,7 @@ use chrono::{DateTime, Utc};
 use tracing::{info, warn};
 
 use super::{
-	CurrencyCode, ExchangeProvider, ProviderDescriptor, RateFetcher, FetchContext, ProviderError, ProviderMetadata, RawRate, ScheduleHint,
+	CurrencyCode, ExchangeProvider, HistoryArchive, ProviderDescriptor, RateFetcher, FetchContext, ProviderError, ProviderMetadata, RawRate, ScheduleHint,
 	TradeSide, ValidityWindow,
 };
 use crate::config::Reader;
@@ -237,6 +237,11 @@ impl ProviderDescriptor for ResilientProvider {
 
 	fn supports_invalid_certs(&self) -> bool {
 		self.inner.supports_invalid_certs()
+	}
+
+	/// Not behind the breaker: a broken archive says nothing about live rates.
+	fn history_archive(&self) -> Option<&dyn HistoryArchive> {
+		self.inner.history_archive()
 	}
 
 	fn route_aliases(&self) -> Vec<String> {

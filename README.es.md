@@ -274,7 +274,11 @@ GET  /me/usage                        → Plan, prueba, uso de hoy/del mes frent
                                          headers X-RateLimit-Limit/Remaining/Reset). Sin clave: límite por IP.
 
 POST /admin/providers/{code}/import    → Importación masiva (multipart; requiere ADMIN_API_TOKEN)
+GET  /admin/imports                    → Últimas importaciones
 GET  /admin/imports/{id}               → Estado del job de importación
+GET  /admin/import-formats             → Proveedores con formato de archivo nativo
+GET  /admin/providers/{code}/history-files         → Archivos que publica la fuente (BCV)
+POST /admin/providers/{code}/history-files/import  → Descargar uno e importarlo
 GET|PUT /admin/notification-policy     → Política global de canales (channels + events)
 GET|PUT|DELETE /admin/providers/{code}/notification-policy → Override por proveedor (DELETE = heredar) + política efectiva
 GET|PUT /admin/providers/{code}/affects-average → Si el proveedor cuenta para el promedio del país

@@ -38,6 +38,39 @@ pub async fn find_current(pool: &PgPool, providers_id: i64) -> Result<Option<Bul
 	.await
 }
 
+/// Provider that can import its source's own files.
+#[derive(Debug, Clone, FromRow)]
+pub struct ImportableProvider {
+	pub code:          String,
+	pub name:          String,
+	pub version_label: String,
+	pub format_label:  Option<String>,
+	pub format_url:    Option<String>,
+}
+
+/// Active providers with a current native format, by name.
+pub async fn list_importable(pool: &PgPool) -> Result<Vec<ImportableProvider>, sqlx::Error> {
+	sqlx::query_as::<_, ImportableProvider>(
+		"SELECT p.code, p.name, v.version_label,
+		        v.spec->>'format_label' AS format_label, v.spec->>'format_url' AS format_url
+		 FROM providers p
+		 CROSS JOIN LATERAL (
+		     SELECT version_label, spec
+		     FROM bulk_format_versions
+		     WHERE providers_id = p.providers_id
+		       AND deprecated_date IS NULL
+		       AND is_active
+		       AND status = 'active'
+		     ORDER BY introduced_date DESC
+		     LIMIT 1
+		 ) v
+		 WHERE p.is_active AND p.status = 'active'
+		 ORDER BY p.name",
+	)
+	.fetch_all(pool)
+	.await
+}
+
 /// Explicit version (`v1`, `v2`, …), deprecated or not — legacy files are
 /// imported with the version they were published under.
 pub async fn find_by_label(

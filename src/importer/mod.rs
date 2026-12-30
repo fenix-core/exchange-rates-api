@@ -204,11 +204,14 @@ impl ImportSummary {
 	}
 
 	/// Terminal state per the `import_progress` enum contract: `completed`
-	/// = no row failed, `failed` = nothing usable, `partial` otherwise.
+	/// = nothing failed, `failed` = nothing usable, `partial` otherwise. A
+	/// skipped sheet has no failed rows, only its error: without looking at
+	/// both, a day would be lost with the job marked as completed.
 	fn finalise(&mut self, fatal: bool) {
-		self.progress = if fatal || (self.rows_ok == 0 && self.rows_err > 0) {
+		let has_errors = self.rows_err > 0 || !self.errors.is_empty();
+		self.progress = if fatal || (self.rows_ok == 0 && has_errors) {
 			"failed"
-		} else if self.rows_err > 0 {
+		} else if has_errors {
 			"partial"
 		} else {
 			"completed"
