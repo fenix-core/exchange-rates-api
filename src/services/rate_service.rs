@@ -20,8 +20,9 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
+use serde::Serialize;
 use serde_json::Value as JsonValue;
 use sqlx::PgPool;
 use tracing::{debug, warn};
@@ -33,7 +34,7 @@ use crate::providers::calendar::{CalendarPolicy, SourceDate};
 use crate::providers::holidays::HolidayCalendar;
 use crate::providers::validity::ValidityRule;
 use crate::providers::{RawRate, TradeSide, ValidityWindow};
-use crate::repository::rates_repo::{self, RateRow};
+use crate::repository::rates_repo::{self, RateRow, UpsertOutcome};
 use crate::repository::{currencies_repo, events_repo, holidays_repo, providers_repo};
 
 /// Lower bound for any cache TTL — spec 05-cache. Prevents a rate that is
@@ -342,6 +343,31 @@ pub enum WriteMode {
 	/// Overwrite when the `source_hash` differs. Bulk imports: lets an admin
 	/// correct history by re-importing a fixed file.
 	Upsert,
+	/// Write nothing; report what `Upsert` would do. A rate repeated in the
+	/// file is compared with the stored one each time.
+	Preview,
+}
+
+/// A stored rate replaced by another value.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReplacedRate {
+	pub currency:   String,
+	pub trade_side: TradeSide,
+	/// Local date the rate takes effect, the one official files show.
+	pub value_date: NaiveDate,
+	pub old_rate:   Decimal,
+	pub new_rate:   Decimal,
+}
+
+/// What [`persist_rates`] did, or would do in [`WriteMode::Preview`].
+#[derive(Debug, Clone, Default)]
+pub struct PersistOutcome {
+	/// Rows inserted or updated; 0 in a preview.
+	pub written:   u32,
+	pub new:       u32,
+	/// Includes the rows where only metadata differs.
+	pub unchanged: u32,
+	pub changes:   Vec<ReplacedRate>,
 }
 
 /// Persist every `RawRate` returned by a provider. Idempotent via
@@ -352,7 +378,7 @@ pub async fn persist_raw_rates(
 	providers_id: i64,
 	rates:        &[RawRate],
 ) -> Result<u32, sqlx::Error> {
-	persist_rates(pool, providers_id, rates, WriteMode::InsertOnly).await
+	persist_rates(pool, providers_id, rates, WriteMode::InsertOnly).await.map(|outcome| outcome.written)
 }
 
 /// Persist `rates` for a provider.
@@ -361,20 +387,17 @@ pub async fn persist_raw_rates(
 /// `validity_rule` (falling back to `immediate` when the rule is missing or
 /// malformed). Currencies not seeded in the catalog are skipped with a
 /// warning so one bad row never blocks the batch.
-///
-/// Returns the number of rows that were inserted (or, in
-/// [`WriteMode::Upsert`], updated).
 pub async fn persist_rates(
 	pool:         &PgPool,
 	providers_id: i64,
 	rates:        &[RawRate],
 	mode:         WriteMode,
-) -> Result<u32, sqlx::Error> {
+) -> Result<PersistOutcome, sqlx::Error> {
 	let Some(base_currencies_id) =
 		providers_repo::find_base_currencies_id_by_id(pool, providers_id).await?
 	else {
 		warn!(providers_id, "Provider row not found — skipping persist.");
-		return Ok(0);
+		return Ok(PersistOutcome::default());
 	};
 
 	let validity = load_validity(pool, providers_id).await;
@@ -386,7 +409,7 @@ pub async fn persist_rates(
 	let mut ordered: Vec<&RawRate> = rates.iter().collect();
 	ordered.sort_by_key(|rate| std::cmp::Reverse(rate.published_at));
 
-	let mut inserted: u32 = 0;
+	let mut outcome = PersistOutcome::default();
 	for raw in ordered {
 		let currencies_id = match currency_ids.get(&raw.currency) {
 			Some(cached) => *cached,
@@ -427,17 +450,29 @@ pub async fn persist_rates(
 			insert = insert.with_raw(raw.raw.clone());
 		}
 
-		let written = match mode {
-			WriteMode::InsertOnly => insert_with_events(pool, insert).await,
+		let stored = match mode {
+			WriteMode::InsertOnly => insert_with_events(pool, insert)
+				.await
+				.map(|inserted| if inserted.is_some() { UpsertOutcome::New } else { UpsertOutcome::Unchanged }),
 			WriteMode::Upsert => rates_repo::upsert_rate(pool, insert).await,
+			WriteMode::Preview => rates_repo::preview_upsert(pool, &insert).await,
 		};
-		match written {
-			Ok(Some(_)) => inserted += 1,
-			Ok(None) => debug!(
-				providers_id,
-				currency = raw.currency,
-				"Rate already persisted (idempotent skip)."
-			),
+		if mode != WriteMode::Preview && matches!(&stored, Ok(result) if *result != UpsertOutcome::Unchanged) {
+			outcome.written += 1;
+		}
+		match stored {
+			Ok(UpsertOutcome::New) => outcome.new += 1,
+			Ok(UpsertOutcome::Changed { old_rate, new_rate }) => outcome.changes.push(ReplacedRate {
+				currency:   raw.currency.clone(),
+				trade_side: raw.trade_side,
+				value_date: validity.calendar.local_date(window.valid_from),
+				old_rate:   old_rate.normalize(),
+				new_rate:   new_rate.normalize(),
+			}),
+			Ok(UpsertOutcome::Refreshed | UpsertOutcome::Unchanged) => {
+				outcome.unchanged += 1;
+				debug!(providers_id, currency = raw.currency, "Rate already persisted with the same value.");
+			}
 			Err(error) => warn!(
 				providers_id,
 				currency = raw.currency,
@@ -447,7 +482,7 @@ pub async fn persist_rates(
 		}
 	}
 
-	Ok(inserted)
+	Ok(outcome)
 }
 
 // =====================================================================

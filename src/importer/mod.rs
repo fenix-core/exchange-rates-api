@@ -34,8 +34,9 @@ use tokio_stream::StreamExt;
 use tracing::{info, warn};
 
 use crate::providers::{TradeSide, rate_source_hash, RawRate};
+use crate::repository::bulk_imports_repo::ImportResult;
 use crate::repository::{bulk_format_versions_repo, bulk_imports_repo, currencies_repo};
-use crate::services::rate_service::{self, WriteMode};
+use crate::services::rate_service::{self, ReplacedRate, WriteMode};
 
 use native_parser::{HeaderMismatch, NativeSpec, ParseContext};
 
@@ -46,6 +47,9 @@ const BATCH_SIZE: usize = 500;
 /// Errors kept in `bulk_imports.error_log`. Beyond this the log is
 /// truncated (the counters stay exact).
 const MAX_LOGGED_ERRORS: usize = 1000;
+
+/// Replaced values kept in `bulk_imports.change_log`, same rule.
+const MAX_LOGGED_CHANGES: usize = 1000;
 
 /// How far in the future a publication date may be. Central banks publish
 /// a rate for the next business day (BCV on Friday publishes Monday's
@@ -173,6 +177,12 @@ pub struct ImportSummary {
 	/// Rows inserted or corrected in `rates` (0 on dry runs; identical
 	/// re-imports also count 0).
 	pub rates_written:   u32,
+	/// Effect on `rates`, or the expected one on dry runs. `rates_changed`
+	/// are overwritten with another value; `changes` has both values.
+	pub rates_new:       u32,
+	pub rates_changed:   u32,
+	pub rates_unchanged: u32,
+	pub changes:         Vec<ReplacedRate>,
 	pub errors:          Vec<RowError>,
 	pub errors_truncated: bool,
 }
@@ -188,6 +198,10 @@ impl ImportSummary {
 			rows_err:        0,
 			rows_skipped:    0,
 			rates_written:   0,
+			rates_new:       0,
+			rates_changed:   0,
+			rates_unchanged: 0,
+			changes:         Vec::new(),
 			errors:          Vec::new(),
 			errors_truncated: false,
 		}
@@ -216,6 +230,15 @@ impl ImportSummary {
 		} else {
 			"completed"
 		};
+	}
+
+	fn change_log(&self) -> Option<JsonValue> {
+		(!self.changes.is_empty()).then(|| {
+			json!({
+				"changes": self.changes,
+				"truncated": to_u32(self.changes.len()) < self.rates_changed,
+			})
+		})
 	}
 
 	fn error_log(&self) -> Option<JsonValue> {
@@ -394,11 +417,17 @@ async fn close(pool: &PgPool, job: &ImportJob, mut summary: ImportSummary, fatal
 	let result = bulk_imports_repo::finish(
 		pool,
 		job.bulk_imports_id,
-		summary.progress,
-		to_i32(summary.rows_total),
-		to_i32(summary.rows_ok),
-		to_i32(summary.rows_err),
-		summary.error_log(),
+		ImportResult {
+			progress:        summary.progress,
+			rows_total:      to_i32(summary.rows_total),
+			rows_ok:         to_i32(summary.rows_ok),
+			rows_err:        to_i32(summary.rows_err),
+			rates_new:       to_i32(summary.rates_new as usize),
+			rates_changed:   to_i32(summary.rates_changed as usize),
+			rates_unchanged: to_i32(summary.rates_unchanged as usize),
+			error_log:       summary.error_log(),
+			change_log:      summary.change_log(),
+		},
 	)
 	.await;
 	if let Err(error) = result {
@@ -411,6 +440,7 @@ async fn close(pool: &PgPool, job: &ImportJob, mut summary: ImportSummary, fatal
 		rows_ok = summary.rows_ok,
 		rows_err = summary.rows_err,
 		rates_written = summary.rates_written,
+		rates_changed = summary.rates_changed,
 		dry_run = summary.dry_run,
 		"Bulk import finished."
 	);
@@ -421,12 +451,24 @@ fn to_i32(value: usize) -> i32 {
 	i32::try_from(value).unwrap_or(i32::MAX)
 }
 
-/// Persist one batch (unless dry run) and publish progress.
+fn to_u32(value: usize) -> u32 {
+	u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// Persist one batch (or, on dry runs, compare it with what is stored) and
+/// publish progress.
 async fn flush(pool: &PgPool, job: &ImportJob, batch: &mut Vec<RawRate>, summary: &mut ImportSummary) -> Result<(), String> {
-	if !batch.is_empty() && !job.dry_run {
-		summary.rates_written += rate_service::persist_rates(pool, job.providers_id, batch, WriteMode::Upsert)
+	if !batch.is_empty() {
+		let mode = if job.dry_run { WriteMode::Preview } else { WriteMode::Upsert };
+		let mut outcome = rate_service::persist_rates(pool, job.providers_id, batch, mode)
 			.await
 			.map_err(|error| format!("database error persisting rates: {error}"))?;
+		summary.rates_written += outcome.written;
+		summary.rates_new += outcome.new;
+		summary.rates_changed += to_u32(outcome.changes.len());
+		summary.rates_unchanged += outcome.unchanged;
+		outcome.changes.truncate(MAX_LOGGED_CHANGES - summary.changes.len());
+		summary.changes.append(&mut outcome.changes);
 	}
 	batch.clear();
 	if let Err(error) =

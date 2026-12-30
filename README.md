@@ -276,7 +276,7 @@ GET  /me/usage                        → Plan, trial, today/month usage vs limi
 
 POST /admin/providers/{code}/import    → Bulk import (multipart; requires ADMIN_API_TOKEN)
 GET  /admin/imports                    → Latest imports
-GET  /admin/imports/{id}               → Import job status
+GET  /admin/imports/{id}               → Import job status, and the rates it changed (or would change, on dry runs)
 GET  /admin/import-formats             → Providers with a native file format
 GET  /admin/providers/{code}/history-files         → Files published by the source (BCV)
 POST /admin/providers/{code}/history-files/import  → Download one of them and import it

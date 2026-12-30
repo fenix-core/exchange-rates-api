@@ -44,7 +44,12 @@ pub struct BulkImportRow {
 	pub rows_total:              Option<i32>,
 	pub rows_ok:                 i32,
 	pub rows_err:                i32,
+	/// `None` until the job ends, and on jobs older than these columns.
+	pub rates_new:               Option<i32>,
+	pub rates_changed:           Option<i32>,
+	pub rates_unchanged:         Option<i32>,
 	pub error_log:               Option<JsonValue>,
+	pub change_log:              Option<JsonValue>,
 	pub started_at:              Option<DateTime<Utc>>,
 	pub ended_at:                Option<DateTime<Utc>>,
 	pub created_at:              DateTime<Utc>,
@@ -89,28 +94,41 @@ pub async fn update_progress(pool: &PgPool, bulk_imports_id: i64, rows_ok: i32, 
 		.map(|_| ())
 }
 
-/// Close the job. `progress` is one of `completed`, `partial`, `failed`.
-pub async fn finish(
-	pool:            &PgPool,
-	bulk_imports_id: i64,
-	progress:        &str,
-	rows_total:      i32,
-	rows_ok:         i32,
-	rows_err:        i32,
-	error_log:       Option<JsonValue>,
-) -> Result<(), sqlx::Error> {
+/// Final state of a job.
+#[derive(Debug, Clone)]
+pub struct ImportResult<'a> {
+	/// `completed`, `partial` or `failed`.
+	pub progress:        &'a str,
+	pub rows_total:      i32,
+	pub rows_ok:         i32,
+	pub rows_err:        i32,
+	pub rates_new:       i32,
+	pub rates_changed:   i32,
+	pub rates_unchanged: i32,
+	pub error_log:       Option<JsonValue>,
+	pub change_log:      Option<JsonValue>,
+}
+
+/// Close the job.
+pub async fn finish(pool: &PgPool, bulk_imports_id: i64, result: ImportResult<'_>) -> Result<(), sqlx::Error> {
 	sqlx::query(
 		"UPDATE bulk_imports
 		 SET progress = $2::import_progress, rows_total = $3, rows_ok = $4, rows_err = $5,
-		     error_log = $6, started_at = COALESCE(started_at, now()), ended_at = now()
+		     rates_new = $6, rates_changed = $7, rates_unchanged = $8,
+		     error_log = $9, change_log = $10,
+		     started_at = COALESCE(started_at, now()), ended_at = now()
 		 WHERE bulk_imports_id = $1",
 	)
 	.bind(bulk_imports_id)
-	.bind(progress)
-	.bind(rows_total)
-	.bind(rows_ok)
-	.bind(rows_err)
-	.bind(error_log)
+	.bind(result.progress)
+	.bind(result.rows_total)
+	.bind(result.rows_ok)
+	.bind(result.rows_err)
+	.bind(result.rates_new)
+	.bind(result.rates_changed)
+	.bind(result.rates_unchanged)
+	.bind(result.error_log)
+	.bind(result.change_log)
 	.execute(pool)
 	.await
 	.map(|_| ())
@@ -120,7 +138,8 @@ pub async fn find_by_id(pool: &PgPool, bulk_imports_id: i64) -> Result<Option<Bu
 	sqlx::query_as::<_, BulkImportRow>(
 		"SELECT bulk_imports_id, uuid, providers_id, filename, format::TEXT AS format,
 		        bulk_format_versions_id, dry_run, progress::TEXT AS progress,
-		        rows_total, rows_ok, rows_err, error_log, started_at, ended_at, created_at
+		        rows_total, rows_ok, rows_err, rates_new, rates_changed, rates_unchanged,
+		        error_log, change_log, started_at, ended_at, created_at
 		 FROM bulk_imports
 		 WHERE bulk_imports_id = $1 AND is_active",
 	)
@@ -129,7 +148,7 @@ pub async fn find_by_id(pool: &PgPool, bulk_imports_id: i64) -> Result<Option<Bu
 	.await
 }
 
-/// Row of the admin list: no `error_log`, which can hold 1000 entries.
+/// Row of the admin list: no logs, which can hold 1000 entries each.
 #[derive(Debug, Clone, FromRow, Serialize)]
 pub struct BulkImportSummary {
 	#[serde(rename = "id")]
@@ -144,6 +163,9 @@ pub struct BulkImportSummary {
 	pub rows_total:      Option<i32>,
 	pub rows_ok:         i32,
 	pub rows_err:        i32,
+	pub rates_new:       Option<i32>,
+	pub rates_changed:   Option<i32>,
+	pub rates_unchanged: Option<i32>,
 	pub created_at:      DateTime<Utc>,
 	pub ended_at:        Option<DateTime<Utc>>,
 }
@@ -153,7 +175,8 @@ pub async fn list_recent(pool: &PgPool, limit: i64) -> Result<Vec<BulkImportSumm
 	sqlx::query_as::<_, BulkImportSummary>(
 		"SELECT i.bulk_imports_id, p.code AS provider, p.name AS provider_name, i.filename,
 		        i.format::TEXT AS format, i.dry_run, i.progress::TEXT AS progress,
-		        i.rows_total, i.rows_ok, i.rows_err, i.created_at, i.ended_at
+		        i.rows_total, i.rows_ok, i.rows_err,
+		        i.rates_new, i.rates_changed, i.rates_unchanged, i.created_at, i.ended_at
 		 FROM bulk_imports i
 		 JOIN providers p USING (providers_id)
 		 WHERE i.is_active
