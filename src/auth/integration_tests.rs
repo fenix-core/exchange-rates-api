@@ -814,11 +814,11 @@ async fn only_super_admins_give_or_take_away_that_role(pool: PgPool) {
 	};
 	assert_eq!(assign(ADMIN_TOKEN, &sam, json!(["super_admin"])).await.0, StatusCode::OK);
 	assert_eq!(assign(ADMIN_TOKEN, &mia, json!(["user_manager"])).await.0, StatusCode::OK);
-	let grant = json!({"permissions": ["users:read", "roles:read", "roles:assign"]});
+	let grant = json!({"permissions": ["users:read", "roles:read", "roles:assign", "billing:read", "billing:write"]});
 	let edit = admin_request("PUT", "/admin/roles/user_manager/permissions", ADMIN_TOKEN, Some(grant));
 	assert_eq!(send(state.clone(), edit).await.0, StatusCode::OK);
 
-	// With `roles:assign`, every role but that one.
+	// With `roles:assign`, roles within one's own permissions but never that one.
 	assert_eq!(assign(&mia_token, &leo, json!(["billing_manager"])).await.0, StatusCode::OK);
 	assert_eq!(assign(&mia_token, &leo, json!(["billing_manager", "super_admin"])).await.0, StatusCode::FORBIDDEN);
 	assert_eq!(assign(&mia_token, &sam, json!([])).await.0, StatusCode::FORBIDDEN);
@@ -826,6 +826,36 @@ async fn only_super_admins_give_or_take_away_that_role(pool: PgPool) {
 
 	assert_eq!(assign(&sam_token, &leo, json!(["super_admin"])).await.0, StatusCode::OK);
 	assert_eq!(assign(&sam_token, &leo, json!([])).await.0, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn nobody_gives_roles_wider_than_their_own(pool: PgPool) {
+	let state = auth_state(pool).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let (mia, token, _) = account(&state, "mia@example.com").await;
+	let (leo, _, _) = account(&state, "leo@example.com").await;
+	let assign = |bearer: &str, user: &str, roles: JsonValue| {
+		let uri = format!("/admin/users/{user}/staff-roles");
+		send(state.clone(), admin_request("PUT", &uri, bearer, Some(json!({"roles": roles, "default_role": roles[0]}))))
+	};
+	let edit = |role: &str, permissions: JsonValue| {
+		let uri = format!("/admin/roles/{role}/permissions");
+		send(state.clone(), admin_request("PUT", &uri, ADMIN_TOKEN, Some(json!({"permissions": permissions}))))
+	};
+	assert_eq!(edit("user_manager", json!(["users:read", "roles:read", "roles:assign", "billing:read"])).await.0, StatusCode::OK);
+	assert_eq!(edit("billing_manager", json!(["users:read", "billing:read"])).await.0, StatusCode::OK);
+	assert_eq!(assign(ADMIN_TOKEN, &mia, json!(["user_manager", "provider_manager"])).await.0, StatusCode::OK);
+
+	assert_eq!(assign(&token, &leo, json!(["billing_manager"])).await.0, StatusCode::OK, "within hers");
+	assert_eq!(assign(&token, &leo, json!(["billing_manager", "read_only_auditor"])).await.0, StatusCode::FORBIDDEN);
+	assert_eq!(assign(&token, &leo, json!(["provider_manager"])).await.0, StatusCode::FORBIDDEN, "hers, but not the active one");
+	assert_eq!(assign(&token, &leo, json!(["billing_manager", "nobody"])).await.0, StatusCode::BAD_REQUEST);
+
+	// What someone else gave may stay or be removed, not be given back.
+	assert_eq!(assign(ADMIN_TOKEN, &leo, json!(["read_only_auditor"])).await.0, StatusCode::OK);
+	assert_eq!(assign(&token, &leo, json!(["read_only_auditor", "billing_manager"])).await.0, StatusCode::OK);
+	assert_eq!(assign(&token, &leo, json!(["billing_manager"])).await.0, StatusCode::OK);
+	assert_eq!(assign(&token, &leo, json!(["read_only_auditor"])).await.0, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrations = "./migrations")]

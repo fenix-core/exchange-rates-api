@@ -290,10 +290,13 @@ GET /admin/permissions, PUT /admin/roles/{code}/permissions → Catálogo de per
 PUT /admin/me/default-role              → Con cuál de sus propios roles empieza quien llama
 GET /admin/users[?status=&email=&role=&skip=&limit=], GET /admin/users/{id}
 POST /admin/users                      → Crear una cuenta ({email, password, locale?}), sin roles de staff
-PUT /admin/users/{id}/status|role      → Suspender/bloquear (revoca sesiones y claves al instante) / rol de negocio
+PUT /admin/users/{id}/status|role      → Suspender/bloquear (revoca sesiones y claves al instante) / rol de negocio;
+                                         el estado de una cuenta `super_admin`, solo `super_admin`
 GET|PUT /admin/users/{id}/staff-roles  → Roles de staff (RBAC: super_admin, provider_manager, user_manager,
                                          billing_manager, read_only_auditor); PUT necesita `roles:assign`
-                                         y acepta un `default_role` opcional (el que se usa al iniciar sesión)
+                                         y acepta un `default_role` opcional (el que se usa al iniciar sesión);
+                                         solo `super_admin` da o quita `super_admin`, y nadie más da un rol
+                                         que conceda más que el suyo
 ```
 
 Las respuestas de tasas traen `published_at` (publicación real), `value_date` y `valid_from`, además de `ETag` / `Cache-Control` (enviar `If-None-Match` para recibir `304 Not Modified`). `timestamp` se mantiene por compatibilidad.
