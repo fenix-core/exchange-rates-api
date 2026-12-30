@@ -19,6 +19,7 @@
 // API keys and permissions from the cache, so it loses access at once.
 // Only `super_admin` gives or takes away that role, or changes the status of
 // an account that holds it: `roles:assign` and `users:status` alone cannot.
+// Anyone else gives only roles that grant nothing beyond their active one.
 // Staff cannot change their own status, nor their own staff roles unless
 // they act as `super_admin` and keep it (no self-lockout, no
 // self-escalation); the break-glass token can. Choosing which of their own
@@ -86,6 +87,29 @@ async fn user_by_uuid(pool: &sqlx::PgPool, id: Uuid) -> Result<users_repo::UserR
 
 async fn holds_super_admin(pool: &sqlx::PgPool, users_id: i64) -> Result<bool, AppError> {
 	Ok(rbac_repo::roles_for_user(pool, users_id).await?.iter().any(|role| role.code == SUPER_ADMIN))
+}
+
+/// Nobody gives a role that grants what their active role does not: with a
+/// second account it would be a way to get any permission. Roles the account
+/// already has may stay.
+async fn ensure_can_assign(
+	pool:      &sqlx::PgPool,
+	principal: &AdminPrincipal,
+	users_id:  i64,
+	roles:     &[String],
+) -> Result<(), AppError> {
+	let current = rbac_repo::roles_for_user(pool, users_id).await?;
+	let catalog = rbac_repo::list_roles(pool).await?;
+	let beyond: Vec<&str> = catalog
+		.iter()
+		.filter(|role| roles.contains(&role.code) && !current.iter().any(|held| held.code == role.code))
+		.filter(|role| !role.permissions.iter().all(|permission| principal.has(permission)))
+		.map(|role| role.code.as_str())
+		.collect();
+	if !beyond.is_empty() {
+		return Err(AppError::Forbidden(format!("cannot give roles that grant more than yours: {beyond:?}")));
+	}
+	Ok(())
 }
 
 fn ensure_not_self(principal: &AdminPrincipal, users_id: i64, what: &str) -> Result<(), AppError> {
@@ -290,6 +314,9 @@ pub async fn put_staff_roles(
 		&& holds_super_admin(pool, user.users_id).await? != roles.iter().any(|role| role == SUPER_ADMIN)
 	{
 		return Err(AppError::Forbidden(format!("only `{SUPER_ADMIN}` can give or take away the `{SUPER_ADMIN}` role")));
+	}
+	if !principal.acts_as(SUPER_ADMIN) {
+		ensure_can_assign(pool, &principal, user.users_id, &roles).await?;
 	}
 	let default_role = body.default_role.as_deref().map(str::trim).filter(|role| !role.is_empty());
 	if let Some(role) = default_role

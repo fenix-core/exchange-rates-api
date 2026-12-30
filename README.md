@@ -294,9 +294,10 @@ POST /admin/users                      → Create an account ({email, password, 
 PUT /admin/users/{id}/status|role      → Suspend/ban (revokes sessions and keys at once) / business role;
                                          the status of a `super_admin` account, only by `super_admin`
 GET|PUT /admin/users/{id}/staff-roles  → Staff roles (RBAC: super_admin, provider_manager, user_manager,
-                                         billing_manager, read_only_auditor); PUT needs `roles:assign`;
-                                         only `super_admin` gives or takes away `super_admin`
-                                         and takes an optional `default_role` (the one used after sign-in)
+                                         billing_manager, read_only_auditor); PUT needs `roles:assign`
+                                         and takes an optional `default_role` (the one used after sign-in);
+                                         only `super_admin` gives or takes away `super_admin`, and nobody
+                                         else gives a role that grants more than theirs
 ```
 
 Rate responses carry `published_at` (real publication), `value_date` and `valid_from`, plus `ETag` / `Cache-Control` (send `If-None-Match` to get `304 Not Modified`). `timestamp` is kept for compatibility.
