@@ -13,12 +13,14 @@
 // at once; plan changes reach cached keys within the cache TTL (60 s).
 
 use axum::extract::{Path, State};
-use axum::Json;
+use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value as JsonValue};
+use tracing::info;
 use uuid::Uuid;
 
+use super::access::AdminPrincipal;
 use crate::app_state::AppState;
 use crate::auth::extract::evict_api_key;
 use crate::error::AppError;
@@ -72,6 +74,7 @@ pub async fn list_plans(State(state): State<AppState>) -> Result<Json<JsonValue>
 
 pub async fn put_plan(
 	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
 	Path(code): Path<String>,
 	Json(body): Json<PlanLimits>,
 ) -> Result<Json<JsonValue>, AppError> {
@@ -79,11 +82,16 @@ pub async fn put_plan(
 	let plan = plans_repo::set_limits(pool(&state)?, &code, body.daily_quota, body.monthly_quota, body.trial_days)
 		.await?
 		.ok_or_else(|| AppError::NotFound(format!("plan `{code}` not found")))?;
+	info!(
+		target: "audit", plan = code, daily_quota = ?body.daily_quota, monthly_quota = ?body.monthly_quota,
+		trial_days = body.trial_days, by = ?principal.users_id(), "plan limits changed"
+	);
 	Ok(Json(json!({ "data": plan })))
 }
 
 pub async fn put_user_limits(
 	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
 	Path(id): Path<Uuid>,
 	Json(body): Json<UserLimits>,
 ) -> Result<Json<JsonValue>, AppError> {
@@ -92,6 +100,10 @@ pub async fn put_user_limits(
 	let users_id = users_repo::set_limits(pool, id, body.daily_quota, body.monthly_quota, body.trial_ends_at)
 		.await?
 		.ok_or_else(|| AppError::NotFound(format!("user `{id}` not found")))?;
+	info!(
+		target: "audit", user = %id, daily_quota = ?body.daily_quota, monthly_quota = ?body.monthly_quota,
+		trial_ends_at = ?body.trial_ends_at, by = ?principal.users_id(), "user limits changed"
+	);
 	for prefix in api_keys_repo::prefixes_for_user(pool, users_id).await? {
 		evict_api_key(&state.cache, &prefix).await;
 	}
@@ -101,6 +113,7 @@ pub async fn put_user_limits(
 
 pub async fn put_key_limits(
 	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
 	Path(id): Path<Uuid>,
 	Json(body): Json<KeyLimits>,
 ) -> Result<Json<JsonValue>, AppError> {
@@ -108,6 +121,10 @@ pub async fn put_key_limits(
 	let prefix = api_keys_repo::set_limits(pool(&state)?, id, body.daily_quota, body.monthly_quota)
 		.await?
 		.ok_or_else(|| AppError::NotFound(format!("API key `{id}` not found")))?;
+	info!(
+		target: "audit", api_key = %id, prefix, daily_quota = ?body.daily_quota, monthly_quota = ?body.monthly_quota,
+		by = ?principal.users_id(), "API key limits changed"
+	);
 	evict_api_key(&state.cache, &prefix).await;
 	Ok(Json(json!({
 		"data": { "api_key": id, "prefix": prefix, "daily_quota": body.daily_quota, "monthly_quota": body.monthly_quota }
