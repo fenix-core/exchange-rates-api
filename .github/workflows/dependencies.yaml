@@ -1,0 +1,43 @@
+name: Dependency Report
+
+# New advisories appear without any change here, hence the weekly run.
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - deny.toml
+      - .github/workflows/dependencies.yaml
+  schedule:
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dependencies:
+    name: Dependency licenses and advisories (warning only)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7.0.1
+
+      # Reported, never blocking: a new RustSec advisory must not stop a merge
+      # or a release by itself. The step may fail; the job stays green and a
+      # warning annotation points at the findings. See deny.toml.
+      - name: cargo deny (licenses + advisories)
+        id: deny
+        continue-on-error: true
+        uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        with:
+          command: check licenses advisories
+
+      - name: Report findings as a warning
+        if: steps.deny.outcome == 'failure'
+        run: echo "::warning title=cargo deny::Dependency license/advisory findings (non-blocking). See the 'cargo deny' step log and deny.toml."
