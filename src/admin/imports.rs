@@ -22,13 +22,14 @@ use std::path::{Path as FsPath, PathBuf};
 
 use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
-use axum::Json;
+use axum::{Extension, Json};
 use chrono_tz::Tz;
 use serde_json::{json, Value as JsonValue};
 use tokio::io::AsyncWriteExt;
-use tracing::warn;
+use tracing::{info, warn};
 use uuid::Uuid;
 
+use super::access::AdminPrincipal;
 use crate::app_state::AppState;
 use crate::error::{AppError, InternalContext};
 use crate::importer::{self, ImportFormat, ImportJob, PrepareError};
@@ -135,6 +136,7 @@ async fn read_form(mut multipart: Multipart, spool_dir: &FsPath) -> Result<Impor
 
 pub async fn start_import_handler(
 	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
 	Path(code): Path<String>,
 	multipart: Multipart,
 ) -> Result<(StatusCode, Json<JsonValue>), AppError> {
@@ -200,6 +202,11 @@ pub async fn start_import_handler(
 		},
 	)
 	.await?;
+
+	info!(
+		target: "audit", import = bulk_imports_id, provider = provider.code, filename, format = format.as_db_value(),
+		dry_run = form.dry_run, by = ?principal.users_id(), "import started"
+	);
 
 	let format_version = native.as_ref().map(|native| native.version_label.clone());
 	let job = ImportJob {

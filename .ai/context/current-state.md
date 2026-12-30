@@ -112,6 +112,7 @@ Outbox `domain_events` (`rate.published`, `rate.effective` diferido a `valid_fro
 - **Roles**: `APP_ROLE` = `all` (default), `api` (HTTP + SSE, escalable) o `worker` (scheduler + despachador, uno solo; sirve únicamente `/health/*`).
 - **Proveedores**: `PROVIDERS_ENABLED` elige cuáles se registran. Cada uno va envuelto en un circuit breaker que se abre tras `PROVIDER_CIRCUIT_THRESHOLD` fallas seguidas o ante un 429.
 - **Certificados TLS**: siempre se validan. El servidor del BCV envía un intermedio equivocado, así que los correctos van en el binario (`src/providers/ve/certs/`). Si la validación falla, `PUT /admin/providers/ve_bcv/tls-exception` la omite por un tiempo (`providers.accept_invalid_certs_until`): se lee antes de cada intento, sin reiniciar, y sin base de datos no aplica.
+- **Auditoría**: cada cambio hecho por `/admin` (cuentas, roles, límites, planes, webhooks, proveedores, notificaciones, importaciones) deja una línea en el log con target `audit`, qué cambió y quién (`by` = `users_id`; `None` = `ADMIN_API_TOKEN`). Solo log: la tabla `audit_log` sigue pendiente.
 - **Apagado**: SIGTERM/SIGINT cierra los streams, drena HTTP, espera las tareas de fondo y vuelca el uso de API keys dentro de `SHUTDOWN_GRACE_PERIOD_S`.
 
 ## Tests y CI

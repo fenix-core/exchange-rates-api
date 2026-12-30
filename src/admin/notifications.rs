@@ -17,9 +17,11 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
+use axum::{Extension, Json};
 use serde_json::{json, Value as JsonValue};
+use tracing::info;
 
+use super::access::AdminPrincipal;
 use crate::app_state::AppState;
 use crate::error::{AppError, InternalContext};
 use crate::notifications::subscriptions::{self, CreateWebhook};
@@ -70,6 +72,7 @@ pub async fn get_global_policy(State(state): State<AppState>) -> Result<Json<Jso
 
 pub async fn put_global_policy(
 	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
 	Json(body): Json<JsonValue>,
 ) -> Result<Json<JsonValue>, AppError> {
 	let pool = pool(&state)?;
@@ -78,6 +81,7 @@ pub async fn put_global_policy(
 		return Err(invalid("the global policy must define both `channels` and `events`"));
 	}
 	notification_policy_repo::set_global(pool, &stored).await?;
+	info!(target: "audit", policy = %stored, by = ?principal.users_id(), "global notification policy changed");
 	Ok(Json(json!({ "data": { "global": document } })))
 }
 
@@ -106,6 +110,7 @@ pub async fn get_provider_policy(
 
 pub async fn put_provider_policy(
 	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
 	Path(code): Path<String>,
 	Json(body): Json<JsonValue>,
 ) -> Result<Json<JsonValue>, AppError> {
@@ -113,16 +118,19 @@ pub async fn put_provider_policy(
 	if !notification_policy_repo::set_provider_override(pool(&state)?, &code, Some(&stored)).await? {
 		return Err(AppError::NotFound(format!("provider `{code}` not found")));
 	}
+	info!(target: "audit", provider = code, policy = %stored, by = ?principal.users_id(), "provider notification policy changed");
 	provider_policy_view(&state, &code).await
 }
 
 pub async fn delete_provider_policy(
 	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
 	Path(code): Path<String>,
 ) -> Result<Json<JsonValue>, AppError> {
 	if !notification_policy_repo::set_provider_override(pool(&state)?, &code, None).await? {
 		return Err(AppError::NotFound(format!("provider `{code}` not found")));
 	}
+	info!(target: "audit", provider = code, by = ?principal.users_id(), "provider notification policy cleared");
 	provider_policy_view(&state, &code).await
 }
 
@@ -142,9 +150,15 @@ pub async fn list_webhooks(State(state): State<AppState>) -> Result<Json<JsonVal
 
 pub async fn create_webhook(
 	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
 	Json(body): Json<CreateWebhook>,
 ) -> Result<(StatusCode, Json<JsonValue>), AppError> {
 	let (row, secret) = subscriptions::create(pool(&state)?, &state.notifications, body, None).await?;
+	// Not the URL: it may carry the receiver's token.
+	info!(
+		target: "audit", webhook = row.webhook_subscriptions_id, name = row.name, events = ?row.events,
+		providers = ?row.providers, currencies = ?row.currencies, by = ?principal.users_id(), "webhook created"
+	);
 	Ok((
 		StatusCode::CREATED,
 		Json(json!({ "data": row, "secret": secret, "meta": {"note": subscriptions::SECRET_NOTE} })),
@@ -159,9 +173,14 @@ pub async fn get_webhook(State(state): State<AppState>, Path(id): Path<String>) 
 	Ok(Json(json!({ "data": row })))
 }
 
-pub async fn delete_webhook(State(state): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, AppError> {
+pub async fn delete_webhook(
+	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
+	Path(id): Path<String>,
+) -> Result<StatusCode, AppError> {
 	let id = subscription_id(&id)?;
 	if webhooks_repo::deactivate(pool(&state)?, id).await? {
+		info!(target: "audit", webhook = id, by = ?principal.users_id(), "webhook deactivated");
 		Ok(StatusCode::NO_CONTENT)
 	} else {
 		Err(AppError::NotFound(format!("active webhook `{id}` not found")))

@@ -13,5 +13,6 @@ paths:
 - Handlers con `Result<…, AppError>`; validar la entrada con `AppError::bad_request("tipo-en-kebab", …)`.
 - Montos como string, identificadores como `uuid`, y nunca secretos ni hashes en la respuesta.
 - Al cambiar algo guardado en cache (key, permisos, límites), invalidarlo en el mismo handler.
+- Todo cambio hecho por `/admin` deja, tras guardarse, una línea `info!(target: "audit", …, by = ?principal.users_id(), …)`, sin secretos ni URL de webhooks.
 - El contrato lo usan el portal y la app de gestión: en `/v1`, solo cambios compatibles.
 - Pasos completos: [`new-endpoint`](../../.ai/playbooks/new-endpoint.md).

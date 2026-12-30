@@ -56,12 +56,17 @@ pub async fn get_affects_average(
 
 pub async fn put_affects_average(
 	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
 	Path(code): Path<String>,
 	Json(body): Json<AffectsAverage>,
 ) -> Result<Json<JsonValue>, AppError> {
 	if !providers_repo::set_affects_average(pool(&state)?, &code, body.affects_average).await? {
 		return Err(AppError::NotFound(format!("provider `{code}` not found (or is an aggregator)")));
 	}
+	info!(
+		target: "audit", provider = code, affects_average = body.affects_average, by = ?principal.users_id(),
+		"provider average membership changed"
+	);
 	rate_service::refresh_aggregates(&state, &code).await;
 	Ok(Json(json!({ "data": { "provider": code, "affects_average": body.affects_average } })))
 }

@@ -1016,3 +1016,126 @@ async fn tls_exception_needs_its_own_permission(pool: PgPool) {
 		assert_eq!(status, StatusCode::FORBIDDEN, "{method}: {body}");
 	}
 }
+
+
+
+// =====================================================================
+// Audit log of admin changes
+// =====================================================================
+
+/// Log output kept in memory, for asserting on the `audit` lines.
+#[derive(Clone, Default)]
+struct CapturedLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLog {
+	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+		self.0.lock().unwrap().extend_from_slice(bytes);
+		Ok(bytes.len())
+	}
+
+	fn flush(&mut self) -> std::io::Result<()> {
+		Ok(())
+	}
+}
+
+impl CapturedLog {
+	/// Everything logged since the last call.
+	fn take(&self) -> String {
+		String::from_utf8(std::mem::take(&mut *self.0.lock().unwrap())).unwrap()
+	}
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn admin_changes_are_audited_with_their_author(pool: PgPool) {
+	let (state, access, user_id, created) = user_with_key(pool.clone(), json!({"name": "k"})).await;
+	let state = state.with_notifications(crate::notifications::NotificationsConfig {
+		signing_key: Some(std::sync::Arc::from("audit-test-signing-key-0123456789")),
+		allow_http: true,
+		allow_private_targets: true,
+		..Default::default()
+	});
+	let key_id = created["id"].as_str().unwrap();
+	let staff_roles = format!("/admin/users/{user_id}/staff-roles");
+	let (status, _, body) = send(state.clone(), admin_put(&staff_roles, json!({"roles": ["super_admin"]}))).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let users_id: i64 =
+		sqlx::query_scalar("SELECT users_id FROM users WHERE uuid = $1::uuid").bind(&user_id).fetch_one(&pool).await.unwrap();
+	let author = format!("by=Some({users_id})");
+
+	let log = CapturedLog::default();
+	let writer = log.clone();
+	let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).finish();
+	let _guard = tracing::subscriber::set_default(subscriber);
+
+	let policy = json!({"channels": ["webhook"], "events": ["rate.published"]});
+	let changes = [
+		("PUT", "/admin/plans/free".to_string(), Some(json!({"daily_quota": 50})), "plan limits changed"),
+		("PUT", format!("/admin/users/{user_id}/limits"), Some(json!({"daily_quota": 5})), "user limits changed"),
+		("PUT", format!("/admin/api-keys/{key_id}/limits"), Some(json!({"daily_quota": 5})), "API key limits changed"),
+		(
+			"PUT",
+			"/admin/providers/ve_bcv/affects-average".to_string(),
+			Some(json!({"affects_average": false})),
+			"provider average membership changed",
+		),
+		("PUT", "/admin/notification-policy".to_string(), Some(policy.clone()), "global notification policy changed"),
+		(
+			"PUT",
+			"/admin/providers/ve_bcv/notification-policy".to_string(),
+			Some(policy),
+			"provider notification policy changed",
+		),
+		(
+			"DELETE",
+			"/admin/providers/ve_bcv/notification-policy".to_string(),
+			None,
+			"provider notification policy cleared",
+		),
+	];
+	for (method, uri, body, message) in changes {
+		let (status, _, response) = send(state.clone(), admin_request(method, &uri, &access, body)).await;
+		assert_eq!(status, StatusCode::OK, "{method} {uri}: {response}");
+		assert_audited(&log.take(), message, &author);
+	}
+
+	// The receiver's URL may carry a token, and the signing secret is one.
+	let webhook = json!({"name": "erp", "url": "http://example.com/hook?token=receiver-token"});
+	let (status, _, response) = send(state.clone(), admin_request("POST", "/admin/webhooks", &access, Some(webhook))).await;
+	assert_eq!(status, StatusCode::CREATED, "{response}");
+	let logged = log.take();
+	assert_audited(&logged, "webhook created", &author);
+	assert!(!logged.contains("receiver-token"), "{logged}");
+	assert!(!logged.contains(response["secret"].as_str().unwrap()), "{logged}");
+	let uri = format!("/admin/webhooks/{}", response["data"]["id"]);
+	let (status, _, _) = send(state.clone(), admin_request("DELETE", &uri, &access, None)).await;
+	assert_eq!(status, StatusCode::NO_CONTENT);
+	assert_audited(&log.take(), "webhook deactivated", &author);
+
+	let form = "--b\r\nContent-Disposition: form-data; name=\"dry_run\"\r\n\r\ntrue\r\n\
+		--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"rates.csv\"\r\n\r\ncurrency,rate\n\r\n--b--\r\n";
+	let import = Request::builder()
+		.method("POST")
+		.uri("/admin/providers/ve_bcv/import")
+		.header("authorization", format!("Bearer {access}"))
+		.header("content-type", "multipart/form-data; boundary=b")
+		.body(Body::from(form))
+		.unwrap();
+	let (status, _, response) = send(state.clone(), import).await;
+	assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+	assert_audited(&log.take(), "import started", &author);
+
+	// A rejected change leaves no line; the break-glass token has no author.
+	let (status, _, _) = send(state.clone(), admin_put("/admin/plans/gold", json!({}))).await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert!(!log.take().contains(" audit: "));
+	let (status, _, _) = send(state, admin_put("/admin/plans/free", json!({"daily_quota": 50}))).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_audited(&log.take(), "plan limits changed", "by=None");
+}
+
+fn assert_audited(logged: &str, message: &str, author: &str) {
+	let lines: Vec<&str> = logged.lines().filter(|line| line.contains(" audit: ")).collect();
+	assert_eq!(lines.len(), 1, "one audit line for `{message}`: {logged}");
+	assert!(lines[0].contains(message) && lines[0].contains(author), "{}", lines[0]);
+}
