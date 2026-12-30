@@ -17,6 +17,8 @@
 //
 // Taking an account out of `active` revokes its sessions and evicts its
 // API keys and permissions from the cache, so it loses access at once.
+// Only `super_admin` gives or takes away that role: `roles:assign` alone
+// cannot create one nor remove one.
 // Staff cannot change their own status, nor their own staff roles unless
 // they act as `super_admin` and keep it (no self-lockout, no
 // self-escalation); the break-glass token can. Choosing which of their own
@@ -276,6 +278,12 @@ pub async fn put_staff_roles(
 	roles.dedup();
 	if principal.users_id() == Some(user.users_id) && !roles.iter().any(|role| role == SUPER_ADMIN) {
 		return Err(AppError::Forbidden(format!("staff cannot remove their own `{SUPER_ADMIN}` role")));
+	}
+	if !principal.acts_as(SUPER_ADMIN) {
+		let holds = rbac_repo::roles_for_user(pool, user.users_id).await?.iter().any(|role| role.code == SUPER_ADMIN);
+		if holds != roles.iter().any(|role| role == SUPER_ADMIN) {
+			return Err(AppError::Forbidden(format!("only `{SUPER_ADMIN}` can give or take away the `{SUPER_ADMIN}` role")));
+		}
 	}
 	let default_role = body.default_role.as_deref().map(str::trim).filter(|role| !role.is_empty());
 	if let Some(role) = default_role
