@@ -27,6 +27,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -164,6 +165,16 @@ struct CreatedKey {
 
 async fn register(State(state): State<AppState>, Json(request): Json<RegisterRequest>) -> Result<Response, AppError> {
 	let (config, pool) = auth_dependencies(&state)?;
+	let user = create_account(pool, request).await?;
+	info!(target: "auth", user = %user.uuid, "user registered");
+
+	let tokens = issue_tokens(config, pool, &user, Uuid::new_v4()).await?;
+	Ok((StatusCode::CREATED, Json(RegisterResponse { user: UserView::from(&user), tokens })).into_response())
+}
+
+/// Validate and store a new account, with the same rules whether its owner
+/// registers or staff creates it.
+pub(crate) async fn create_account(pool: &PgPool, request: RegisterRequest) -> Result<users_repo::UserRow, AppError> {
 	let email = normalize_email(&request.email)?;
 	password::validate(&request.password)?;
 	let locale = match request.locale.as_deref().map(str::trim).map(str::to_ascii_lowercase) {
@@ -175,13 +186,9 @@ async fn register(State(state): State<AppState>, Json(request): Json<RegisterReq
 	};
 
 	let password_hash = password::hash_async(request.password).await?;
-	let user = users_repo::create(pool, &email, &password_hash, &locale)
+	users_repo::create(pool, &email, &password_hash, &locale)
 		.await?
-		.ok_or_else(|| AppError::Conflict("email already registered".to_string()))?;
-	info!(target: "auth", user = %user.uuid, "user registered");
-
-	let tokens = issue_tokens(config, pool, &user, Uuid::new_v4()).await?;
-	Ok((StatusCode::CREATED, Json(RegisterResponse { user: UserView::from(&user), tokens })).into_response())
+		.ok_or_else(|| AppError::Conflict("email already registered".to_string()))
 }
 
 async fn login(State(state): State<AppState>, Json(request): Json<LoginRequest>) -> Result<Json<TokenPair>, AppError> {

@@ -84,6 +84,7 @@ PATCH /admin/providers/{code}
 POST /admin/providers/{code}/import                   # multipart streaming bulk
 GET  /admin/imports/{id}
 GET  /admin/users
+POST /admin/users                                     # {email, password, locale?} → 201, sin roles de staff
 PATCH /admin/users/{id}                               # cambiar rol, banear
 ```
 

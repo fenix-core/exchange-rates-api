@@ -42,7 +42,7 @@ Definir método y ruta, quién puede llamarlo, entrada, salida, errores propios 
    ```
 
 3. **Ruta** en el router que indica la tabla.
-4. **Permiso** (solo `/admin`): clasificar la ruta en `required_permission` (`src/admin/access.rs`). Un permiso nuevo necesita además una migración que lo cree y lo asigne a sus roles.
+4. **Permiso** (solo `/admin`): clasificar la ruta en `ROUTE_PERMISSIONS` (`src/admin/access.rs`), con un permiso por acción: no reutilizar el de otra. Un permiso nuevo necesita además una migración que lo cree y lo asigne a sus roles.
 5. **Tests.** Si usa la base, con `#[sqlx::test]`, y las funciones de `src/test_support.rs`:
 
    ```rust

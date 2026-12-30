@@ -9,7 +9,7 @@
 //     named in [`STAFF_ROLE_HEADER`], else the user's default role
 //     (assigned roles are cached [`ROLES_CACHE_TTL`]; role changes evict).
 //
-// Each route requires one permission ([`required_permission`], keyed by the
+// Each route requires one permission ([`ROUTE_PERMISSIONS`], keyed by the
 // matched route and method); a route missing from the table is denied to
 // staff, so a new admin route is closed until it is classified. 401 = no
 // valid credentials, 403 = valid but not allowed.
@@ -67,35 +67,52 @@ impl AdminPrincipal {
 	}
 }
 
-/// Permission each admin route requires. `None` = any authenticated staff
-/// member (`/admin/me` and their own default role); unknown routes require the impossible `"-"`.
+/// Deleting an account shares its route with the other status changes, so the
+/// handler asks for this one on top of the route's.
+pub const DELETE_USERS: &str = "users:delete";
+
+/// Permission each admin route requires: one per action, so a role can be
+/// given any of them without the others.
+pub const ROUTE_PERMISSIONS: &[(Method, &str, &str)] = &[
+	(Method::GET, "/admin/providers/{code}/affects-average", "providers:read"),
+	(Method::PUT, "/admin/providers/{code}/affects-average", "providers:write"),
+	(Method::GET, "/admin/notification-policy", "notifications:read"),
+	(Method::PUT, "/admin/notification-policy", "notifications:write"),
+	(Method::GET, "/admin/providers/{code}/notification-policy", "notifications:read"),
+	(Method::PUT, "/admin/providers/{code}/notification-policy", "notifications:write"),
+	(Method::DELETE, "/admin/providers/{code}/notification-policy", "notifications:write"),
+	(Method::GET, "/admin/webhooks", "webhooks:read"),
+	(Method::POST, "/admin/webhooks", "webhooks:create"),
+	(Method::GET, "/admin/webhooks/{id}", "webhooks:read"),
+	(Method::DELETE, "/admin/webhooks/{id}", "webhooks:delete"),
+	(Method::GET, "/admin/webhooks/{id}/deliveries", "webhooks:read"),
+	(Method::POST, "/admin/webhooks/{id}/test", "webhooks:test"),
+	(Method::POST, "/admin/providers/{code}/import", "imports:write"),
+	(Method::GET, "/admin/imports/{id}", "imports:read"),
+	(Method::GET, "/admin/plans", "billing:read"),
+	(Method::PUT, "/admin/plans/{code}", "billing:write"),
+	(Method::GET, "/admin/users", "users:read"),
+	(Method::POST, "/admin/users", "users:create"),
+	(Method::GET, "/admin/users/{id}", "users:read"),
+	(Method::PUT, "/admin/users/{id}/status", "users:status"),
+	(Method::PUT, "/admin/users/{id}/role", "users:role"),
+	(Method::PUT, "/admin/users/{id}/limits", "users:limits"),
+	(Method::PUT, "/admin/api-keys/{id}/limits", "users:key_limits"),
+	(Method::GET, "/admin/users/{id}/staff-roles", "users:read"),
+	(Method::PUT, "/admin/users/{id}/staff-roles", "roles:assign"),
+	(Method::GET, "/admin/roles", "roles:read"),
+	(Method::GET, "/admin/permissions", "roles:read"),
+	(Method::PUT, "/admin/roles/{code}/permissions", "roles:permissions"),
+];
+
+/// `None` = any authenticated staff member (`/admin/me` and their own default
+/// role); routes missing from the table require the impossible `"-"`.
 pub fn required_permission(method: &Method, route: &str) -> Option<&'static str> {
-	let read = *method == Method::GET;
-	let pick = |read_permission: &'static str, write_permission: &'static str| {
-		Some(if read { read_permission } else { write_permission })
-	};
-	match route {
-		"/admin/me" | "/admin/me/default-role" => None,
-		"/admin/providers/{code}/import" | "/admin/imports/{id}" => Some("imports:write"),
-		"/admin/notification-policy"
-		| "/admin/providers/{code}/notification-policy"
-		| "/admin/providers/{code}/affects-average"
-		| "/admin/webhooks"
-		| "/admin/webhooks/{id}"
-		| "/admin/webhooks/{id}/deliveries"
-		| "/admin/webhooks/{id}/test" => pick("providers:read", "providers:write"),
-		"/admin/plans" | "/admin/plans/{code}" => pick("billing:read", "billing:write"),
-		"/admin/users"
-		| "/admin/users/{id}"
-		| "/admin/users/{id}/status"
-		| "/admin/users/{id}/role"
-		| "/admin/users/{id}/limits"
-		| "/admin/api-keys/{id}/limits"
-		| "/admin/roles"
-		| "/admin/permissions" => pick("users:read", "users:write"),
-		"/admin/users/{id}/staff-roles" | "/admin/roles/{code}/permissions" => pick("users:read", "roles:write"),
-		_ => Some("-"),
+	if matches!(route, "/admin/me" | "/admin/me/default-role") {
+		return None;
 	}
+	let entry = ROUTE_PERMISSIONS.iter().find(|(known_method, known_route, _)| known_method == method && *known_route == route);
+	Some(entry.map_or("-", |(_, _, permission)| permission))
 }
 
 pub async fn admin_auth(State(state): State<AppState>, request: Request, next: Next) -> Result<Response, AppError> {
@@ -177,24 +194,21 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn reads_and_writes_map_to_distinct_permissions() {
-		assert_eq!(required_permission(&Method::GET, "/admin/webhooks"), Some("providers:read"));
-		assert_eq!(required_permission(&Method::POST, "/admin/webhooks"), Some("providers:write"));
-		assert_eq!(required_permission(&Method::PUT, "/admin/users/{id}/staff-roles"), Some("roles:write"));
-		assert_eq!(required_permission(&Method::PUT, "/admin/roles/{code}/permissions"), Some("roles:write"));
-		assert_eq!(required_permission(&Method::GET, "/admin/permissions"), Some("users:read"));
+	fn routes_missing_from_the_table_are_closed() {
+		assert_eq!(required_permission(&Method::POST, "/admin/users"), Some("users:create"));
 		assert_eq!(required_permission(&Method::GET, "/admin/me"), None);
 		assert_eq!(required_permission(&Method::PUT, "/admin/me/default-role"), None);
-		assert_eq!(required_permission(&Method::GET, "/admin/new-thing"), Some("-"), "closed by default");
+		assert_eq!(required_permission(&Method::GET, "/admin/new-thing"), Some("-"));
+		assert_eq!(required_permission(&Method::DELETE, "/admin/users/{id}"), Some("-"), "known route, unknown method");
 	}
 
 	#[test]
 	fn break_glass_has_everything_staff_only_their_set() {
-		assert!(AdminPrincipal::BreakGlass.has("roles:write"));
-		let roles = vec![role("read_only_auditor", &["users:read"]), role("user_manager", &["users:read", "users:write"])];
+		assert!(AdminPrincipal::BreakGlass.has("roles:assign"));
+		let roles = vec![role("read_only_auditor", &["users:read"]), role("user_manager", &["users:read", "users:status"])];
 		let staff = AdminPrincipal::Staff { users_id: 1, active: roles[0].clone(), roles };
 		assert!(staff.has("users:read"));
-		assert!(!staff.has("users:write"), "only the active role counts");
+		assert!(!staff.has("users:status"), "only the active role counts");
 		assert!(staff.acts_as("read_only_auditor"));
 		assert!(!staff.acts_as("user_manager"), "assigned but not active");
 	}

@@ -285,12 +285,14 @@ PUT /admin/api-keys/{id}/limits        → Per-key caps
 GET /admin/me, GET /admin/roles         → Caller's roles, active role and its permissions; staff roles catalog
                                          (`X-Staff-Role: <code>` acts with another assigned role)
 GET /admin/permissions, PUT /admin/roles/{code}/permissions → Permission catalog; what a role grants
-                                         (needs `roles:write`; `super_admin` only by itself, keeping `users:read` + `roles:write`)
+                                         (needs `roles:permissions`; `super_admin` only by itself, and it keeps
+                                         `users:read` and every `roles:*`)
 PUT /admin/me/default-role              → Which of the caller's own roles they start with
 GET /admin/users[?status=&email=&role=&skip=&limit=], GET /admin/users/{id}
+POST /admin/users                      → Create an account ({email, password, locale?}), without staff roles
 PUT /admin/users/{id}/status|role      → Suspend/ban (revokes sessions and keys at once) / business role
 GET|PUT /admin/users/{id}/staff-roles  → Staff roles (RBAC: super_admin, provider_manager, user_manager,
-                                         billing_manager, read_only_auditor); PUT needs `roles:write`
+                                         billing_manager, read_only_auditor); PUT needs `roles:assign`
                                          and takes an optional `default_role` (the one used after sign-in)
 ```
 
