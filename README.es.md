@@ -285,12 +285,14 @@ PUT /admin/api-keys/{id}/limits        → Topes por clave
 GET /admin/me, GET /admin/roles         → Roles de quien llama, rol activo y sus permisos; catálogo de roles de staff
                                          (`X-Staff-Role: <code>` actúa con otro rol asignado)
 GET /admin/permissions, PUT /admin/roles/{code}/permissions → Catálogo de permisos; qué concede un rol
-                                         (necesita `roles:write`; `super_admin` solo por sí mismo, conservando `users:read` + `roles:write`)
+                                         (necesita `roles:permissions`; `super_admin` solo por sí mismo, y conserva
+                                         `users:read` y todos los `roles:*`)
 PUT /admin/me/default-role              → Con cuál de sus propios roles empieza quien llama
 GET /admin/users[?status=&email=&role=&skip=&limit=], GET /admin/users/{id}
+POST /admin/users                      → Crear una cuenta ({email, password, locale?}), sin roles de staff
 PUT /admin/users/{id}/status|role      → Suspender/bloquear (revoca sesiones y claves al instante) / rol de negocio
 GET|PUT /admin/users/{id}/staff-roles  → Roles de staff (RBAC: super_admin, provider_manager, user_manager,
-                                         billing_manager, read_only_auditor); PUT necesita `roles:write`
+                                         billing_manager, read_only_auditor); PUT necesita `roles:assign`
                                          y acepta un `default_role` opcional (el que se usa al iniciar sesión)
 ```
 
