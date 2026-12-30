@@ -7,10 +7,6 @@
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
 
-/// Replaced by finer ones and required by nothing in this version. They stay in
-/// the database while the previous one may still be running.
-const RETIRED_PERMISSIONS: &[&str] = &["users:write", "roles:write"];
-
 /// A staff role assigned to a user, with the permissions it grants.
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct AssignedRole {
@@ -30,13 +26,11 @@ pub async fn roles_for_user(pool: &PgPool, users_id: i64) -> Result<Vec<Assigned
 		 JOIN roles r ON r.roles_id = ur.roles_id AND r.is_active AND r.status = 'active'
 		 LEFT JOIN role_permissions rp ON rp.roles_id = r.roles_id AND rp.is_active AND rp.status = 'active'
 		 LEFT JOIN permissions p       ON p.permissions_id = rp.permissions_id AND p.is_active AND p.status = 'active'
-		                              AND p.code <> ALL($2)
 		 WHERE ur.users_id = $1 AND ur.is_active AND ur.status = 'active'
 		 GROUP BY r.roles_id, u.default_roles_id
 		 ORDER BY (r.roles_id = u.default_roles_id) DESC NULLS LAST, r.roles_id",
 	)
 	.bind(users_id)
-	.bind(RETIRED_PERMISSIONS)
 	.fetch_all(pool)
 	.await
 }
@@ -57,12 +51,10 @@ pub async fn list_roles(pool: &PgPool) -> Result<Vec<RoleRow>, sqlx::Error> {
 		 FROM roles r
 		 LEFT JOIN role_permissions rp ON rp.roles_id = r.roles_id AND rp.is_active AND rp.status = 'active'
 		 LEFT JOIN permissions p       ON p.permissions_id = rp.permissions_id AND p.is_active AND p.status = 'active'
-		                              AND p.code <> ALL($1)
 		 WHERE r.is_active AND r.status = 'active'
 		 GROUP BY r.roles_id
 		 ORDER BY r.roles_id",
 	)
-	.bind(RETIRED_PERMISSIONS)
 	.fetch_all(pool)
 	.await
 }
@@ -149,11 +141,8 @@ pub struct PermissionRow {
 
 pub async fn list_permissions(pool: &PgPool) -> Result<Vec<PermissionRow>, sqlx::Error> {
 	sqlx::query_as::<_, PermissionRow>(
-		"SELECT code, description FROM permissions
-		 WHERE is_active AND status = 'active' AND code <> ALL($1)
-		 ORDER BY permissions_id",
+		"SELECT code, description FROM permissions WHERE is_active AND status = 'active' ORDER BY permissions_id",
 	)
-	.bind(RETIRED_PERMISSIONS)
 	.fetch_all(pool)
 	.await
 }
@@ -173,9 +162,8 @@ pub async fn set_role_permissions(
 	permission_codes: &[String],
 ) -> Result<RolePermissionsUpdate, sqlx::Error> {
 	let known: Vec<String> =
-		sqlx::query_scalar("SELECT code FROM permissions WHERE code = ANY($1) AND is_active AND status = 'active' AND code <> ALL($2)")
+		sqlx::query_scalar("SELECT code FROM permissions WHERE code = ANY($1) AND is_active AND status = 'active'")
 			.bind(permission_codes)
-			.bind(RETIRED_PERMISSIONS)
 			.fetch_all(pool)
 			.await?;
 	let unknown: Vec<String> = permission_codes.iter().filter(|code| !known.contains(code)).cloned().collect();

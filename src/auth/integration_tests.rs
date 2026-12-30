@@ -649,8 +649,9 @@ async fn splitting_permissions_keeps_the_access_of_every_role(pool: PgPool) {
 	.unwrap();
 	// Not `all.run`: the history table was created before the `app` schema existed
 	// and would no longer be found.
-	let split = all.iter().find(|migration| migration.version == SPLIT).unwrap();
-	sqlx::raw_sql(split.sql.clone()).execute(&pool).await.unwrap();
+	for migration in all.iter().filter(|migration| migration.version >= SPLIT) {
+		sqlx::raw_sql(migration.sql.clone()).execute(&pool).await.unwrap();
+	}
 
 	let roles = crate::repository::rbac_repo::list_roles(&pool).await.unwrap();
 	let of = |code: &str| roles.iter().find(|role| role.code == code).unwrap().permissions.join(" ");
