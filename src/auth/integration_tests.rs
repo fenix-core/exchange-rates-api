@@ -660,6 +660,22 @@ async fn every_permission_opens_only_its_own_routes(pool: PgPool) {
 	assert_eq!(send(state, delete).await.0, StatusCode::NOT_FOUND);
 }
 
+/// Permissions are granted row by row, so a migration that adds one must also
+/// give it to `super_admin`.
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn super_admin_starts_with_every_permission(pool: PgPool) {
+	use crate::repository::rbac_repo::{list_permissions, list_roles};
+
+	let roles = list_roles(&pool).await.unwrap();
+	let granted = &roles.iter().find(|role| role.code == "super_admin").unwrap().permissions;
+	let catalog = list_permissions(&pool).await.unwrap();
+	assert!(!catalog.is_empty());
+	let missing: Vec<&str> =
+		catalog.iter().map(|permission| permission.code.as_str()).filter(|code| !granted.iter().any(|held| held == code)).collect();
+	assert!(missing.is_empty(), "grant these to `super_admin` in the migration that adds them: {missing:?}");
+}
+
 /// The seeded roles, plus one edited before the split.
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres (DATABASE_URL)"]
