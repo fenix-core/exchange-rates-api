@@ -150,6 +150,8 @@ ENV \
 	# Per-IP limits (0 = off). Behind reverse proxies set TRUSTED_PROXY_HOPS.
 	RATE_LIMIT_ANON_PER_MIN="0" \
 	RATE_LIMIT_AUTH_PER_MIN="20" \
+	# Failed sign-ins per account every 15 minutes (0 = off).
+	RATE_LIMIT_LOGIN_PER_ACCOUNT="20" \
 	TRUSTED_PROXY_HOPS="0" \
 	VERSION=${BUILD_VERSION} \
 	VERSION_DATE=${BUILD_DATE} \

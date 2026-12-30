@@ -8,6 +8,7 @@
 // entries valid.
 
 use std::fmt;
+use std::net::IpAddr;
 
 use uuid::Uuid;
 
@@ -80,6 +81,20 @@ impl CacheKey {
 		Self(format!("rl:{scope}:{client}:{minute}"))
 	}
 
+	/// Sign-in attempts on an account in one window: from any IP, or only
+	/// from `known_ip`.
+	pub fn login_attempts(account: &str, known_ip: Option<IpAddr>, window: i64) -> Self {
+		Self(match known_ip {
+			Some(ip) => format!("rl:login:{account}:ip:{ip}:{window}"),
+			None => format!("rl:login:{account}:{window}"),
+		})
+	}
+
+	/// Marks an IP the account signed in from.
+	pub fn login_known_ip(account: &str, ip: IpAddr) -> Self {
+		Self(format!("auth:known-ip:{account}:{ip}"))
+	}
+
 	/// Webhook test sends of a user for one minute.
 	pub fn webhook_test_limit(user: Uuid, minute: i64) -> Self {
 		Self(format!("rl:webhook-test:{user}:{minute}"))
@@ -123,6 +138,10 @@ mod tests {
 		assert_eq!(CacheKey::permissions(7).as_str(), "auth:perms:7");
 		assert_eq!(CacheKey::fetch_lock(3).as_str(), "lock:fetch:3");
 		assert_eq!(CacheKey::rate_limit("anon", "10.0.0.1", 42).as_str(), "rl:anon:10.0.0.1:42");
+		let ip = IpAddr::from([10, 0, 0, 1]);
+		assert_eq!(CacheKey::login_attempts("u7", None, 42).as_str(), "rl:login:u7:42");
+		assert_eq!(CacheKey::login_attempts("u7", Some(ip), 42).as_str(), "rl:login:u7:ip:10.0.0.1:42");
+		assert_eq!(CacheKey::login_known_ip("u7", ip).as_str(), "auth:known-ip:u7:10.0.0.1");
 		assert_eq!(CacheKey::webhook_test_limit(Uuid::nil(), 1).as_str(), format!("rl:webhook-test:{}:1", Uuid::nil()));
 		let day = QuotaPeriod::Day(NaiveDate::from_ymd_opt(2026, 1, 5).unwrap());
 		assert_eq!(CacheKey::user_quota(9, day).as_str(), "quota:u:9:d:20260105");

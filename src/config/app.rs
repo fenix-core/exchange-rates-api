@@ -301,11 +301,12 @@ impl AppConfig {
 				self.scheduler.lock_ttl
 			),
 			format!(
-				"accounts={} admin_token={} rate_limits(anon={}/min auth={}/min proxy_hops={})",
+				"accounts={} admin_token={} rate_limits(anon={}/min auth={}/min login={}/15min proxy_hops={})",
 				on_off(self.auth.is_some()),
 				on_off(self.admin_token.is_some()),
 				self.rate_limits.anonymous_per_minute,
 				self.rate_limits.auth_per_minute,
+				self.rate_limits.login_per_account,
 				self.rate_limits.trusted_proxy_hops
 			),
 			format!(
