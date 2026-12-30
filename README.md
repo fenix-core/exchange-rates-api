@@ -126,9 +126,22 @@ Templated `.env` lives at [`docker/env_template.env`](docker/env_template.env). 
 ## Run locally
 
 ```bash
-cargo run
+./start.sh        # same as `cargo run`
+./start.sh --db   # plus a dev Postgres 19 in Docker (127.0.0.1:55433): accounts, admin, history
 # Server listens on http://0.0.0.0:8181
 ```
+
+`--db` ignores the database of `.env` and sets dev-only `JWT_SECRET` and `ADMIN_API_TOKEN` unless your shell exports them. First `super_admin`, to sign in to `exchange-rates-frontend`:
+
+```bash
+API=http://localhost:8181
+curl -s $API/auth/register -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.com","password":"local-admin-password"}'   # → user.id
+curl -s -X PUT $API/admin/users/<user.id>/staff-roles -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer local-dev-admin-token-not-for-production' -d '{"roles":["super_admin"]}'
+```
+
+The container keeps its data between runs. To start over (or when switching to a branch with other migrations): `docker rm -fv exchange-rates-dev-postgres`.
 
 Terminal output
 ```bash
