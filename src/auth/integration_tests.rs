@@ -726,6 +726,33 @@ async fn only_super_admins_change_their_own_roles_and_keep_that_one(pool: PgPool
 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
+async fn only_super_admins_give_or_take_away_that_role(pool: PgPool) {
+	let state = auth_state(pool).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let (sam, sam_token, _) = account(&state, "sam@example.com").await;
+	let (mia, mia_token, _) = account(&state, "mia@example.com").await;
+	let (leo, _, _) = account(&state, "leo@example.com").await;
+	let assign = |bearer: &str, user: &str, roles: JsonValue| {
+		let uri = format!("/admin/users/{user}/staff-roles");
+		send(state.clone(), admin_request("PUT", &uri, bearer, Some(json!({"roles": roles}))))
+	};
+	assert_eq!(assign(ADMIN_TOKEN, &sam, json!(["super_admin"])).await.0, StatusCode::OK);
+	assert_eq!(assign(ADMIN_TOKEN, &mia, json!(["user_manager"])).await.0, StatusCode::OK);
+	let grant = json!({"permissions": ["users:read", "roles:read", "roles:assign"]});
+	let edit = admin_request("PUT", "/admin/roles/user_manager/permissions", ADMIN_TOKEN, Some(grant));
+	assert_eq!(send(state.clone(), edit).await.0, StatusCode::OK);
+
+	// With `roles:assign`, every role but that one.
+	assert_eq!(assign(&mia_token, &leo, json!(["billing_manager"])).await.0, StatusCode::OK);
+	assert_eq!(assign(&mia_token, &leo, json!(["billing_manager", "super_admin"])).await.0, StatusCode::FORBIDDEN);
+	assert_eq!(assign(&mia_token, &sam, json!([])).await.0, StatusCode::FORBIDDEN);
+	assert_eq!(assign(&mia_token, &sam, json!(["super_admin", "billing_manager"])).await.0, StatusCode::OK, "kept");
+
+	assert_eq!(assign(&sam_token, &leo, json!(["super_admin"])).await.0, StatusCode::OK);
+	assert_eq!(assign(&sam_token, &leo, json!([])).await.0, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
 async fn admin_routes_mount_with_accounts_even_without_the_shared_token(pool: PgPool) {
 	let state = auth_state(pool);
 	let (_, token, _) = account(&state, "user@example.com").await;

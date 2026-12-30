@@ -296,7 +296,8 @@ GET /admin/users[?status=&email=&role=&skip=&limit=], GET /admin/users/{id}
 POST /admin/users                      → Create an account ({email, password, locale?}), without staff roles
 PUT /admin/users/{id}/status|role      → Suspend/ban (revokes sessions and keys at once) / business role
 GET|PUT /admin/users/{id}/staff-roles  → Staff roles (RBAC: super_admin, provider_manager, user_manager,
-                                         billing_manager, read_only_auditor); PUT needs `roles:assign`
+                                         billing_manager, read_only_auditor); PUT needs `roles:assign`;
+                                         only `super_admin` gives or takes away `super_admin`
                                          and takes an optional `default_role` (the one used after sign-in)
 ```
 
