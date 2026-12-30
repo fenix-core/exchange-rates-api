@@ -1,25 +1,15 @@
 name: Docker Build Check
 
-# Builds both images without pushing when the Dockerfiles or the dependency
-# set change, so a broken image is caught before a release. On main it also
-# warms the layer cache that publish.yaml reuses.
+# Builds the image without pushing when its Dockerfile or the dependency set
+# change, so a broken image is caught before a release. Pull requests only:
+# repeating the build on main costs about 10 minutes.
 on:
-  push:
-    branches:
-      - main
-      - master
-    paths:
-      - docker/*.Dockerfile
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - .github/workflows/docker.yaml
   pull_request:
     branches:
       - main
       - master
     paths:
-      - docker/*.Dockerfile
+      - docker/alpine.Dockerfile
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
@@ -38,7 +28,8 @@ jobs:
       matrix:
         variant:
           - alpine
-          - debian
+          # Disabled to save Actions minutes: nothing deploys the Debian image.
+          # - debian
 
     steps:
       - name: Check out the repo
