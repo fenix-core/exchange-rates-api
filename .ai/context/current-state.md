@@ -90,7 +90,9 @@ src/
 | `GET /admin/me`, `PUT /admin/me/default-role`, `GET /admin/roles`, `GET /admin/permissions`, `POST /admin/roles`, `PUT\|DELETE /admin/roles/{code}`, `PUT /admin/roles/{code}/permissions`, `GET /admin/users[/{id}]`, `POST /admin/users`, `PUT /admin/users/{id}/status\|role`, `GET\|PUT /admin/users/{id}/staff-roles` | administración de cuentas y RBAC; el personal actúa con un solo rol a la vez (cabecera `X-Staff-Role`, o el predeterminado de `users.default_roles_id`) |
 | `GET\|PUT\|DELETE /admin/providers/{code}/tls-exception` | acepta por un tiempo el certificado no válido de una fuente (solo BCV) |
 | `POST /admin/providers/{code}/import` | multipart; CSV/TSV/PSV/TXT o `native` (versionado); 202 + job en background |
-| `GET /admin/imports/{id}` | estado del job |
+| `GET /admin/imports`, `GET /admin/imports/{id}` | últimas importaciones; estado del job |
+| `GET /admin/import-formats` | providers con formato nativo vigente |
+| `GET /admin/providers/{code}/history-files`, `POST …/history-files/import` | libros que lista el BCV; descargar uno e importarlo |
 
 Errores en RFC 7807 problem+json. Valores monetarios como string. Respuestas con `published_at` / `value_date` / `valid_from` (`timestamp` = compatibilidad `/v1`), `ETag` + `Cache-Control` y `304` con `If-None-Match`.
 

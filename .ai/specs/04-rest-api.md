@@ -82,7 +82,11 @@ GET  /admin/providers
 POST /admin/providers
 PATCH /admin/providers/{code}
 POST /admin/providers/{code}/import                   # multipart streaming bulk
+GET  /admin/imports                                   # últimas importaciones
 GET  /admin/imports/{id}
+GET  /admin/import-formats                            # providers con formato nativo
+GET  /admin/providers/{code}/history-files            # archivos que lista la fuente
+POST /admin/providers/{code}/history-files/import     # {file, dry_run?}: descargar de la fuente e importar
 GET  /admin/users
 POST /admin/users                                     # {email, password, locale?} → 201, sin roles de staff
 PATCH /admin/users/{id}                               # cambiar rol, banear

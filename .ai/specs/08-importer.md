@@ -281,6 +281,7 @@ Una versión publicada **no se edita**. Si el banco cambia headers/columnas: se 
   "timezone":     "America/Caracas",    // ancla las fechas sin hora a medianoche local (default UTC)
   "published_at_cell": {"cell": "D5", "format": "Fecha Valor: %d/%m/%Y"},  // fecha por hoja desde una celda
   "stop_when":    {"position": 2, "prefix": "NOTA"},   // corta la hoja al encontrar el pie
+  "redenominations": [{"before": "2021-10-01", "divide_by": "1000000"}],   // opcional, ver "Reconversiones"
   "columns": [
     {
       "position":    2,                 // columna 1-based
@@ -318,11 +319,36 @@ Reglas de validación del spec (se rechaza al cargarlo):
 | `native-format-header-mismatch` | Headers del archivo ≠ `columns[].source_name` (incluye `missing` / `unexpected`) |
 | `native-format-unreadable` | El archivo no se puede decodificar con el `container`/`encoding` del spec |
 
+### Reconversiones
+
+Las filas con fecha local anterior a `before` están en la unidad vieja: la tasa se divide entre `divide_by` (y la inversa se multiplica) antes de calcular `source_hash`. La cifra original queda en `rates.raw` (`original_rate`, `redenomination_factor`).
+
+Solo sirve cuando el código ISO **no cambió**, como `VES` el 01/10/2021 (seis ceros menos). `VED` designa la unidad nueva y no reemplazó a `VES`, así que no se usa. `VEF` y `VEB` sí son monedas distintas, pero ningún libro publicado llega a ellas (el primero es de marzo de 2020).
+
+### Archivos de la fuente (`HistoryArchive`)
+
+Un provider puede exponer los archivos que publica su fuente (`history_archive()`); hoy solo `ve_bcv`. La importación es la misma que la de un archivo subido.
+
+| Ruta | Permiso |
+|---|---|
+| `GET /admin/import-formats` | `imports:read` |
+| `GET /admin/imports` (últimas 100, sin `error_log`) | `imports:read` |
+| `GET /admin/providers/{code}/history-files` | `imports:read` |
+| `POST /admin/providers/{code}/history-files/import` ← `{"file", "dry_run"?}` | `imports:write` |
+
+- Los nombres se leen del listado del BCV, no se deducen: `2_1_2a21_smc.xls` y `2_1_2c23_smc.xls` existen pero están incompletos; los buenos son `2_1_2a21_smc_58.xls` y `2_1_2c23_smc_60.xls`.
+- El cliente solo envía el nombre. Si no cumple el patrón es 404 sin llamar a la fuente; la URL se arma con una base fija.
+- Si la fuente no responde: 502.
+
+### Seed BCV v2 (vigente)
+
+`20270102000000_seed_bcv_bulk_format_v2.sql`: igual que v1 más la reconversión de 2021. v1 queda deprecada.
+
 ### Seed BCV v1
 
 `20261002010000_seed_bcv_bulk_format_v1.sql`: hoja por día, `Fecha Valor` en `D5` como `published_at` (misma convención que el scraper), tasa = columna G `Venta (ASK) Bs./M.E.` — la cifra que publica el home del BCV (USD 871,3689 para fecha valor 05/10/2026 en ambas fuentes). Fixture en `tests/fixtures/bcv/historical/v1/`.
 
-El provider `ve_bcv` reutiliza este mismo spec (`history_spec()` en `src/providers/ve/bcv.rs`; un test verifica que coincide con el seed) para leer en vivo el XLS del trimestre en curso (y el anterior si aún no tiene una tasa vigente) cuando `FetchContext::include_history` está activo — solo en el path sin DB, para distinguir la tasa vigente de la publicada por adelantado. El scheduler sigue leyendo solo el home.
+El provider `ve_bcv` reutiliza este mismo spec (la v2; `history_spec()` en `src/providers/ve/bcv.rs`, un test verifica que coincide con el seed) para leer en vivo el XLS del trimestre en curso (y el anterior si aún no tiene una tasa vigente) cuando `FetchContext::include_history` está activo — solo en el path sin DB, para distinguir la tasa vigente de la publicada por adelantado. El scheduler sigue leyendo solo el home.
 
 ## Decisiones de implementación (2026-10-02)
 
@@ -330,8 +356,9 @@ Precisan o corrigen el borrador de arriba:
 
 - **ON CONFLICT**: la constraint real es `(providers_id, currencies_id, published_at)`. `rates_repo::upsert_rate` actualiza `rate`, `inverted_rate`, ventana de validez, `source_hash`, `raw` y `fetched_at` solo `WHERE rates.source_hash IS DISTINCT FROM EXCLUDED.source_hash`. El hash es `{currency}|{rate}|{published_at}` (`providers::rate_source_hash`), el mismo que usa el scrape, así que reimportar un dato ya scrapeado es no-op.
 - **Fechas futuras**: se aceptan hasta **7 días** adelante. El BCV publica el viernes la tasa del lunes ("fecha valor"); "fecha futura → error" rechazaría datos reales.
-- **Estado final** (contrato del enum `import_progress`): `completed` = 0 filas con error, `failed` = error fatal o ninguna fila válida, `partial` = el resto. Reemplaza la regla "> 10 % de errores → partial".
+- **Estado final** (contrato del enum `import_progress`): `completed` = sin errores de fila ni de hoja, `failed` = error fatal o ninguna fila válida, `partial` = el resto. Reemplaza la regla "> 10 % de errores → partial".
 - **`error_log`** inline en `GET /admin/imports/{id}` (`{"errors": [...], "truncated": bool, "rows_skipped": n}`, máx. 1000 errores); no hay endpoint `/errors` aparte.
+- **Caché**: si la importación por HTTP escribió tasas, se borra la caché del provider y se recalcula el promedio.
 - **Batching**: progreso en `bulk_imports` cada 500 filas; las filas se escriben con un statement por fila (sin multi-row `INSERT` todavía).
 - **Auth interina**: hasta Fase 4, `/admin/*` se protege con `ADMIN_API_TOKEN` (bearer, ≥ 32 caracteres, comparación en tiempo constante). Sin token, las rutas no se montan. `users_id = 0` (`SYSTEM_USERS_ID`) en `bulk_imports` hasta que exista `users`.
 - **Upload**: el multipart se vuelca a un archivo temporal (`IMPORT_SPOOL_DIR`), se valida y se procesa en una tarea en segundo plano (`202 Accepted`); el archivo se borra al terminar.

@@ -11,30 +11,50 @@
 //                                         current version)
 //     dry_run=true|false                  validate without writing rates
 //
+//   GET  /admin/imports                   latest imports, without their errors
 //   GET  /admin/imports/{id}              job status for polling
+//   GET  /admin/import-formats            providers with a native format
+//   GET  /admin/providers/{code}/history-files          files the source lists
+//   POST /admin/providers/{code}/history-files/import   {"file", "dry_run"?}
+//
+// The last one downloads the file from the source instead of receiving it;
+// everything after that is the same as an upload.
 //
 // The upload is spooled to a temp file (bounded memory), validated enough to
 // reject obviously wrong files synchronously (unknown provider, bad format,
 // native header mismatch → 4xx), then processed by a background task. The
 // response is `202 Accepted` with the job id.
 
+use std::collections::HashMap;
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
 
 use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{json, Value as JsonValue};
+use sqlx::PgPool;
 use tokio::io::AsyncWriteExt;
 use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::access::AdminPrincipal;
+use super::MAX_UPLOAD_BYTES;
 use crate::app_state::AppState;
 use crate::error::{AppError, InternalContext};
 use crate::importer::{self, ImportFormat, ImportJob, PrepareError};
+use crate::providers::{ExchangeProvider, FetchContext, HistoryArchive, ProviderError};
+use crate::repository::bulk_format_versions_repo;
 use crate::repository::bulk_imports_repo::{self, NewBulkImport, SYSTEM_USERS_ID};
-use crate::repository::providers_repo;
+use crate::repository::providers_repo::{self, ProviderSummary};
+use crate::scheduler::job::{accept_invalid_certs, build_fetch_context};
+use crate::services::rate_service;
+
+/// Rows of `GET /admin/imports`: enough for the whole BCV archive validated
+/// and imported.
+const MAX_LISTED_IMPORTS: i64 = 100;
 
 /// Temp file removed when dropped — covers every early-return path and the
 /// background task finishing.
@@ -134,20 +154,26 @@ async fn read_form(mut multipart: Multipart, spool_dir: &FsPath) -> Result<Impor
 	Ok(form)
 }
 
+fn pool(state: &AppState) -> Result<&PgPool, AppError> {
+	state
+		.pool
+		.as_ref()
+		.ok_or_else(|| AppError::internal("bulk import requires persistence, which is not configured"))
+}
+
+async fn find_provider(state: &AppState, code: &str) -> Result<ProviderSummary, AppError> {
+	providers_repo::find_summary_by_code(pool(state)?, code)
+		.await?
+		.ok_or_else(|| AppError::NotFound(format!("provider `{code}` not found")))
+}
+
 pub async fn start_import_handler(
 	State(state): State<AppState>,
 	Extension(principal): Extension<AdminPrincipal>,
 	Path(code): Path<String>,
 	multipart: Multipart,
 ) -> Result<(StatusCode, Json<JsonValue>), AppError> {
-	let pool = state
-		.pool
-		.clone()
-		.ok_or_else(|| AppError::internal("bulk import requires persistence, which is not configured"))?;
-
-	let provider = providers_repo::find_summary_by_code(&pool, &code)
-		.await?
-		.ok_or_else(|| AppError::NotFound(format!("provider `{code}` not found")))?;
+	let provider = find_provider(&state, &code).await?;
 
 	let form = read_form(multipart, &state.settings.import_spool_dir).await?;
 	let (upload, filename) = form
@@ -176,36 +202,63 @@ pub async fn start_import_handler(
 		return Err(invalid("invalid-field", "`format_version` only applies to format=native"));
 	}
 
+	let request = ImportRequest {
+		upload,
+		filename,
+		format,
+		delimiter: format.delimiter(custom_delimiter),
+		format_version: form.format_version,
+		dry_run: form.dry_run,
+	};
+	start_import(&state, &principal, provider, request).await
+}
+
+/// A file already on disk, ready to be checked and imported.
+struct ImportRequest {
+	upload:         SpooledUpload,
+	filename:       String,
+	format:         ImportFormat,
+	delimiter:      u8,
+	format_version: Option<String>,
+	dry_run:        bool,
+}
+
+/// Check the file, record the job and run it in the background.
+async fn start_import(
+	state:     &AppState,
+	principal: &AdminPrincipal,
+	provider:  ProviderSummary,
+	request:   ImportRequest,
+) -> Result<(StatusCode, Json<JsonValue>), AppError> {
+	let ImportRequest { upload, filename, format, delimiter, format_version, dry_run } = request;
+	let pool = pool(state)?;
+
 	let (native, rows_estimate) = if format == ImportFormat::Native {
-		let (native, estimate) = importer::prepare_native(
-				&pool,
-				provider.providers_id,
-				form.format_version.as_deref(),
-				upload.path(),
-			)
-			.await
-			.map_err(prepare_error)?;
+		let (native, estimate) =
+			importer::prepare_native(pool, provider.providers_id, format_version.as_deref(), upload.path())
+				.await
+				.map_err(prepare_error)?;
 		(Some(native), Some(estimate))
 	} else {
 		(None, importer::estimate_delimited_rows(upload.path()).await)
 	};
 
 	let bulk_imports_id = bulk_imports_repo::create(
-		&pool,
+		pool,
 		NewBulkImport {
 			providers_id:            provider.providers_id,
 			users_id:                SYSTEM_USERS_ID,
 			filename:                &filename,
 			format:                  format.as_db_value(),
 			bulk_format_versions_id: native.as_ref().map(|native| native.bulk_format_versions_id),
-			dry_run:                 form.dry_run,
+			dry_run,
 		},
 	)
 	.await?;
 
 	info!(
 		target: "audit", import = bulk_imports_id, provider = provider.code, filename, format = format.as_db_value(),
-		dry_run = form.dry_run, by = ?principal.users_id(), "import started"
+		dry_run, by = ?principal.users_id(), "import started"
 	);
 
 	let format_version = native.as_ref().map(|native| native.version_label.clone());
@@ -214,15 +267,21 @@ pub async fn start_import_handler(
 		providers_id: provider.providers_id,
 		timezone: provider.timezone.parse::<Tz>().unwrap_or(Tz::UTC),
 		format,
-		delimiter: format.delimiter(custom_delimiter),
+		delimiter,
 		native,
-		dry_run: form.dry_run,
+		dry_run,
 		path: upload.path().to_path_buf(),
 	};
+	let (task_state, task_pool, provider_code) = (state.clone(), pool.clone(), provider.code.clone());
 	tokio::spawn(async move {
 		// `upload` moves in so the temp file lives until the job is done.
 		let _upload = upload;
-		importer::run_import(&pool, job).await;
+		let summary = importer::run_import(&task_pool, job).await;
+		// The file may correct the rate in force, not only old ones.
+		if summary.rates_written > 0 {
+			rate_service::invalidate_cache(&task_state.cache, &provider_code).await;
+			rate_service::refresh_aggregates(&task_state, &provider_code).await;
+		}
 	});
 
 	Ok((
@@ -234,12 +293,106 @@ pub async fn start_import_handler(
 				"provider": provider.code,
 				"format": format.as_db_value(),
 				"format_version": format_version,
-				"dry_run": form.dry_run,
+				"dry_run": dry_run,
 				"rows_total_estimated": rows_estimate,
 			},
 			"meta": { "poll_url": format!("/admin/imports/{bulk_imports_id}") },
 		})),
 	))
+}
+
+/// Providers whose official files can be imported (`format=native`).
+pub async fn list_import_formats(State(state): State<AppState>) -> Result<Json<JsonValue>, AppError> {
+	let providers = bulk_format_versions_repo::list_importable(pool(&state)?).await?;
+	let data: Vec<JsonValue> = providers
+		.into_iter()
+		.map(|provider| {
+			let archive = state.provider_registry.get(&provider.code).is_some_and(|found| found.history_archive().is_some());
+			json!({
+				"provider": provider.code,
+				"name": provider.name,
+				"format_version": provider.version_label,
+				"format_label": provider.format_label,
+				"format_url": provider.format_url,
+				"has_history_files": archive,
+			})
+		})
+		.collect();
+	Ok(Json(json!({ "data": data })))
+}
+
+/// The provider and the context to read its archive with.
+async fn archive_source(state: &AppState, code: &str) -> Result<(Arc<dyn ExchangeProvider>, FetchContext), AppError> {
+	let provider = state
+		.provider_registry
+		.get(code)
+		.filter(|provider| provider.history_archive().is_some())
+		.ok_or_else(|| AppError::NotFound(format!("provider `{code}` has no history files")))?;
+	let ctx = FetchContext {
+		accept_invalid_certs: accept_invalid_certs(state.pool.as_ref(), provider.as_ref(), code).await,
+		..build_fetch_context(HashMap::new())
+	};
+	Ok((provider, ctx))
+}
+
+fn archive(provider: &dyn ExchangeProvider) -> Result<&dyn HistoryArchive, AppError> {
+	provider.history_archive().ok_or_else(|| AppError::internal("provider lost its history archive"))
+}
+
+pub async fn list_history_files(
+	State(state): State<AppState>,
+	Path(code): Path<String>,
+) -> Result<Json<JsonValue>, AppError> {
+	let (provider, ctx) = archive_source(&state, &code).await?;
+	let files = archive(provider.as_ref())?
+		.list_files(&ctx)
+		.await
+		.map_err(|error| AppError::Upstream(format!("cannot list the history files of `{code}`: {error}")))?;
+	Ok(Json(json!({ "data": files })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HistoryFileImport {
+	file:    String,
+	#[serde(default)]
+	dry_run: bool,
+}
+
+/// Download one of the source's own files and import it.
+pub async fn import_history_file(
+	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
+	Path(code): Path<String>,
+	Json(body): Json<HistoryFileImport>,
+) -> Result<(StatusCode, Json<JsonValue>), AppError> {
+	let provider = find_provider(&state, &code).await?;
+	let (source, ctx) = archive_source(&state, &code).await?;
+	let bytes = archive(source.as_ref())?
+		.download_file(&body.file, MAX_UPLOAD_BYTES, &ctx)
+		.await
+		.map_err(|error| match error {
+			ProviderError::NotFound => AppError::NotFound(format!("`{}` is not a history file of `{code}`", body.file)),
+			other => AppError::Upstream(format!("cannot download `{}`: {other}", body.file)),
+		})?;
+
+	let (upload, mut file) = SpooledUpload::create(&state.settings.import_spool_dir).await?;
+	file.write_all(&bytes).await.internal("cannot write spool file")?;
+	file.flush().await.internal("cannot flush spool file")?;
+
+	let request = ImportRequest {
+		upload,
+		filename: body.file,
+		format: ImportFormat::Native,
+		delimiter: ImportFormat::Native.delimiter(None),
+		format_version: None,
+		dry_run: body.dry_run,
+	};
+	start_import(&state, &principal, provider, request).await
+}
+
+pub async fn list_imports(State(state): State<AppState>) -> Result<Json<JsonValue>, AppError> {
+	let imports = bulk_imports_repo::list_recent(pool(&state)?, MAX_LISTED_IMPORTS).await?;
+	Ok(Json(json!({ "data": imports })))
 }
 
 fn prepare_error(error: PrepareError) -> AppError {
@@ -261,10 +414,7 @@ pub async fn get_import_handler(
 	State(state): State<AppState>,
 	Path(id): Path<String>,
 ) -> Result<Json<JsonValue>, AppError> {
-	let pool = state
-		.pool
-		.as_ref()
-		.ok_or_else(|| AppError::internal("bulk import requires persistence, which is not configured"))?;
+	let pool = pool(&state)?;
 	let not_found = || AppError::NotFound(format!("import `{id}` not found"));
 	let bulk_imports_id: i64 = id.parse().map_err(|_| not_found())?;
 

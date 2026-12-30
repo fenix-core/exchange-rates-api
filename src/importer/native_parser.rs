@@ -129,6 +129,17 @@ pub struct StopWhen {
 	pub prefix:   String,
 }
 
+/// A redenomination that kept the currency code: rows dated before `before`
+/// are quoted in the old unit, worth `divide_by` times less. Venezuela dropped
+/// six zeros on 2021-10-01 and `VES` stayed, so no ISO code tells both apart.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Redenomination {
+	/// First local date quoted in the new unit.
+	pub before:    NaiveDate,
+	#[serde(with = "rust_decimal::serde::str")]
+	pub divide_by: Decimal,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct NativeSpec {
 	#[serde(default)]
@@ -159,6 +170,9 @@ pub struct NativeSpec {
 	pub published_at_cell: Option<CellDateSpec>,
 	#[serde(default)]
 	pub stop_when:         Option<StopWhen>,
+	/// Rates are stored in the current unit; the original one stays in `raw`.
+	#[serde(default)]
+	pub redenominations:   Vec<Redenomination>,
 	pub columns:           Vec<ColumnSpec>,
 }
 
@@ -224,6 +238,10 @@ impl NativeSpec {
 			parse_cell_ref(&cell_spec.cell).ok_or_else(|| format!("invalid cell reference `{}`", cell_spec.cell))?;
 		}
 
+		if self.redenominations.iter().any(|change| change.divide_by <= Decimal::ZERO) {
+			return Err("`redenominations[].divide_by` must be > 0".to_string());
+		}
+
 		let mut targets = Vec::new();
 		for column in &self.columns {
 			if column.position == 0 {
@@ -276,6 +294,11 @@ impl NativeSpec {
 			"latin1" | "latin-1" | "iso-8859-1" => Ok(decode_latin1),
 			other => Err(format!("unsupported `encoding` `{other}` (utf-8, latin1)")),
 		}
+	}
+
+	/// How many old units make one current unit on a local date (1 = none).
+	fn redenomination_factor(&self, date: NaiveDate) -> Decimal {
+		self.redenominations.iter().filter(|change| date < change.before).map(|change| change.divide_by).product()
 	}
 
 	fn tz(&self) -> Tz {
@@ -689,14 +712,20 @@ fn parse_row(
 		return RowOutcome::Failed(vec![row_error("no publication date for this row")]);
 	};
 
-	let raw = |currency: &str| {
-		json!({
+	let factor = spec.redenomination_factor(published_at.with_timezone(&timezone).date_naive());
+	let raw = |currency: &str, original_rate: Decimal| {
+		let mut raw = json!({
 			"source": "native_import",
 			"format_version": context.version_label,
 			"sheet": sheet.label(),
 			"row": row_n,
 			"currency": currency,
-		})
+		});
+		if factor != Decimal::ONE {
+			raw["original_rate"] = json!(original_rate.to_string());
+			raw["redenomination_factor"] = json!(factor.to_string());
+		}
+		raw
 	};
 
 	let mut rates = Vec::new();
@@ -704,13 +733,15 @@ fn parse_row(
 		let (Some(currency), Some(rate)) = (currency, rate) else {
 			return RowOutcome::Failed(vec![row_error("row has no currency/rate value")]);
 		};
+		let raw = raw(&currency, rate);
+		let rate = rate / factor;
 		rates.push(RawRate {
 			trade_side: TradeSide::Mid,
-			raw: raw(&currency),
+			raw,
 			source_hash: rate_source_hash(&currency, rate, published_at),
 			currency,
 			rate,
-			inverted_rate,
+			inverted_rate: inverted_rate.map(|inverted| inverted * factor),
 			published_at,
 		});
 	} else {
@@ -718,9 +749,11 @@ fn parse_row(
 			if !context.known_currencies.contains(&code) {
 				continue;
 			}
+			let raw = raw(&code, rate);
+			let rate = rate / factor;
 			rates.push(RawRate {
 				trade_side: TradeSide::Mid,
-				raw: raw(&code),
+				raw,
 				source_hash: rate_source_hash(&code, rate, published_at),
 				currency: code,
 				rate,
@@ -941,6 +974,31 @@ mod tests {
 		assert!(output.errors[0].message.contains("date does not match"));
 		assert_eq!(output.errors[1].column.as_deref(), Some("#2 Dólar"));
 		assert_eq!(output.errors[1].value.as_deref(), Some("abc"));
+	}
+
+	#[test]
+	fn rates_before_a_redenomination_are_stored_in_the_current_unit() {
+		let change = json!({"redenominations": [{"before": "2025-01-03", "divide_by": "1000000"}]});
+		let spec = csv_spec(change);
+		let bytes = "t\nFecha,Dólar,Euro\n02/01/2025,\"4.138.617,5603\",\n03/01/2025,\"4,18178183\",\n";
+		let sheets = load_table(&spec, bytes.as_bytes()).unwrap();
+		let known = currencies(&["USD"]);
+		let output = parse_sheets(&spec, &sheets, &ParseContext { known_currencies: &known, version_label: "v2", now: Utc::now() });
+
+		assert!(output.errors.is_empty(), "{:?}", output.errors);
+		let [old, new] = output.rates.as_slice() else { panic!("two rates") };
+		assert_eq!(old.rate, dec("4.1386175603"));
+		assert_eq!(old.raw["original_rate"], "4138617.5603");
+		assert_eq!(old.raw["redenomination_factor"], "1000000");
+		assert!(old.source_hash.contains("4.1386175603"), "{}", old.source_hash);
+		assert_eq!(new.rate, dec("4.18178183"));
+		assert!(new.raw.get("original_rate").is_none());
+
+		let zero = json!({"header_row": 1, "redenominations": [{"before": "2021-10-01", "divide_by": "0"}], "columns": [
+			{"position": 1, "type": "date", "maps_to": "published_at"},
+			{"position": 2, "type": "decimal", "maps_to": "rate[currency=USD]"}
+		]});
+		assert!(NativeSpec::from_jsonb(&zero).unwrap_err().contains("divide_by"));
 	}
 
 	#[test]
