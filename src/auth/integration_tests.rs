@@ -321,7 +321,7 @@ async fn quotas_reject_with_429_and_usage_is_recorded(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
 async fn keys_are_checked_against_route_scope_and_their_own_caps(pool: PgPool) {
-	let (state, _, _, created) = user_with_key(pool, json!({"name": "ve only", "allowed_countries": ["VE"]})).await;
+	let (state, _, user_id, created) = user_with_key(pool, json!({"name": "ve only", "allowed_countries": ["VE"]})).await;
 	let key = created["key"].as_str().unwrap();
 
 	let (status, _, _) = send(state.clone(), with_key("/v1/ve/holidays?year=2026", key)).await;
@@ -335,6 +335,9 @@ async fn keys_are_checked_against_route_scope_and_their_own_caps(pool: PgPool) {
 	let key_id = created["id"].as_str().unwrap();
 	let (status, _, _) = send(state.clone(), admin_put(&format!("/admin/api-keys/{key_id}/limits"), json!({"daily_quota": 1}))).await;
 	assert_eq!(status, StatusCode::OK);
+	let (_, _, account) = send(state.clone(), admin_request("GET", &format!("/admin/users/{user_id}"), ADMIN_TOKEN, None)).await;
+	assert_eq!(account["data"]["api_keys"][0]["daily_quota"], 1);
+	assert_eq!(account["data"]["api_keys"][0]["monthly_quota"], JsonValue::Null);
 	let (status, _, _) = send(state.clone(), with_key("/v1/ve/holidays", key)).await;
 	assert_eq!(status, StatusCode::OK);
 	let (status, _, _) = send(state, with_key("/v1/ve/holidays", key)).await;
