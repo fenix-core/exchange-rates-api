@@ -262,6 +262,7 @@ GET /v1/events?provider=&country=&currency=&events=
                                          (data = the webhook body). Reconnect with Last-Event-ID to replay missed
                                          events. Behind nginx the response sets X-Accel-Buffering: no.
 
+PUT /me/password                       → {current_password, new_password}: new tokens; every other session ends
 POST /auth/register | /auth/login     → Account + tokens ({access_token (15 min), refresh_token}; requires JWT_SECRET)
 POST /auth/refresh | /auth/logout     → Rotate the refresh token / end the session
 GET  /me                              → Profile (Authorization: Bearer <access_token>)
