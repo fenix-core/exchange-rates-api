@@ -66,7 +66,7 @@ Cargadas desde `.env` y validadas una vez al arrancar ([ADR 0015](.ai/decisions/
 | `SCHEDULER_ENABLED` | `Y` | Cuando es truthy (`Y`/`YES`/`TRUE`/`T`/`1`), el executor de `tokio-cron-scheduler` arranca al boot. Setear a cualquier otro valor para runs de dev/CI que no deben scrapear providers upstream. |
 | `SCHEDULER_RELOAD_INTERVAL_S` | `300` | Cada cuántos segundos el scheduler re-sincroniza sus jobs con la tabla `providers` (providers nuevos / desactivados, cambios de cron). Debe ser entero positivo; valores no positivos o no parseables caen al default. |
 | `SCHEDULER_LOCK_TTL_S` | `300` | TTL (segundos) del lock por provider `lock:fetch:{providers_id}` que se toma en el cache antes de cada fetch programado, para que una sola réplica haga el fetch por tick. |
-| `ADMIN_API_TOKEN` | *(vacío)* | Bearer token (≥ 32 caracteres) para `/admin/*` (importación masiva). Vacío o más corto → las rutas admin no se montan. Interino hasta usuarios/API keys (Fase 4). |
+| `ADMIN_API_TOKEN` | *(vacío)* | Bearer token break-glass (≥ 32 caracteres) para `/admin/*` con todos los permisos; se usa para asignar los primeros roles de staff. Los usuarios de staff se autentican con su propio access token (RBAC). Las rutas admin se montan cuando está definido o cuando las cuentas están activas. |
 | `PROVIDERS_ENABLED` | *(todos)* | Códigos de proveedor a registrar, separados por coma (`ve_bcv`, `ve_binance_p2p`, `ve_dolar_promedio`, `ar_bcra`, `co_banrep`, `mx_banxico`). Sin definir, vacío o `all` = todos los que tengan su configuración (Banxico necesita `BANXICO_TOKEN`). Un código desconocido, o un proveedor nombrado sin su configuración, frena el arranque. |
 | `PROVIDER_CIRCUIT_THRESHOLD` | `5` | Fallas seguidas de una fuente (red, parseo, cambio de esquema) que abren su circuit breaker; un `429` lo abre de inmediato. Abierto, las llamadas fallan al instante en vez de esperar el timeout. `0` = breaker apagado. |
 | `PROVIDER_CIRCUIT_COOLDOWN_S` | `60` | Cuánto rechaza llamadas un circuito abierto (o el `Retry-After` de la fuente, si es mayor); después una llamada de prueba decide si se cierra. |
@@ -86,9 +86,17 @@ Cargadas desde `.env` y validadas una vez al arrancar ([ADR 0015](.ai/decisions/
 | `SSE_REPLAY_HOURS` | `24` | Hasta cuándo atrás puede reanudar una reconexión con `Last-Event-ID`. |
 | `SHUTDOWN_GRACE_PERIOD_S` | `8` | Ante SIGTERM/SIGINT: deja de aceptar conexiones, cierra los streams de eventos, termina los requests y ticks en curso y vuelca el uso de las API keys, dentro de estos segundos. Mantenerlo por debajo del timeout de parada del orquestador (Docker: 10 s por defecto; el compose incluido usa `stop_grace_period: 15s`). |
 | `METRICS_PORT` | *(vacío)* | Sirve `GET /metrics` de Prometheus en este puerto (p. ej. `9464`), separado de `PORT` para que el proxy de borde nunca lo exponga. Vacío → métricas apagadas. Series: `http_requests_total` / `http_request_duration_seconds` (por método, plantilla de ruta y status), `rates_cache_lookups_total`, `provider_fetches_total` / `provider_fetch_duration_seconds` (corridas programadas), `provider_calls_total` / `provider_call_duration_seconds` / `provider_circuit_open` (cada llamada a la fuente), `quota_exceeded_total` (429 de API keys por cuota), `notification_events_dispatched_total`, `webhook_deliveries_total`, `sse_connections`. |
+| `JWT_SECRET` | *(vacío)* | Secreto HS256 (≥ 32 bytes) de los access tokens. Vacío o más corto, o sin base de datos → `/auth/*` y `/me/*` no se montan. |
+| `JWT_ACCESS_TTL_S` | `900` | Duración del access token (segundos). |
+| `JWT_REFRESH_TTL_DAYS` | `30` | Duración del refresh token (días); rota en cada uso. |
+| `API_KEY_ENV` | `live` | `live` o `test`, incluido en las API keys nuevas (`xrk_{env}_{prefix}_{secret}`). |
+| `API_KEYS_MAX_PER_USER` | `10` | API keys activas que puede tener un usuario. |
+| `RATE_LIMIT_ANON_PER_MIN` | `0` | Requests anónimos a `/v1/*` por IP de cliente por minuto (`0` = apagado). Los que llevan `X-Api-Key` usan las cuotas del plan. |
+| `RATE_LIMIT_AUTH_PER_MIN` | `20` | Requests a `/auth/register\|login\|refresh\|logout` por IP de cliente por minuto (`0` = apagado). |
+| `TRUSTED_PROXY_HOPS` | `0` | Reverse proxies delante de la API; la IP del cliente se lee de `X-Forwarded-For` a esa cantidad de saltos desde la derecha (NPM = 1, NPM + Traefik = 2). `0` = IP del socket. |
 | `IMPORT_SPOOL_DIR` | *temp del sistema*`/exchange-rates-imports` | Directorio donde se guardan los uploads de importación mientras corre el job en segundo plano. |
 
-Si `DB_URL` está vacío, o la base de datos no responde al arrancar, la API funciona **sin persistencia**: cada proveedor se consulta en vivo (Binance P2P incluido) y el resultado se cachea (BCV/BCRA/TRM 5 min, Binance 30 min), y el Dólar Promedio se calcula al vuelo con los demás proveedores de VE. Sin histórico, sin comparación con la tasa previa, sin scheduler ni notificaciones; el BCV muestra la última tasa publicada en su página (que puede ser la próxima). La conexión solo se intenta al arrancar: reiniciar cuando la base de datos esté disponible.
+Si `DB_URL` está vacío, o la base de datos no responde al arrancar, la API funciona **sin persistencia**: cada proveedor se consulta en vivo (Binance P2P incluido) y el resultado se cachea (BCV 15 min, BCRA/TRM 5 min, Binance 30 min, y nunca más allá del momento en que entra en vigencia una tasa ya publicada), y el Dólar Promedio se calcula al vuelo con los demás proveedores de VE. Las tasas se ubican en su línea de vigencia, así que las rutas sirven la tasa **vigente** con su tasa previa y `valid_from` / `valid_until` / `next_valid_from` (el BCV lee su libro trimestral oficial además de la portada, que ya muestra el viernes la tasa del lunes), y `?next=true` devuelve la publicada por adelantado (en el promedio: la próxima tasa de cada fuente, o la vigente si no tiene próxima; `404` si ninguna tiene). Sin histórico almacenado (`/history`), sin scheduler ni notificaciones. La conexión solo se intenta al arrancar: reiniciar cuando la base de datos esté disponible.
 
 **Dos roles de DB** (defense-in-depth — ver [spec 02-database "Roles y schemas"](.ai/specs/02-database.md)):
 - `exchange_rates_app` — runtime CRUD (`DB_URL` / `DB_USER`). Sin DDL.
@@ -118,9 +126,22 @@ El template `.env` vive en [`docker/env_template.env`](docker/env_template.env).
 ## Correr local
 
 ```bash
-cargo run
+./start.sh        # igual que `cargo run`
+./start.sh --db   # más un Postgres 19 de desarrollo en Docker (127.0.0.1:55433): cuentas, admin, histórico
 # Servidor escucha en http://0.0.0.0:8181
 ```
+
+`--db` ignora la base de datos de `.env` y define `JWT_SECRET` y `ADMIN_API_TOKEN` solo para desarrollo, salvo que la shell los exporte. Primer `super_admin`, para entrar a `exchange-rates-frontend`:
+
+```bash
+API=http://localhost:8181
+curl -s $API/auth/register -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.com","password":"local-admin-password"}'   # → user.id
+curl -s -X PUT $API/admin/users/<user.id>/staff-roles -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer local-dev-admin-token-not-for-production' -d '{"roles":["super_admin"]}'
+```
+
+El contenedor conserva sus datos entre ejecuciones. Para empezar de cero (o al cambiar a una rama con otras migraciones): `docker rm -fv exchange-rates-dev-postgres`.
 
 Salida del terminal
 ```bash
@@ -191,12 +212,7 @@ CI corre lo mismo en el job `integration` con contenedores de servicio Postgres 
 
 ## Importación masiva (CLI offline)
 
-Mismo motor que `GET /v1/{country}/holidays?year=YYYY  → Feriados nacionales que usan los calendarios de publicación
-
-Las respuestas de tasas traen published_at (publicación real), value_date y valid_from, además de ETag /
-Cache-Control (enviar If-None-Match para recibir 304 Not Modified). `timestamp` se mantiene por compatibilidad.
-
-POST /admin/providers/{code}/import`, sin el tope de 50 MB del upload:
+Mismo motor que `POST /admin/providers/{code}/import`, sin el tope de 50 MB del upload:
 
 ```bash
 cargo run --bin importer -- --provider ve_bcv --file ./historico.csv                 # genérico date,currency,rate[,inverted_rate]
@@ -240,10 +256,21 @@ GET /v1/ve/promedio/usd                → Dólar Promedio: media de los proveed
                                          campo `average`).
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Histórico almacenado (raw|daily|weekly|monthly)
+GET /v1/{country}/holidays?year=YYYY   → Feriados nacionales que usan los calendarios de publicación
 GET /v1/events?provider=&country=&currency=&events=
                                        → Server-Sent Events: rate.published / rate.effective / provider.fetch_failed
                                          (data = el mismo cuerpo del webhook). Reconectar con Last-Event-ID
                                          reenvía lo perdido. Detrás de nginx responde con X-Accel-Buffering: no.
+
+POST /auth/register | /auth/login     → Cuenta + tokens ({access_token (15 min), refresh_token}; requiere JWT_SECRET)
+POST /auth/refresh | /auth/logout     → Rotar el refresh token / cerrar la sesión
+GET  /me                              → Perfil (Authorization: Bearer <access_token>)
+GET|POST /me/keys, DELETE /me/keys/{id} → API keys `xrk_live_…` (POST muestra la clave completa una sola vez)
+GET|POST /me/webhooks                  → Suscripciones propias de webhooks (POST devuelve el secreto de firma una sola vez; solo destinos públicos)
+GET|DELETE /me/webhooks/{id}, GET /me/webhooks/{id}/deliveries, POST /me/webhooks/{id}/test
+GET  /me/usage                        → Plan, prueba, uso de hoy/del mes frente a los límites, historial por clave
+     Cualquier ruta /v1 + `X-Api-Key: xrk_…` → cuenta contra las cuotas del plan (429 + Retry-After al superarlas;
+                                         headers X-RateLimit-Limit/Remaining/Reset). Sin clave: límite por IP.
 
 POST /admin/providers/{code}/import    → Importación masiva (multipart; requiere ADMIN_API_TOKEN)
 GET  /admin/imports/{id}               → Estado del job de importación
@@ -252,9 +279,22 @@ GET|PUT|DELETE /admin/providers/{code}/notification-policy → Override por prov
 GET|PUT /admin/providers/{code}/affects-average → Si el proveedor cuenta para el promedio del país
 GET|POST /admin/webhooks               → Suscripciones de webhooks (POST devuelve el secreto de firma una sola vez)
 GET|DELETE /admin/webhooks/{id}, GET /admin/webhooks/{id}/deliveries, POST /admin/webhooks/{id}/test
-GET|POST /me/webhooks                  → Suscripciones propias del usuario (mismo contrato; solo destinos públicos)
-GET|DELETE /me/webhooks/{id}, GET /me/webhooks/{id}/deliveries, POST /me/webhooks/{id}/test
+GET /admin/plans, PUT /admin/plans/{code} → Cuotas del plan (null = sin límite) y días de prueba
+PUT /admin/users/{id}/limits           → Cuotas propias del usuario + fin de la prueba
+PUT /admin/api-keys/{id}/limits        → Topes por clave
+GET /admin/me, GET /admin/roles         → Roles de quien llama, rol activo y sus permisos; catálogo de roles de staff
+                                         (`X-Staff-Role: <code>` actúa con otro rol asignado)
+GET /admin/permissions, PUT /admin/roles/{code}/permissions → Catálogo de permisos; qué concede un rol
+                                         (necesita `roles:write`; `super_admin` solo por sí mismo, conservando `users:read` + `roles:write`)
+PUT /admin/me/default-role              → Con cuál de sus propios roles empieza quien llama
+GET /admin/users[?status=&email=&role=&skip=&limit=], GET /admin/users/{id}
+PUT /admin/users/{id}/status|role      → Suspender/bloquear (revoca sesiones y claves al instante) / rol de negocio
+GET|PUT /admin/users/{id}/staff-roles  → Roles de staff (RBAC: super_admin, provider_manager, user_manager,
+                                         billing_manager, read_only_auditor); PUT necesita `roles:write`
+                                         y acepta un `default_role` opcional (el que se usa al iniciar sesión)
 ```
+
+Las respuestas de tasas traen `published_at` (publicación real), `value_date` y `valid_from`, además de `ETag` / `Cache-Control` (enviar `If-None-Match` para recibir `304 Not Modified`). `timestamp` se mantiene por compatibilidad.
 
 OpenAPI / Swagger UI completo se servirá en `/docs` cuando se integre `utoipa` (Fase 4+).
 
