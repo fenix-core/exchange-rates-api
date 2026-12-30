@@ -235,6 +235,10 @@ impl ProviderDescriptor for ResilientProvider {
 		self.inner.cache_ttl_hint()
 	}
 
+	fn supports_invalid_certs(&self) -> bool {
+		self.inner.supports_invalid_certs()
+	}
+
 	fn route_aliases(&self) -> Vec<String> {
 		self.inner.route_aliases()
 	}

@@ -22,7 +22,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
-use reqwest::Client;
+use reqwest::{Certificate, Client, ClientBuilder};
 use rust_decimal::Decimal;
 use scraper::{Html, Selector};
 use serde_json::{json, Value as JsonValue};
@@ -69,12 +69,20 @@ const SPANISH_MONTHS: &[(&str, u32)] = &[
 
 const VE_UTC_OFFSET_SECS: i32 = -4 * 3600;
 
+/// Sectigo intermediates that sign BCV's certificate (OV since 2026-11, DV the
+/// year before; both expire in 2036). Its server sends an unrelated one, so the
+/// chain cannot be built without them.
+const INTERMEDIATE_CERTS: [&[u8]; 2] =
+	[include_bytes!("certs/sectigo_ov_r36.pem"), include_bytes!("certs/sectigo_dv_r36.pem")];
+
 
 
 pub struct BcvProvider {
-	client:           Client,
-	home_url:         String,
-	history_base_url: String,
+	client:            Client,
+	/// Skips certificate validation; only for `FetchContext::accept_invalid_certs`.
+	unverified_client: Client,
+	home_url:          String,
+	history_base_url:  String,
 }
 
 impl BcvProvider {
@@ -85,17 +93,30 @@ impl BcvProvider {
 	/// Point at other servers (tests). `history_base_url` is the directory
 	/// holding `2_1_2{q}{yy}_smc.xls`.
 	pub fn with_endpoints(home_url: impl Into<String>, history_base_url: impl Into<String>) -> Self {
-		Self { client: build_client(), home_url: home_url.into(), history_base_url: history_base_url.into() }
+		Self {
+			client:            build_client(),
+			unverified_client: build_unverified_client(),
+			home_url:          home_url.into(),
+			history_base_url:  history_base_url.into(),
+		}
 	}
 
 	async fn download(&self, url: &str, ctx: &FetchContext) -> Result<reqwest::Response, ProviderError> {
-		let response = self
-			.client
+		let client = if ctx.accept_invalid_certs {
+			warn!(url, "BCV: fetching WITHOUT validating its TLS certificate (temporary exception).");
+			&self.unverified_client
+		} else {
+			&self.client
+		};
+		let response = client
 			.get(url)
 			.timeout(ctx.timeout)
 			.header("User-Agent", ctx.user_agent.as_str())
 			.send()
-			.await?;
+			.await
+			// The error itself only says "error sending request"; an invalid
+			// certificate is in its cause.
+			.inspect_err(|error| warn!(url, cause = root_cause(error), "BCV: request failed."))?;
 		// 429 → RateLimited (Retry-After honoured), other non-2xx → SchemaChanged.
 		http::check_status(response.status(), response.headers())?;
 		Ok(response)
@@ -206,16 +227,36 @@ impl Default for BcvProvider {
 	}
 }
 
+fn client_builder() -> ClientBuilder {
+	Client::builder().user_agent(
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.4896.127 Safari/537.36",
+	)
+}
+
+/// Validates the certificate against the system roots plus the intermediates
+/// BCV does not send.
 fn build_client() -> Client {
-	Client::builder()
-		.user_agent(
-			"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.4896.127 Safari/537.36",
-		)
-		// BCV occasionally serves an invalid intermediate cert chain — accept until proper roots are pinned.
-		// TODO: pin the actual CA chain once it stabilizes.
-		.danger_accept_invalid_certs(true)
+	let intermediates = INTERMEDIATE_CERTS.map(|pem| Certificate::from_pem(pem).expect("bundled certificate is valid PEM"));
+	client_builder()
+		.tls_certs_merge(intermediates)
 		.build()
 		.expect("Failed to build reqwest client for BcvProvider")
+}
+
+fn build_unverified_client() -> Client {
+	client_builder()
+		.tls_danger_accept_invalid_certs(true)
+		.build()
+		.expect("Failed to build reqwest client for BcvProvider")
+}
+
+/// Innermost message of an error chain.
+fn root_cause(error: &dyn std::error::Error) -> String {
+	let mut cause = error;
+	while let Some(source) = cause.source() {
+		cause = source;
+	}
+	cause.to_string()
 }
 
 
@@ -262,6 +303,10 @@ impl ProviderDescriptor for BcvProvider {
 
 	fn cache_ttl_hint(&self) -> Option<Duration> {
 		Some(CACHE_TTL)
+	}
+
+	fn supports_invalid_certs(&self) -> bool {
+		true
 	}
 }
 
@@ -601,6 +646,37 @@ mod tests {
 			["/", "/files/2_1_2d26_smc.xls", "/files/2_1_2c26_smc.xls"],
 			"no rate in force in this quarter's (missing) file → previous quarter tried"
 		);
+	}
+
+	#[tokio::test]
+	async fn invalid_certificate_is_rejected_unless_accepted() {
+		let url = mock_http::serve_self_signed(homepage("2026-10-05", "871,36890000")).await;
+		let provider = BcvProvider::with_endpoints(format!("{url}/"), format!("{url}/files/"));
+		let strict = context("2026-10-04T16:00:00Z", false);
+
+		let Err(ProviderError::Network(error)) = provider.fetch(&strict).await else { panic!("must reject the certificate") };
+		assert!(root_cause(&error).contains("certificate"), "{}", root_cause(&error));
+
+		let accepted = FetchContext { accept_invalid_certs: true, ..strict.clone() };
+		assert_eq!(provider.fetch(&accepted).await.unwrap().len(), 5);
+		assert!(provider.fetch(&strict).await.is_err(), "validated again on the next fetch");
+	}
+
+	/// Real upstream call, certificate validated; opt-in with
+	/// `LIVE_PROVIDER_TESTS=1` so CI never depends on third-party availability.
+	#[tokio::test]
+	async fn live_fetch() {
+		if std::env::var("LIVE_PROVIDER_TESTS").as_deref() != Ok("1") {
+			return;
+		}
+		let provider = BcvProvider::new();
+		let ctx = FetchContext::new(Duration::from_secs(40), "test");
+		let homepage = provider.fetch(&ctx).await.unwrap();
+		assert_eq!(homepage.len(), 5);
+		let history = provider.history(&ctx).await;
+		assert!(!history.is_empty(), "workbook downloaded and parsed");
+		println!("BCV live: {:?}", homepage.iter().map(|rate| (&rate.currency, rate.published_at.to_rfc3339(), rate.rate.to_string())).collect::<Vec<_>>());
+		println!("BCV live workbook: {} rates", history.len());
 	}
 
 	#[test]

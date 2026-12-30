@@ -76,6 +76,9 @@ pub const DELETE_USERS: &str = "users:delete";
 pub const ROUTE_PERMISSIONS: &[(Method, &str, &str)] = &[
 	(Method::GET, "/admin/providers/{code}/affects-average", "providers:read"),
 	(Method::PUT, "/admin/providers/{code}/affects-average", "providers:write"),
+	(Method::GET, "/admin/providers/{code}/tls-exception", "providers:tls_read"),
+	(Method::PUT, "/admin/providers/{code}/tls-exception", "providers:tls_write"),
+	(Method::DELETE, "/admin/providers/{code}/tls-exception", "providers:tls_write"),
 	(Method::GET, "/admin/notification-policy", "notifications:read"),
 	(Method::PUT, "/admin/notification-policy", "notifications:write"),
 	(Method::GET, "/admin/providers/{code}/notification-policy", "notifications:read"),

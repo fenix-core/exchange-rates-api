@@ -88,6 +88,7 @@ src/
 | `GET\|POST /me/webhooks`, `GET\|DELETE /me/webhooks/{id}`, `GET /me/webhooks/{id}/deliveries`, `POST /me/webhooks/{id}/test` | webhooks propios (uuid, tope por usuario, protección SSRF) |
 | `GET /admin/plans`, `PUT /admin/plans/{code}`, `PUT /admin/users/{id}/limits`, `PUT /admin/api-keys/{id}/limits` | límites configurables |
 | `GET /admin/me`, `PUT /admin/me/default-role`, `GET /admin/roles`, `GET /admin/permissions`, `POST /admin/roles`, `PUT\|DELETE /admin/roles/{code}`, `PUT /admin/roles/{code}/permissions`, `GET /admin/users[/{id}]`, `POST /admin/users`, `PUT /admin/users/{id}/status\|role`, `GET\|PUT /admin/users/{id}/staff-roles` | administración de cuentas y RBAC; el personal actúa con un solo rol a la vez (cabecera `X-Staff-Role`, o el predeterminado de `users.default_roles_id`) |
+| `GET\|PUT\|DELETE /admin/providers/{code}/tls-exception` | acepta por un tiempo el certificado no válido de una fuente (solo BCV) |
 | `POST /admin/providers/{code}/import` | multipart; CSV/TSV/PSV/TXT o `native` (versionado); 202 + job en background |
 | `GET /admin/imports/{id}` | estado del job |
 
@@ -110,13 +111,14 @@ Outbox `domain_events` (`rate.published`, `rate.effective` diferido a `valid_fro
 - **Configuración**: `AppConfig` se lee una vez y se valida al arrancar; con valores inválidos el proceso termina con la lista completa. `APP_MODE`: `auto` (default, puede degradar), `persistent` (producción: DB, migraciones y cache externa obligatorias) o `stateless`.
 - **Roles**: `APP_ROLE` = `all` (default), `api` (HTTP + SSE, escalable) o `worker` (scheduler + despachador, uno solo; sirve únicamente `/health/*`).
 - **Proveedores**: `PROVIDERS_ENABLED` elige cuáles se registran. Cada uno va envuelto en un circuit breaker que se abre tras `PROVIDER_CIRCUIT_THRESHOLD` fallas seguidas o ante un 429.
+- **Certificados TLS**: siempre se validan. El servidor del BCV envía un intermedio equivocado, así que los correctos van en el binario (`src/providers/ve/certs/`). Si la validación falla, `PUT /admin/providers/ve_bcv/tls-exception` la omite por un tiempo (`providers.accept_invalid_certs_until`): se lee antes de cada intento, sin reiniciar, y sin base de datos no aplica.
 - **Apagado**: SIGTERM/SIGINT cierra los streams, drena HTTP, espera las tareas de fondo y vuelca el uso de API keys dentro de `SHUTDOWN_GRACE_PERIOD_S`.
 
 ## Tests y CI
 
 - `cargo test` → unitarias (sin servicios externos).
 - `cargo test -- --ignored` → `#[sqlx::test]` + Redis (≈ 90 tests): repos, servicio, scheduler, importador, endpoints, admin. Requiere un cluster bootstrapeado con `.github/ci/test-db-roles.sql`.
-- `LIVE_PROVIDER_TESTS=1` → llamadas reales a BCRA, TRM, Binance (y Banxico con token).
+- `LIVE_PROVIDER_TESTS=1` → llamadas reales a BCV, BCRA, TRM, Binance (y Banxico con token).
 - CI (`.github/workflows/ci.yaml`): job `Build and Test` (build + tests + `clippy --all-targets -D warnings`, bloqueante) + job `Integration Tests` con servicios Postgres 19 y Redis 8 + job `Dependency licenses and advisories` (`cargo deny check licenses advisories` con [`deny.toml`](../../deny.toml); **solo advertencia**, no bloquea). Rust fijado en `rust-toolchain.toml` (lo usan CI, los builders Docker y el rustup local); actions e imágenes con versión exacta, cache `Swatinem/rust-cache`, runs de PR cancelados por un push nuevo. `cargo fmt --check` queda comentado hasta el PR que formatee el código.
 - `.github/workflows/docker.yaml`: build sin push de las imágenes alpine y debian cuando cambian `docker/*.Dockerfile`, `Cargo.toml` o `Cargo.lock` (en `main` además calienta la cache que reutiliza el publish).
 - `.github/workflows/publish.yaml` (release publicado): reutiliza `ci.yaml` (`workflow_call`) y luego construye y pushea a Docker Hub un job por variante (debian → `vX.Y.Z` + `latest`; alpine → `vX.Y.Z-alpine` + `alpine`), `linux/amd64` (Intel/Ryzen, Linux/Windows, VPS Contabo). GHCR (spec 14) sigue pendiente.

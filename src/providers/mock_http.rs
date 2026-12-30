@@ -94,3 +94,35 @@ pub async fn serve_routes(routes: Vec<Route>) -> (String, Arc<Mutex<Vec<String>>
 	});
 	(format!("http://{address}"), requested)
 }
+
+/// Serve `body` over HTTPS with a certificate for `localhost` that nobody
+/// trusts. Returns the base URL (`https://localhost:PORT`).
+pub async fn serve_self_signed(body: Vec<u8>) -> String {
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+	use tokio_rustls::rustls::{crypto::aws_lc_rs, pki_types::PrivateKeyDer, ServerConfig};
+
+	let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+	let key = PrivateKeyDer::Pkcs8(certified.signing_key.serialize_der().into());
+	let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+		.with_safe_default_protocol_versions()
+		.unwrap()
+		.with_no_client_auth()
+		.with_single_cert(vec![certified.cert.der().clone()], key)
+		.unwrap();
+	let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let port = listener.local_addr().unwrap().port();
+	tokio::spawn(async move {
+		while let Ok((socket, _)) = listener.accept().await {
+			// A client that rejects the certificate fails the handshake.
+			let Ok(mut stream) = acceptor.accept(socket).await else { continue };
+			let mut request = [0u8; 4096];
+			let _ = stream.read(&mut request).await;
+			let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+			let _ = stream.write_all(head.as_bytes()).await;
+			let _ = stream.write_all(&body).await;
+			let _ = stream.shutdown().await;
+		}
+	});
+	format!("https://localhost:{port}")
+}

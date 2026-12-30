@@ -296,3 +296,80 @@ async fn scheduled_tick_honours_the_publication_calendar(pool: PgPool) {
 		FetchRunOutcome::SkippedNonBusinessDay
 	));
 }
+
+/// The TLS exception end to end against a server nobody trusts: rejected,
+/// accepted while the exception lasts, rejected again — same `AppState`
+/// throughout, so nothing had to restart.
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn tls_exception_applies_without_restart(pool: PgPool) {
+	use axum::body::Body;
+	use axum::http::{Request, StatusCode};
+	use serde_json::json;
+
+	use crate::providers::{mock_http, ve::bcv::BcvProvider};
+
+	const TOKEN: &str = "test-admin-token-0123456789abcdef";
+	const URI: &str = "/admin/providers/ve_bcv/tls-exception";
+
+	let homepage = r#"<span class="date-display-single" content="2026-10-05T00:00:00-04:00">x</span>
+		<div class="views-row views-row-1"><div id="dolar"><div class="centrado"><strong>871,3689</strong></div></div></div>"#;
+	let url = mock_http::serve_self_signed(homepage.into()).await;
+	let bcv = Arc::new(BcvProvider::with_endpoints(format!("{url}/"), format!("{url}/files/")));
+	let state = state_with(pool.clone(), vec![bcv, ScriptedProvider::new("ve_binance_p2p", vec![])])
+		.with_admin_token(Some(Arc::from(TOKEN)));
+	fast_retry_policy(&pool, BCV, 1).await;
+	let call = |method: &str, uri: &str, body: &str| {
+		let request = Request::builder()
+			.method(method)
+			.uri(uri)
+			.header("authorization", format!("Bearer {TOKEN}"))
+			.header("content-type", "application/json")
+			.body(Body::from(body.to_string()))
+			.unwrap();
+		send(state.clone(), request)
+	};
+
+	assert!(matches!(run_fetch_with_retry(&state, BCV).await, FetchRunOutcome::FailedAfterRetries { .. }), "validated by default");
+	let (status, _, body) = call("GET", URI, "").await;
+	assert_eq!((status, &body["data"]["active"]), (StatusCode::OK, &json!(false)), "{body}");
+
+	for hours in ["0", "721"] {
+		assert_eq!(call("PUT", URI, &format!(r#"{{"hours": {hours}}}"#)).await.0, StatusCode::BAD_REQUEST);
+	}
+	let (status, _, body) = call("PUT", "/admin/providers/ve_binance_p2p/tls-exception", "{}").await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "always validated: {body}");
+	assert_eq!(call("PUT", "/admin/providers/ve_nope/tls-exception", "{}").await.0, StatusCode::NOT_FOUND);
+	assert_eq!(rates_count(&pool).await, 0);
+
+	// Setting it also fetches the rates, in the background.
+	let (status, _, body) = call("PUT", URI, "{}").await;
+	assert_eq!((status, &body["data"]["active"]), (StatusCode::OK, &json!(true)), "{body}");
+	for _ in 0..100 {
+		if rates_count(&pool).await > 0 {
+			break;
+		}
+		tokio::time::sleep(Duration::from_millis(50)).await;
+	}
+	assert_eq!(rates_count(&pool).await, 1, "fetched right away");
+
+	// What a scheduled tick or a live request would do, without the lock.
+	let provider = state.provider_registry.get(BCV).unwrap();
+	let accepted = || super::job::accept_invalid_certs(Some(&pool), provider.as_ref(), BCV);
+	assert!(accepted().await);
+	assert!(!super::job::accept_invalid_certs(None, provider.as_ref(), BCV).await, "no database: validated");
+
+	sqlx::query("UPDATE providers SET accept_invalid_certs_until = now() - interval '1 second' WHERE code = $1")
+		.bind(BCV)
+		.execute(&pool)
+		.await
+		.unwrap();
+	assert!(!accepted().await, "expired");
+	assert_eq!(call("GET", URI, "").await.2["data"]["active"], json!(false));
+
+	assert_eq!(call("PUT", URI, r#"{"hours": 1}"#).await.0, StatusCode::OK);
+	assert!(accepted().await);
+	let (status, _, body) = call("DELETE", URI, "").await;
+	assert_eq!((status, &body["data"]["active"]), (StatusCode::OK, &json!(false)), "{body}");
+	assert!(!accepted().await, "removed");
+}

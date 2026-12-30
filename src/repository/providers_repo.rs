@@ -11,6 +11,7 @@
 //   * `.ai/specs/02-database.md` — providers schema (section 3).
 //   * `.ai/specs/03-orm.md` — sqlx conventions, repository pattern.
 
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
 /// Resolve a provider `code` (e.g. `"ve_bcv"`, `"ar_bcra"`) to its internal
@@ -249,6 +250,42 @@ pub async fn set_affects_average(pool: &PgPool, code: &str, value: bool) -> Resu
 	sqlx::query("UPDATE providers SET affects_average = $2 WHERE code = $1 AND is_active AND kind <> 'aggregator'")
 		.bind(code)
 		.bind(value)
+		.execute(pool)
+		.await
+		.map(|result| result.rows_affected() > 0)
+}
+
+/// Whether the provider's invalid TLS certificates are accepted right now
+/// (`accept_invalid_certs_until` still ahead).
+pub async fn accepts_invalid_certs(pool: &PgPool, code: &str) -> Result<bool, sqlx::Error> {
+	sqlx::query_scalar::<_, bool>("SELECT COALESCE(accept_invalid_certs_until > now(), false) FROM providers WHERE code = $1")
+		.bind(code)
+		.fetch_optional(pool)
+		.await
+		.map(|accepted| accepted.unwrap_or(false))
+}
+
+/// End of the exception in force. Outer `None`: no such provider; inner
+/// `None`: certificates are validated (never set, removed or expired).
+pub async fn invalid_certs_until(pool: &PgPool, code: &str) -> Result<Option<Option<DateTime<Utc>>>, sqlx::Error> {
+	sqlx::query_scalar(
+		"SELECT CASE WHEN accept_invalid_certs_until > now() THEN accept_invalid_certs_until END
+		 FROM providers WHERE code = $1 AND is_active",
+	)
+	.bind(code)
+	.fetch_optional(pool)
+	.await
+}
+
+/// Set (or, with `None`, remove) the exception. `false`: no such provider.
+pub async fn set_invalid_certs_until(
+	pool:  &PgPool,
+	code:  &str,
+	until: Option<DateTime<Utc>>,
+) -> Result<bool, sqlx::Error> {
+	sqlx::query("UPDATE providers SET accept_invalid_certs_until = $2 WHERE code = $1 AND is_active")
+		.bind(code)
+		.bind(until)
 		.execute(pool)
 		.await
 		.map(|result| result.rows_affected() > 0)
