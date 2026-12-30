@@ -332,13 +332,22 @@ Un provider puede exponer los archivos que publica su fuente (`history_archive()
 | Ruta | Permiso |
 |---|---|
 | `GET /admin/import-formats` | `imports:read` |
-| `GET /admin/imports` (últimas 100, sin `error_log`) | `imports:read` |
+| `GET /admin/imports` (últimas 100, sin `error_log` ni `change_log`) | `imports:read` |
 | `GET /admin/providers/{code}/history-files` | `imports:read` |
 | `POST /admin/providers/{code}/history-files/import` ← `{"file", "dry_run"?}` | `imports:write` |
 
 - Los nombres se leen del listado del BCV, no se deducen: `2_1_2a21_smc.xls` y `2_1_2c23_smc.xls` existen pero están incompletos; los buenos son `2_1_2a21_smc_58.xls` y `2_1_2c23_smc_60.xls`.
 - El cliente solo envía el nombre. Si no cumple el patrón es 404 sin llamar a la fuente; la URL se arma con una base fija.
 - Si la fuente no responde: 502.
+
+### Qué cambia en `rates`
+
+Toda importación guarda su efecto en `bulk_imports`; con `dry_run` es el efecto **esperado**, comparando con lo guardado en ese momento:
+
+- `rates_new`, `rates_changed`, `rates_unchanged`: agregadas, sobrescritas con otro valor e iguales. `NULL` si el job no terminó o es anterior a estas columnas.
+- `change_log`: `{"changes": [{currency, trade_side, value_date, old_rate, new_rate}], "truncated"}`, máx. 1000. Es el único registro del valor anterior.
+
+Los contadores salen en `GET /admin/imports` y `GET /admin/imports/{id}`; la lista, solo en el segundo. El valor anterior lo devuelve la misma sentencia que escribe (`RETURNING old`, Postgres 18+). Si solo difieren los metadatos (`source_hash`, `raw`) cuenta como igual.
 
 ### Seed BCV v2 (vigente)
 

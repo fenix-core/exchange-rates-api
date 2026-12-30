@@ -203,17 +203,38 @@ pub async fn insert_rate<'e, E: sqlx::PgExecutor<'e>>(
 	Ok(row.map(|(rates_id,)| rates_id))
 }
 
+/// What storing one imported rate does, or would do, to `rates`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpsertOutcome {
+	New,
+	/// Stored with another value, which is overwritten.
+	Changed { old_rate: Decimal, new_rate: Decimal },
+	/// Same value; only its metadata (`source_hash`, `raw`) differs.
+	Refreshed,
+	Unchanged,
+}
+
+impl UpsertOutcome {
+	fn from_rates(old_rate: Option<Decimal>, new_rate: Decimal) -> Self {
+		match old_rate {
+			None => Self::New,
+			Some(old_rate) if old_rate == new_rate => Self::Refreshed,
+			Some(old_rate) => Self::Changed { old_rate, new_rate },
+		}
+	}
+}
+
 /// Insert-or-correct used by the bulk importer (spec 08 "ON CONFLICT
 /// strategy"): an existing row for the same `(provider, currency,
 /// published_at, trade_side)` is overwritten only when its `source_hash` differs, so
 /// re-importing the same file is a no-op and a corrected file fixes
-/// history. Returns `Some(rates_id)` when a row was inserted or updated,
-/// `None` when the stored row was already identical.
+/// history. The replaced value comes from the same statement (`RETURNING
+/// old`), so a concurrent write cannot falsify it.
 pub async fn upsert_rate(
 	pool:  &PgPool,
 	input: InsertRate,
-) -> Result<Option<i64>, sqlx::Error> {
-	let row: Option<(i64,)> = sqlx::query_as(
+) -> Result<UpsertOutcome, sqlx::Error> {
+	let row: Option<(Option<Decimal>, Decimal)> = sqlx::query_as(
 		"INSERT INTO rates (
 		     providers_id, currencies_id, base_currencies_id,
 		     rate, inverted_rate,
@@ -230,7 +251,7 @@ pub async fn upsert_rate(
 		     raw           = EXCLUDED.raw,
 		     fetched_at    = now()
 		 WHERE rates.source_hash IS DISTINCT FROM EXCLUDED.source_hash
-		 RETURNING rates_id",
+		 RETURNING old.rate, new.rate",
 	)
 	.bind(input.providers_id)
 	.bind(input.currencies_id)
@@ -247,7 +268,31 @@ pub async fn upsert_rate(
 	.fetch_optional(pool)
 	.await?;
 
-	Ok(row.map(|(rates_id,)| rates_id))
+	Ok(row.map_or(UpsertOutcome::Unchanged, |(old, new)| UpsertOutcome::from_rates(old, new)))
+}
+
+/// What [`upsert_rate`] would do now, without writing. The new value is
+/// rounded by the database, as it would be when stored.
+pub async fn preview_upsert(pool: &PgPool, input: &InsertRate) -> Result<UpsertOutcome, sqlx::Error> {
+	let row: Option<(Decimal, Decimal, bool)> = sqlx::query_as(
+		"SELECT rate, $5::NUMERIC(28, 12), source_hash IS DISTINCT FROM $6
+		 FROM rates
+		 WHERE providers_id = $1 AND currencies_id = $2 AND published_at = $3 AND trade_side = $4",
+	)
+	.bind(input.providers_id)
+	.bind(input.currencies_id)
+	.bind(input.published_at)
+	.bind(input.trade_side)
+	.bind(input.rate)
+	.bind(&input.source_hash)
+	.fetch_optional(pool)
+	.await?;
+
+	Ok(match row {
+		None => UpsertOutcome::New,
+		Some((_, _, false)) => UpsertOutcome::Unchanged,
+		Some((old, new, true)) => UpsertOutcome::from_rates(Some(old), new),
+	})
 }
 
 /// Most recent active rate for `(provider, quote currency)`, ordered by

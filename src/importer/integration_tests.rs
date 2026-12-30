@@ -126,6 +126,7 @@ async fn native_bcv_workbook_imports_and_reimport_is_idempotent(pool: PgPool) {
 	let again = run_import(&pool, job(&pool, BCV_XLS, ImportFormat::Native, false).await).await;
 	assert_eq!(again.progress, "completed");
 	assert_eq!(again.rates_written, 0, "identical rows are not rewritten");
+	assert_eq!((again.rates_new, again.rates_changed, again.rates_unchanged), (0, 0, 10));
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -160,12 +161,24 @@ async fn reimport_with_different_value_corrects_history(pool: PgPool) {
 	run_import(&pool, job(&pool, GENERIC_CSV, ImportFormat::Csv, false).await).await;
 
 	let corrected = std::env::temp_dir().join(format!("corrected-{}.csv", uuid::Uuid::new_v4()));
-	std::fs::write(&corrected, "date,currency,rate\n2026-09-28,USD,850.9900\n").unwrap();
-	let summary = run_import(&pool, job(&pool, corrected.to_str().unwrap(), ImportFormat::Csv, false).await).await;
+	std::fs::write(&corrected, "date,currency,rate\n2026-09-25,USD,848.10\n2026-09-28,USD,850.9900\n2026-09-28,EUR,960.44\n").unwrap();
+	let expected = json!([{
+		"currency": "USD", "trade_side": "mid", "value_date": "2026-09-28", "old_rate": "850.12", "new_rate": "850.99",
+	}]);
+	// The dry run announces exactly what the import then does. EUR (960.4400)
+	// is rewritten because its hash differs, but it is the same rate.
+	for (dry_run, written) in [(true, 0), (false, 3)] {
+		let job = job(&pool, corrected.to_str().unwrap(), ImportFormat::Csv, dry_run).await;
+		let id = job.bulk_imports_id;
+		let summary = run_import(&pool, job).await;
+		assert_eq!(summary.progress, "completed");
+		assert_eq!(summary.rates_written, written);
+		assert_eq!((summary.rates_new, summary.rates_changed, summary.rates_unchanged), (1, 1, 1));
+		let row = bulk_imports_repo::find_by_id(&pool, id).await.unwrap().unwrap();
+		assert_eq!((row.rates_new, row.rates_changed, row.rates_unchanged), (Some(1), Some(1), Some(1)));
+		assert_eq!(row.change_log.unwrap(), json!({"changes": expected, "truncated": false}));
+	}
 	std::fs::remove_file(&corrected).unwrap();
-
-	assert_eq!(summary.progress, "completed");
-	assert_eq!(summary.rates_written, 1);
 	assert_eq!(stored_rate(&pool, "USD", "2026-09-28T12:00:00Z").await, Some(dec("850.9900")));
 }
 
@@ -176,7 +189,7 @@ async fn dry_run_validates_without_writing(pool: PgPool) {
 	assert_eq!(summary.progress, "completed");
 	assert!(summary.dry_run);
 	assert!(summary.rows_ok > 0);
-	assert_eq!(summary.rates_written, 0);
+	assert_eq!((summary.rates_written, summary.rates_new), (0, 10));
 	let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rates").fetch_one(&pool).await.unwrap();
 	assert_eq!(count, 0);
 }

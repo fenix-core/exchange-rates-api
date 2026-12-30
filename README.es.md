@@ -275,7 +275,7 @@ GET  /me/usage                        → Plan, prueba, uso de hoy/del mes frent
 
 POST /admin/providers/{code}/import    → Importación masiva (multipart; requiere ADMIN_API_TOKEN)
 GET  /admin/imports                    → Últimas importaciones
-GET  /admin/imports/{id}               → Estado del job de importación
+GET  /admin/imports/{id}               → Estado del job y tasas que cambió (o cambiaría, si solo valida)
 GET  /admin/import-formats             → Proveedores con formato de archivo nativo
 GET  /admin/providers/{code}/history-files         → Archivos que publica la fuente (BCV)
 POST /admin/providers/{code}/history-files/import  → Descargar uno e importarlo
