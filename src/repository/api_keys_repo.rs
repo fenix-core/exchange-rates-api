@@ -20,12 +20,15 @@ pub struct ApiKeyRow {
 	pub allowed_countries: Option<Vec<String>>,
 	pub expires_at:        Option<DateTime<Utc>>,
 	pub last_used_at:      Option<DateTime<Utc>>,
+	/// The key's own caps; `None` = only the account's limits apply.
+	pub daily_quota:       Option<i32>,
+	pub monthly_quota:     Option<i32>,
 	pub status:            String,
 	pub created_at:        DateTime<Utc>,
 }
 
 const KEY_COLUMNS: &str = "uuid, prefix::TEXT AS prefix, name, scopes, allowed_providers, allowed_countries,
-	expires_at, last_used_at, status::TEXT AS status, created_at";
+	expires_at, last_used_at, daily_quota, monthly_quota, status::TEXT AS status, created_at";
 
 /// What authentication needs about a key, joined with its owner's state.
 #[derive(Debug, Clone, FromRow)]
