@@ -286,7 +286,7 @@ PUT /admin/api-keys/{id}/limits        → Per-key caps
 GET /admin/me, GET /admin/roles         → Caller's roles, active role and its permissions; staff roles catalog
                                          (`X-Staff-Role: <code>` acts with another assigned role)
 GET /admin/permissions, PUT /admin/roles/{code}/permissions → Permission catalog; what a role grants
-                                         (needs `roles:permissions`; `super_admin` only by itself, and it keeps
+                                         (needs `roles:permissions`, and adds only what the caller has; `super_admin` only by itself, and it keeps
                                          `users:read` and every `roles:*`)
 PUT /admin/me/default-role              → Which of the caller's own roles they start with
 GET /admin/users[?status=&email=&role=&skip=&limit=], GET /admin/users/{id}

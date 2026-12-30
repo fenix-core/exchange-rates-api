@@ -308,6 +308,8 @@ pub async fn list_permissions(State(state): State<AppState>) -> Result<Json<Json
 	Ok(Json(json!({ "data": rbac_repo::list_permissions(pool(&state)?).await? })))
 }
 
+/// Except `super_admin`, nobody adds to a role a permission their active role
+/// lacks: otherwise `roles:permissions` would be a way to get all of them.
 pub async fn put_role_permissions(
 	State(state): State<AppState>,
 	Extension(principal): Extension<AdminPrincipal>,
@@ -327,6 +329,15 @@ pub async fn put_role_permissions(
 			"invalid-permissions",
 			format!("`{SUPER_ADMIN}` must keep {SUPER_ADMIN_PERMISSIONS:?}"),
 		));
+	}
+	if !principal.acts_as(SUPER_ADMIN) {
+		let roles = rbac_repo::list_roles(pool(&state)?).await?;
+		let current = roles.iter().find(|role| role.code == code).map_or(&[][..], |role| &role.permissions);
+		let beyond: Vec<&String> =
+			permissions.iter().filter(|permission| !current.contains(permission) && !principal.has(permission)).collect();
+		if !beyond.is_empty() {
+			return Err(AppError::Forbidden(format!("cannot grant permissions you do not have: {beyond:?}")));
+		}
 	}
 	let permissions: Vec<String> = permissions.into_iter().collect();
 	match rbac_repo::set_role_permissions(pool(&state)?, &code, &permissions).await? {

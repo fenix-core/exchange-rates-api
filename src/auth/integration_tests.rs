@@ -621,6 +621,36 @@ async fn role_permissions_can_be_edited(pool: PgPool) {
 	assert_eq!(edit("super_admin", &sam_token, json!(everything)).await.0, StatusCode::OK, "it can grant itself the rest back");
 }
 
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn nobody_grants_permissions_they_lack(pool: PgPool) {
+	let state = auth_state(pool).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let (mia, token, _) = account(&state, "mia@example.com").await;
+	let uri = format!("/admin/users/{mia}/staff-roles");
+	let roles = json!({"roles": ["user_manager", "read_only_auditor"], "default_role": "user_manager"});
+	assert_eq!(send(state.clone(), admin_request("PUT", &uri, ADMIN_TOKEN, Some(roles))).await.0, StatusCode::OK);
+	let edit = |role: &str, bearer: &str, permissions: JsonValue| {
+		let uri = format!("/admin/roles/{role}/permissions");
+		send(state.clone(), admin_request("PUT", &uri, bearer, Some(json!({"permissions": permissions}))))
+	};
+	let own = json!(["users:read", "roles:read", "roles:permissions"]);
+	assert_eq!(edit("user_manager", ADMIN_TOKEN, own).await.0, StatusCode::OK);
+
+	let wider = json!(["users:read", "roles:read", "roles:permissions", "roles:assign"]);
+	assert_eq!(edit("user_manager", &token, wider).await.0, StatusCode::FORBIDDEN, "her own role");
+	assert_eq!(edit("provider_manager", &token, json!(["users:delete"])).await.0, StatusCode::FORBIDDEN, "nor another");
+	assert_eq!(
+		edit("provider_manager", &token, json!(["providers:read", "billing:read"])).await.0,
+		StatusCode::FORBIDDEN,
+		"granted by a role she holds but is not acting with"
+	);
+	assert_eq!(edit("nobody", &token, json!(["users:read"])).await.0, StatusCode::NOT_FOUND);
+
+	// She may keep what the role already had, remove from it and add what she has.
+	assert_eq!(edit("provider_manager", &token, json!(["providers:read", "users:read"])).await.0, StatusCode::OK);
+	assert_eq!(edit("provider_manager", &token, json!(["providers:read", "providers:write"])).await.0, StatusCode::FORBIDDEN, "removed: not hers to return");
+}
+
 /// Each permission opens its own routes and no other, and the catalog offers
 /// nothing that is not required somewhere.
 #[sqlx::test(migrations = "./migrations")]
