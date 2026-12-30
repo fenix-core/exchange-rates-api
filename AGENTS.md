@@ -12,7 +12,7 @@ La documentación propia vive en [`.ai/`](.ai/README.md). El plan, los checklist
 4. **Vigencia de las tasas:** reglas declarativas en JSONB, no en código ([ADR 0003](.ai/decisions/0003-validity-rule-jsonb.md)).
 5. **Configuración:** solo con `config::Reader` (`src/config/`), nunca `env::var` suelto. Un valor inválido impide arrancar ([ADR 0015](.ai/decisions/0015-typed-validated-config.md)).
 6. **Errores:** `AppError` (`src/error.rs`), que responde RFC 7807. La causa interna va al log, no al cliente.
-7. **Idioma:** código, comentarios, logs, commits y PR en inglés; docs de `.ai/` en español. Nombres descriptivos (`index`, no `i`).
+7. **Idioma:** código, comentarios, logs, commits y PR en inglés; docs de `.ai/` en español. README en ambos (`README.md` y `README.es.md`: todo cambio va en los dos). Nombres descriptivos (`index`, no `i`).
 8. **Dependencias:** solo OSS o con capa gratuita permanente, y nunca GPL/AGPL: la licencia es BUSL-1.1.
 9. **Git:** nunca commit directo a `main`; rama `<tipo>/<kebab>` con `--no-track` y PR. Sin `Co-Authored-By`. Activar el hook una vez: `git config core.hooksPath .githooks`.
 10. **No re-discutir** un ADR aceptado: se cambia con otro ADR.

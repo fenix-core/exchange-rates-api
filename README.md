@@ -212,12 +212,7 @@ CI runs the same thing in the `integration` job with Postgres + Redis service co
 
 ## Bulk import (offline CLI)
 
-Same engine as `GET /v1/{country}/holidays?year=YYYY  → National holidays used by the publication calendars
-
-Rate responses carry published_at (real publication), value_date and valid_from, plus ETag /
-Cache-Control (send If-None-Match to get 304 Not Modified). `timestamp` is kept for compatibility.
-
-POST /admin/providers/{code}/import`, without the 50 MB upload cap:
+Same engine as `POST /admin/providers/{code}/import`, without the 50 MB upload cap:
 
 ```bash
 cargo run --bin importer -- --provider ve_bcv --file ./history.csv                 # generic date,currency,rate[,inverted_rate]
@@ -261,6 +256,7 @@ GET /v1/ve/promedio/usd                → Dólar Promedio: mean of the VE provi
                                          rate route to include the average ({CUR}_AVERAGE rows / `average` field).
 GET /v1/{country}/{provider}/{currency}/history?from=&to=&granularity=&skip=&limit=
                                        → Stored history (raw|daily|weekly|monthly)
+GET /v1/{country}/holidays?year=YYYY   → National holidays used by the publication calendars
 GET /v1/events?provider=&country=&currency=&events=
                                        → Server-Sent Events: rate.published / rate.effective / provider.fetch_failed
                                          (data = the webhook body). Reconnect with Last-Event-ID to replay missed
@@ -299,6 +295,8 @@ GET|PUT /admin/users/{id}/staff-roles  → Staff roles (RBAC: super_admin, provi
                                          billing_manager, read_only_auditor); PUT needs `roles:assign`
                                          and takes an optional `default_role` (the one used after sign-in)
 ```
+
+Rate responses carry `published_at` (real publication), `value_date` and `valid_from`, plus `ETag` / `Cache-Control` (send `If-None-Match` to get `304 Not Modified`). `timestamp` is kept for compatibility.
 
 Full OpenAPI / Swagger UI will be served at `/docs` once `utoipa` is wired (Phase 4+).
 
