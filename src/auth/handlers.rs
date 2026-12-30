@@ -7,6 +7,7 @@
 //   POST   /auth/refresh    {refresh_token}             → 200 rotated tokens
 //   POST   /auth/logout     {refresh_token}             → 204 (session revoked)
 //   GET    /me                                          → profile
+//   PUT    /me/password     {current_password, new_password} → 200 new tokens (other sessions end)
 //   GET    /me/usage                                    → plan, limits, today / month usage
 //   GET    /me/keys                                     → API keys (no secrets)
 //   POST   /me/keys         {name, expires_in_days?, allowed_countries?, allowed_providers?}
@@ -23,7 +24,7 @@ use axum::http::header::{CACHE_CONTROL, PRAGMA};
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,7 @@ pub fn router(state: AppState) -> Router<AppState> {
 		.route("/auth/login", post(login))
 		.route("/auth/refresh", post(refresh))
 		.route("/auth/logout", post(logout))
+		.route("/me/password", put(change_password))
 		.route_layer(middleware::from_fn_with_state(state, rate_limit::limit_auth_endpoints));
 	Router::new()
 		.merge(credentials)
@@ -95,6 +97,12 @@ pub struct LoginRequest {
 #[derive(Debug, Deserialize)]
 pub struct RefreshRequest {
 	refresh_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PasswordChange {
+	current_password: String,
+	new_password:     String,
 }
 
 #[derive(Debug, Serialize)]
@@ -256,6 +264,29 @@ async fn logout(State(state): State<AppState>, Json(request): Json<RefreshReques
 
 async fn me(auth: UserAuth) -> Json<UserView> {
 	Json(UserView::from(&auth.user))
+}
+
+/// Ends every session, in case someone else had the old password, and starts a
+/// new one for the caller. Access tokens already issued last until they expire.
+/// A wrong current password is a 400: the caller's token is still valid.
+async fn change_password(
+	State(state): State<AppState>,
+	auth: UserAuth,
+	Json(request): Json<PasswordChange>,
+) -> Result<Json<TokenPair>, AppError> {
+	let (config, pool) = auth_dependencies(&state)?;
+	password::validate(&request.new_password)?;
+	let wrong = || AppError::bad_request("invalid-current-password", "the current password is not correct");
+	if !password::verify_async(request.current_password, Some(auth.user.password_hash.clone())).await? {
+		info!(target: "auth", user = %auth.uuid, "password change rejected");
+		return Err(wrong());
+	}
+	let new_hash = password::hash_async(request.new_password).await?;
+	if !users_repo::change_password(pool, auth.users_id, &auth.user.password_hash, &new_hash).await? {
+		return Err(wrong());
+	}
+	info!(target: "audit", user = %auth.uuid, "password changed");
+	issue_tokens(config, pool, &auth.user, Uuid::new_v4()).await.map(Json)
 }
 
 #[derive(Debug, Serialize)]

@@ -84,6 +84,7 @@ src/
 | `POST /auth/register\|login\|refresh\|logout` | cuentas (requiere `JWT_SECRET` + DB); access token 15 min + refresh rotativo |
 | `GET /me`, `GET\|POST /me/keys`, `DELETE /me/keys/{id}` | perfil y API keys `xrk_{env}_{prefix}_{secret}` (la key completa se muestra una vez) |
 | `GET /me/usage` | plan, trial, uso hoy/mes vs límites, historial por key |
+| `PUT /me/password` | cambia la contraseña propia y cierra las demás sesiones |
 | `GET\|POST /me/webhooks`, `GET\|DELETE /me/webhooks/{id}`, `GET /me/webhooks/{id}/deliveries`, `POST /me/webhooks/{id}/test` | webhooks propios (uuid, tope por usuario, protección SSRF) |
 | `GET /admin/plans`, `PUT /admin/plans/{code}`, `PUT /admin/users/{id}/limits`, `PUT /admin/api-keys/{id}/limits` | límites configurables |
 | `GET /admin/me`, `PUT /admin/me/default-role`, `GET /admin/roles`, `GET /admin/permissions`, `PUT /admin/roles/{code}/permissions`, `GET /admin/users[/{id}]`, `POST /admin/users`, `PUT /admin/users/{id}/status\|role`, `GET\|PUT /admin/users/{id}/staff-roles` | administración de cuentas y RBAC; el personal actúa con un solo rol a la vez (cabecera `X-Staff-Role`, o el predeterminado de `users.default_roles_id`) |

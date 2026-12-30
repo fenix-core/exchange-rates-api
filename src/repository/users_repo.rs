@@ -8,7 +8,10 @@
 
 use chrono::{DateTime, Utc};
 use sqlx::{AssertSqlSafe, FromRow, PgPool};
+
 use uuid::Uuid;
+
+use super::refresh_tokens_repo;
 
 #[derive(Debug, Clone, FromRow)]
 pub struct UserRow {
@@ -73,6 +76,24 @@ pub async fn find_by_id(pool: &PgPool, users_id: i64) -> Result<Option<UserRow>,
 		.bind(users_id)
 		.fetch_optional(pool)
 		.await
+}
+
+/// Replace the password and end every session. `false` when `current_hash` is
+/// no longer the stored one (changed meanwhile); nothing is changed then.
+pub async fn change_password(pool: &PgPool, users_id: i64, current_hash: &str, new_hash: &str) -> Result<bool, sqlx::Error> {
+	let mut transaction = pool.begin().await?;
+	let updated = sqlx::query("UPDATE users SET password_hash = $3 WHERE users_id = $1 AND password_hash = $2")
+		.bind(users_id)
+		.bind(current_hash)
+		.bind(new_hash)
+		.execute(&mut *transaction)
+		.await?;
+	if updated.rows_affected() == 0 {
+		return Ok(false);
+	}
+	refresh_tokens_repo::revoke_all_for_user(&mut *transaction, users_id).await?;
+	transaction.commit().await?;
+	Ok(true)
 }
 
 pub async fn touch_last_login(pool: &PgPool, users_id: i64) -> Result<(), sqlx::Error> {

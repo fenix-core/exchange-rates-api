@@ -111,6 +111,36 @@ async fn refresh_rotates_and_reuse_revokes_the_family(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
+async fn changing_the_password_ends_the_other_sessions(pool: PgPool) {
+	const NEW_PASSWORD: &str = "a different battery";
+	let state = auth_state(pool);
+	let (_, token, refresh) = account(&state, "ana@example.com").await;
+	let change = |bearer: &str, current: &str, new: &str| {
+		let mut request = post("/me/password", json!({"current_password": current, "new_password": new}), Some(bearer));
+		*request.method_mut() = axum::http::Method::PUT;
+		send(state.clone(), request)
+	};
+	let login = |password: &str| send(state.clone(), post("/auth/login", json!({"email": "ana@example.com", "password": password}), None));
+	let renew = |token: &str| send(state.clone(), post("/auth/refresh", json!({"refresh_token": token}), None));
+
+	assert_eq!(change("wrong", PASSWORD, NEW_PASSWORD).await.0, StatusCode::UNAUTHORIZED);
+	let (status, _, body) = change(&token, "not the password", NEW_PASSWORD).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	assert!(body["type"].as_str().unwrap().ends_with("invalid-current-password"), "{body}");
+	assert_eq!(change(&token, PASSWORD, "short").await.0, StatusCode::BAD_REQUEST);
+	assert_eq!(login(PASSWORD).await.0, StatusCode::OK, "nothing changed yet");
+
+	let (status, headers, tokens) = change(&token, PASSWORD, NEW_PASSWORD).await;
+	assert_eq!(status, StatusCode::OK, "{tokens}");
+	assert_eq!(headers["cache-control"], "no-store");
+	assert_eq!(login(PASSWORD).await.0, StatusCode::UNAUTHORIZED);
+	assert_eq!(login(NEW_PASSWORD).await.0, StatusCode::OK);
+	assert_eq!(renew(&refresh).await.0, StatusCode::UNAUTHORIZED, "previous sessions ended");
+	assert_eq!(renew(tokens["refresh_token"].as_str().unwrap()).await.0, StatusCode::OK, "the caller stays signed in");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
 async fn api_keys_are_shown_once_validated_and_revocable(pool: PgPool) {
 	let state = auth_state(pool.clone());
 	let registered = register(&state, "dev@example.com").await;

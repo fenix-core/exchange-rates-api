@@ -114,13 +114,13 @@ pub async fn revoke_family_of(pool: &PgPool, token_hash: &str) -> Result<bool, s
 }
 
 /// Revoke every live token of a user (password change, ban).
-pub async fn revoke_all_for_user(pool: &PgPool, users_id: i64) -> Result<u64, sqlx::Error> {
+pub async fn revoke_all_for_user<'e>(executor: impl PgExecutor<'e>, users_id: i64) -> Result<u64, sqlx::Error> {
 	let result = sqlx::query(
 		"UPDATE refresh_tokens SET status = 'revoked', revoked_at = now(), is_active = false
 		 WHERE users_id = $1 AND status <> 'revoked'",
 	)
 	.bind(users_id)
-	.execute(pool)
+	.execute(executor)
 	.await?;
 	Ok(result.rows_affected())
 }
