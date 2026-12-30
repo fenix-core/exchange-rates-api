@@ -72,6 +72,12 @@ pub fn router(state: AppState) -> Router<AppState> {
 			"/admin/providers/{code}/affects-average",
 			get(providers::get_affects_average).put(providers::put_affects_average),
 		)
+		.route(
+			"/admin/providers/{code}/tls-exception",
+			get(providers::get_tls_exception)
+				.put(providers::put_tls_exception)
+				.delete(providers::delete_tls_exception),
+		)
 		.route("/admin/webhooks", get(notifications::list_webhooks).post(notifications::create_webhook))
 		.route("/admin/webhooks/{id}", get(notifications::get_webhook).delete(notifications::delete_webhook))
 		.route("/admin/webhooks/{id}/deliveries", get(notifications::list_deliveries))

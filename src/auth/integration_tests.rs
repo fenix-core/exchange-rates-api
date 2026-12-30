@@ -594,7 +594,7 @@ async fn role_permissions_can_be_edited(pool: PgPool) {
 	let plans = || send(state.clone(), admin_request("GET", "/admin/plans", &token, None));
 
 	let (_, _, catalog) = send(state.clone(), admin_request("GET", "/admin/permissions", &token, None)).await;
-	assert_eq!(catalog["data"].as_array().unwrap().len(), 25);
+	assert_eq!(catalog["data"].as_array().unwrap().len(), 27);
 	assert_eq!(catalog["data"][0]["code"], "providers:read");
 
 	assert_eq!(plans().await.0, StatusCode::FORBIDDEN, "now cached");
@@ -799,7 +799,7 @@ async fn splitting_permissions_keeps_the_access_of_every_role(pool: PgPool) {
 
 	let roles = crate::repository::rbac_repo::list_roles(&pool).await.unwrap();
 	let of = |code: &str| roles.iter().find(|role| role.code == code).unwrap().permissions.join(" ");
-	assert_eq!(roles.iter().find(|role| role.code == "super_admin").unwrap().permissions.len(), 25);
+	assert_eq!(roles.iter().find(|role| role.code == "super_admin").unwrap().permissions.len(), 27);
 	assert_eq!(of("provider_manager"), "imports:read imports:write notifications:read providers:read webhooks:read", "edited role");
 	assert_eq!(of("billing_manager"), "billing:read billing:write roles:read users:read");
 	assert_eq!(of("read_only_auditor"), "billing:read notifications:read providers:read roles:read users:read webhooks:read");
@@ -961,4 +961,21 @@ async fn admin_routes_mount_with_accounts_even_without_the_shared_token(pool: Pg
 	assert_eq!(status, StatusCode::FORBIDDEN, "mounted, but not staff");
 	let (status, _, _) = send(state, admin_request("GET", "/admin/me", ADMIN_TOKEN, None)).await;
 	assert_eq!(status, StatusCode::UNAUTHORIZED, "no shared token configured");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn tls_exception_needs_its_own_permission(pool: PgPool) {
+	let state = auth_state(pool).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let (ana, token, _) = account(&state, "ana@example.com").await;
+	let roles = json!({"roles": ["provider_manager"]});
+	let (status, _, body) = send(state.clone(), admin_request("PUT", &format!("/admin/users/{ana}/staff-roles"), ADMIN_TOKEN, Some(roles))).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert!(body["data"]["permissions"].as_array().unwrap().contains(&json!("providers:write")));
+
+	let uri = "/admin/providers/ve_bcv/tls-exception";
+	for (method, payload) in [("GET", None), ("PUT", Some(json!({}))), ("DELETE", None)] {
+		let (status, _, body) = send(state.clone(), admin_request(method, uri, &token, payload)).await;
+		assert_eq!(status, StatusCode::FORBIDDEN, "{method}: {body}");
+	}
 }

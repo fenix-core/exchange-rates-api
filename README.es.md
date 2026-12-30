@@ -277,6 +277,7 @@ GET  /admin/imports/{id}               → Estado del job de importación
 GET|PUT /admin/notification-policy     → Política global de canales (channels + events)
 GET|PUT|DELETE /admin/providers/{code}/notification-policy → Override por proveedor (DELETE = heredar) + política efectiva
 GET|PUT /admin/providers/{code}/affects-average → Si el proveedor cuenta para el promedio del país
+GET|PUT|DELETE /admin/providers/{code}/tls-exception → Aceptar por un tiempo el certificado TLS no válido de una fuente (solo BCV; {"hours"}, 168 por defecto, máximo 720)
 GET|POST /admin/webhooks               → Suscripciones de webhooks (POST devuelve el secreto de firma una sola vez)
 GET|DELETE /admin/webhooks/{id}, GET /admin/webhooks/{id}/deliveries, POST /admin/webhooks/{id}/test
 GET /admin/plans, PUT /admin/plans/{code} → Cuotas del plan (null = sin límite) y días de prueba

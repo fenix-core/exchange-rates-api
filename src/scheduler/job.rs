@@ -434,7 +434,11 @@ async fn run_attempts(
 				}
 			};
 
-		let ctx = build_fetch_context(previous_hashes.clone());
+		// Read on every attempt: an exception set meanwhile applies to the next one.
+		let ctx = FetchContext {
+			accept_invalid_certs: accept_invalid_certs(Some(pool), provider.as_ref(), provider_code).await,
+			..build_fetch_context(previous_hashes.clone())
+		};
 		match provider.fetch(&ctx).await {
 			Ok(rates) => {
 				let inserted = match rate_service::persist_raw_rates(pool, providers_id, &rates).await {
@@ -618,7 +622,21 @@ pub fn build_fetch_context(previous_hashes: HashMap<CurrencyCode, String>) -> Fe
 		timeout:          DEFAULT_FETCH_TIMEOUT,
 		user_agent:       DEFAULT_USER_AGENT.to_string(),
 		include_history:  false,
+		accept_invalid_certs: false,
 	}
+}
+
+/// Whether staff currently accept invalid TLS certificates from this source.
+/// Certificates are validated in every other case: no database, database
+/// error, or a provider that does not support the exception.
+pub async fn accept_invalid_certs(pool: Option<&PgPool>, provider: &dyn ExchangeProvider, provider_code: &str) -> bool {
+	let Some(pool) = pool.filter(|_| provider.supports_invalid_certs()) else {
+		return false;
+	};
+	providers_repo::accepts_invalid_certs(pool, provider_code).await.unwrap_or_else(|error| {
+		warn!(provider = provider_code, %error, "DB error reading the TLS exception — validating the certificate.");
+		false
+	})
 }
 
 /// Release the fetch lock only when we still own it. GET + DEL is not

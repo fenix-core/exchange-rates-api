@@ -200,6 +200,10 @@ pub struct FetchContext {
 	/// ahead. Set by the stateless API path, where there is no stored
 	/// history; scheduled fetches leave it off.
 	pub include_history: bool,
+	/// Accept an invalid TLS certificate from the source. Only set while staff
+	/// keep a temporary exception for it (`providers.accept_invalid_certs_until`);
+	/// ignored by providers without `supports_invalid_certs`.
+	pub accept_invalid_certs: bool,
 }
 
 impl FetchContext {
@@ -210,6 +214,7 @@ impl FetchContext {
 			timeout,
 			user_agent: user_agent.into(),
 			include_history: false,
+			accept_invalid_certs: false,
 		}
 	}
 }
@@ -389,6 +394,12 @@ pub trait ProviderDescriptor: Send + Sync {
 	/// not match the provider's publication cadence.
 	fn cache_ttl_hint(&self) -> Option<Duration> {
 		None
+	}
+
+	/// Whether staff may temporarily accept this source's invalid TLS
+	/// certificates (`FetchContext::accept_invalid_certs`).
+	fn supports_invalid_certs(&self) -> bool {
+		false
 	}
 
 	/// Extra public route segments that resolve to this provider

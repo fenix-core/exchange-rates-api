@@ -36,7 +36,7 @@ use crate::error::AppError;
 use crate::models::{RateResponse, RatesListResponse};
 use crate::providers::calendar::CalendarPolicy;
 use crate::providers::{ExchangeProvider, FetchContext, ProviderKind, RawRate, TradeSide};
-use crate::scheduler::job::build_fetch_context;
+use crate::scheduler::job::{accept_invalid_certs, build_fetch_context};
 use crate::services::rate_service::{self, RateSelection};
 
 /// Entry point of the read side, borrowed per request.
@@ -258,7 +258,11 @@ async fn load_rates(
 
 	// Without a DB there is no stored history to tell the rate in force from
 	// one published ahead: ask the source for its recent history too.
-	let fetch_context = FetchContext { include_history: stateless, ..build_fetch_context(Default::default()) };
+	let fetch_context = FetchContext {
+		include_history: stateless,
+		accept_invalid_certs: accept_invalid_certs(state.pool.as_ref(), provider.as_ref(), &resolved.code).await,
+		..build_fetch_context(Default::default())
+	};
 	let fetched = provider.fetch(&fetch_context).await.map_err(|error| {
 		warn!(provider = resolved.code, %error, "Live fetch failed.");
 		AppError::Upstream(format!("{} fetch failed: {error}", resolved.display_name))
