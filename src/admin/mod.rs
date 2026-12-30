@@ -46,7 +46,7 @@ pub fn router(state: AppState) -> Router<AppState> {
 	Router::new()
 		.route("/admin/me", get(users::me))
 		.route("/admin/me/default-role", put(users::put_my_default_role))
-		.route("/admin/users", get(users::list_users))
+		.route("/admin/users", get(users::list_users).post(users::create_user))
 		.route("/admin/users/{id}", get(users::get_user))
 		.route("/admin/users/{id}/status", put(users::put_status))
 		.route("/admin/users/{id}/role", put(users::put_role))
