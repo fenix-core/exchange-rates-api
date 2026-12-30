@@ -285,8 +285,10 @@ PUT /admin/api-keys/{id}/limits        → Topes por clave
 GET /admin/me, GET /admin/roles         → Roles de quien llama, rol activo y sus permisos; catálogo de roles de staff
                                          (`X-Staff-Role: <code>` actúa con otro rol asignado)
 GET /admin/permissions, PUT /admin/roles/{code}/permissions → Catálogo de permisos; qué concede un rol
-                                         (necesita `roles:permissions`; `super_admin` solo por sí mismo, y conserva
-                                         `users:read` y todos los `roles:*`)
+                                         (necesita `roles:permissions`, y solo añade lo que tiene quien llama; `super_admin` solo por sí mismo, y conserva
+                                         `users:read` y `roles:read|assign|permissions`)
+POST /admin/roles                      → Crear un rol ({name, description?, permissions}), solo con permisos que tiene quien llama
+PUT|DELETE /admin/roles/{code}         → Renombrar ({name, description?}) / eliminar (409 mientras alguna cuenta lo tenga); no los de fábrica
 PUT /admin/me/default-role              → Con cuál de sus propios roles empieza quien llama
 GET /admin/users[?status=&email=&role=&skip=&limit=], GET /admin/users/{id}
 POST /admin/users                      → Crear una cuenta ({email, password, locale?}), sin roles de staff

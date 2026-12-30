@@ -591,7 +591,7 @@ async fn role_permissions_can_be_edited(pool: PgPool) {
 	let plans = || send(state.clone(), admin_request("GET", "/admin/plans", &token, None));
 
 	let (_, _, catalog) = send(state.clone(), admin_request("GET", "/admin/permissions", &token, None)).await;
-	assert_eq!(catalog["data"].as_array().unwrap().len(), 22);
+	assert_eq!(catalog["data"].as_array().unwrap().len(), 25);
 	assert_eq!(catalog["data"][0]["code"], "providers:read");
 
 	assert_eq!(plans().await.0, StatusCode::FORBIDDEN, "now cached");
@@ -649,6 +649,71 @@ async fn nobody_grants_permissions_they_lack(pool: PgPool) {
 	// She may keep what the role already had, remove from it and add what she has.
 	assert_eq!(edit("provider_manager", &token, json!(["providers:read", "users:read"])).await.0, StatusCode::OK);
 	assert_eq!(edit("provider_manager", &token, json!(["providers:read", "providers:write"])).await.0, StatusCode::FORBIDDEN, "removed: not hers to return");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn roles_are_created_renamed_and_deleted(pool: PgPool) {
+	let state = auth_state(pool).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let (mia, token, _) = account(&state, "mia@example.com").await;
+	let (leo, leo_token, _) = account(&state, "leo@example.com").await;
+	let call = |method: &str, uri: &str, bearer: &str, body: Option<JsonValue>| send(state.clone(), admin_request(method, uri, bearer, body));
+	let assign = |user: &str, roles: JsonValue| {
+		let uri = format!("/admin/users/{user}/staff-roles");
+		send(state.clone(), admin_request("PUT", &uri, ADMIN_TOKEN, Some(json!({"roles": roles}))))
+	};
+	let role = |name: &str, permissions: JsonValue| Some(json!({"name": name, "description": " Tickets ", "permissions": permissions}));
+
+	let (status, _, body) = call("POST", "/admin/roles", ADMIN_TOKEN, role(" Atención al cliente ", json!(["users:read", "roles:read"]))).await;
+	assert_eq!(status, StatusCode::CREATED, "{body}");
+	assert_eq!(
+		body["data"],
+		json!({"code": "atencion_al_cliente", "name": "Atención al cliente", "description": "Tickets",
+			"is_system": false, "permissions": ["roles:read", "users:read"]})
+	);
+	for (name, permissions, expected) in [
+		("ATENCIÓN AL CLIENTE", json!(["users:read"]), StatusCode::CONFLICT),
+		("super admin", json!(["users:read"]), StatusCode::CONFLICT),
+		("  ", json!(["users:read"]), StatusCode::BAD_REQUEST),
+		(&"x".repeat(61), json!(["users:read"]), StatusCode::BAD_REQUEST),
+		("Empty", json!([]), StatusCode::BAD_REQUEST),
+		("Unknown", json!(["users:fly"]), StatusCode::BAD_REQUEST),
+	] {
+		assert_eq!(call("POST", "/admin/roles", ADMIN_TOKEN, role(name, permissions)).await.0, expected, "{name}");
+	}
+	let (_, _, body) = call("POST", "/admin/roles", ADMIN_TOKEN, role("Super-admin", json!(["users:read"]))).await;
+	assert_eq!(body["data"]["code"], "super_admin_2", "never the code of another role");
+
+	// Whoever creates roles gives them only what they have.
+	let creator = role("Creator", json!(["users:read", "roles:read", "roles:create"]));
+	assert_eq!(call("POST", "/admin/roles", ADMIN_TOKEN, creator).await.0, StatusCode::CREATED);
+	assert_eq!(assign(&mia, json!(["creator"])).await.0, StatusCode::OK);
+	assert_eq!(call("POST", "/admin/roles", &token, role("Mine", json!(["users:read"]))).await.0, StatusCode::CREATED);
+	assert_eq!(call("POST", "/admin/roles", &token, role("More", json!(["users:read", "users:status"]))).await.0, StatusCode::FORBIDDEN);
+
+	// The new role works, and a rename reaches its holders at once.
+	assert_eq!(assign(&leo, json!(["atencion_al_cliente"])).await.0, StatusCode::OK);
+	assert_eq!(call("GET", "/admin/users", &leo_token, None).await.0, StatusCode::OK);
+	let uri = "/admin/roles/atencion_al_cliente";
+	assert_eq!(call("PUT", uri, ADMIN_TOKEN, Some(json!({"name": "Creator"}))).await.0, StatusCode::CONFLICT);
+	assert_eq!(call("PUT", uri, ADMIN_TOKEN, Some(json!({"name": "Soporte"}))).await.0, StatusCode::OK);
+	assert_eq!(call("PUT", uri, ADMIN_TOKEN, Some(json!({"name": "SOPORTE"}))).await.0, StatusCode::OK, "its own name");
+	let (_, _, me) = call("GET", "/admin/me", &leo_token, None).await;
+	assert_eq!(me["data"]["roles"], json!([{"code": "atencion_al_cliente", "name": "SOPORTE"}]));
+
+	// Deleted only once nobody holds it; deleted accounts do not count.
+	assert_eq!(call("DELETE", uri, ADMIN_TOKEN, None).await.0, StatusCode::CONFLICT);
+	let deleted = Some(json!({"status": "deleted"}));
+	assert_eq!(call("PUT", &format!("/admin/users/{leo}/status"), ADMIN_TOKEN, deleted).await.0, StatusCode::OK);
+	assert_eq!(call("DELETE", uri, ADMIN_TOKEN, None).await.0, StatusCode::NO_CONTENT);
+	assert_eq!(call("DELETE", uri, ADMIN_TOKEN, None).await.0, StatusCode::NOT_FOUND);
+	assert_eq!(call("PUT", uri, ADMIN_TOKEN, Some(json!({"name": "Gone"}))).await.0, StatusCode::NOT_FOUND);
+
+	for built_in in ["super_admin", "user_manager"] {
+		let uri = format!("/admin/roles/{built_in}");
+		assert_eq!(call("DELETE", &uri, ADMIN_TOKEN, None).await.0, StatusCode::FORBIDDEN, "{built_in}");
+		assert_eq!(call("PUT", &uri, ADMIN_TOKEN, Some(json!({"name": "Other"}))).await.0, StatusCode::FORBIDDEN, "{built_in}");
+	}
 }
 
 /// Each permission opens its own routes and no other, and the catalog offers
@@ -731,7 +796,7 @@ async fn splitting_permissions_keeps_the_access_of_every_role(pool: PgPool) {
 
 	let roles = crate::repository::rbac_repo::list_roles(&pool).await.unwrap();
 	let of = |code: &str| roles.iter().find(|role| role.code == code).unwrap().permissions.join(" ");
-	assert_eq!(roles.iter().find(|role| role.code == "super_admin").unwrap().permissions.len(), 22);
+	assert_eq!(roles.iter().find(|role| role.code == "super_admin").unwrap().permissions.len(), 25);
 	assert_eq!(of("provider_manager"), "imports:read imports:write notifications:read providers:read webhooks:read", "edited role");
 	assert_eq!(of("billing_manager"), "billing:read billing:write roles:read users:read");
 	assert_eq!(of("read_only_auditor"), "billing:read notifications:read providers:read roles:read users:read webhooks:read");

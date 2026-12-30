@@ -5,7 +5,7 @@
 // active rows count at every hop.
 
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 
 /// A staff role assigned to a user, with the permissions it grants.
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
@@ -57,6 +57,142 @@ pub async fn list_roles(pool: &PgPool) -> Result<Vec<RoleRow>, sqlx::Error> {
 	)
 	.fetch_all(pool)
 	.await
+}
+
+#[derive(Debug)]
+pub enum RoleCreation {
+	Created(RoleRow),
+	NameTaken,
+	UnknownPermissions(Vec<String>),
+}
+
+/// Create a role. Its code is `base_code`, with a number added when taken.
+pub async fn create_role(
+	pool:             &PgPool,
+	base_code:        &str,
+	name:             &str,
+	description:      Option<&str>,
+	permission_codes: &[String],
+) -> Result<RoleCreation, sqlx::Error> {
+	let unknown = unknown_permissions(pool, permission_codes).await?;
+	if !unknown.is_empty() {
+		return Ok(RoleCreation::UnknownPermissions(unknown));
+	}
+	let mut transaction = pool.begin().await?;
+	let mut code = base_code.to_string();
+	let mut suffix = 1;
+	let roles_id: i64 = loop {
+		let created = sqlx::query_scalar(
+			"INSERT INTO roles (code, name, description) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING roles_id",
+		)
+		.bind(&code)
+		.bind(name)
+		.bind(description)
+		.fetch_optional(&mut *transaction)
+		.await?;
+		if let Some(roles_id) = created {
+			break roles_id;
+		}
+		let name_taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM roles WHERE lower(name) = lower($1))")
+			.bind(name)
+			.fetch_one(&mut *transaction)
+			.await?;
+		if name_taken {
+			return Ok(RoleCreation::NameTaken);
+		}
+		suffix += 1;
+		code = format!("{base_code}_{suffix}");
+	};
+	grant(&mut transaction, roles_id, permission_codes).await?;
+	transaction.commit().await?;
+	Ok(RoleCreation::Created(RoleRow {
+		code,
+		name: name.to_string(),
+		description: description.map(str::to_string),
+		is_system: false,
+		permissions: permission_codes.to_vec(),
+	}))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RoleRename {
+	/// Saved; carries the users holding the role, whose cached roles are stale.
+	Saved(Vec<i64>),
+	UnknownRole,
+	BuiltIn,
+	NameTaken,
+}
+
+pub async fn rename_role(pool: &PgPool, code: &str, name: &str, description: Option<&str>) -> Result<RoleRename, sqlx::Error> {
+	let mut transaction = pool.begin().await?;
+	let (roles_id, is_system) = match lock_role(&mut transaction, code).await? {
+		Some(role) => role,
+		None => return Ok(RoleRename::UnknownRole),
+	};
+	if is_system {
+		return Ok(RoleRename::BuiltIn);
+	}
+	let renamed = sqlx::query("UPDATE roles SET name = $2, description = $3 WHERE roles_id = $1")
+		.bind(roles_id)
+		.bind(name)
+		.bind(description)
+		.execute(&mut *transaction)
+		.await;
+	match renamed {
+		Err(sqlx::Error::Database(error)) if error.is_unique_violation() => return Ok(RoleRename::NameTaken),
+		other => other?,
+	};
+	let holders = holders(&mut transaction, roles_id).await?;
+	transaction.commit().await?;
+	Ok(RoleRename::Saved(holders))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RoleDeletion {
+	Deleted,
+	UnknownRole,
+	BuiltIn,
+	/// Accounts holding it, which would lose their access.
+	InUse(i64),
+}
+
+/// Delete a role nobody holds. Deleted accounts do not count.
+pub async fn delete_role(pool: &PgPool, code: &str) -> Result<RoleDeletion, sqlx::Error> {
+	let mut transaction = pool.begin().await?;
+	// The lock also holds back an assignment made at the same time.
+	let (roles_id, is_system) = match lock_role(&mut transaction, code).await? {
+		Some(role) => role,
+		None => return Ok(RoleDeletion::UnknownRole),
+	};
+	if is_system {
+		return Ok(RoleDeletion::BuiltIn);
+	}
+	let in_use: i64 = sqlx::query_scalar(
+		"SELECT COUNT(*) FROM user_roles ur JOIN users u ON u.users_id = ur.users_id
+		 WHERE ur.roles_id = $1 AND u.status <> 'deleted'",
+	)
+	.bind(roles_id)
+	.fetch_one(&mut *transaction)
+	.await?;
+	if in_use > 0 {
+		return Ok(RoleDeletion::InUse(in_use));
+	}
+	sqlx::query("DELETE FROM roles WHERE roles_id = $1").bind(roles_id).execute(&mut *transaction).await?;
+	transaction.commit().await?;
+	Ok(RoleDeletion::Deleted)
+}
+
+/// Id of an active role and whether it is built in. The lock makes
+/// simultaneous changes to one role apply one after the other.
+async fn lock_role(connection: &mut PgConnection, code: &str) -> Result<Option<(i64, bool)>, sqlx::Error> {
+	sqlx::query_as("SELECT roles_id, is_system FROM roles WHERE code = $1 AND is_active AND status = 'active' FOR UPDATE")
+		.bind(code)
+		.fetch_optional(connection)
+		.await
+}
+
+async fn holders(connection: &mut PgConnection, roles_id: i64) -> Result<Vec<i64>, sqlx::Error> {
+	sqlx::query_scalar("SELECT users_id FROM user_roles WHERE roles_id = $1").bind(roles_id).fetch_all(connection).await
 }
 
 /// Change the default among the roles already assigned to the user. `false`
@@ -155,30 +291,41 @@ pub enum RolePermissionsUpdate {
 	UnknownPermissions(Vec<String>),
 }
 
+async fn unknown_permissions(pool: &PgPool, codes: &[String]) -> Result<Vec<String>, sqlx::Error> {
+	let known: Vec<String> =
+		sqlx::query_scalar("SELECT code FROM permissions WHERE code = ANY($1) AND is_active AND status = 'active'")
+			.bind(codes)
+			.fetch_all(pool)
+			.await?;
+	Ok(codes.iter().filter(|code| !known.contains(code)).cloned().collect())
+}
+
+async fn grant(connection: &mut PgConnection, roles_id: i64, permission_codes: &[String]) -> Result<(), sqlx::Error> {
+	sqlx::query(
+		"INSERT INTO role_permissions (roles_id, permissions_id)
+		 SELECT $1, permissions_id FROM permissions WHERE code = ANY($2)
+		 ON CONFLICT (roles_id, permissions_id) DO UPDATE SET is_active = true, status = 'active'",
+	)
+	.bind(roles_id)
+	.bind(permission_codes)
+	.execute(connection)
+	.await?;
+	Ok(())
+}
+
 /// Replace the permissions a role grants. Nothing changes unless `Saved`.
 pub async fn set_role_permissions(
 	pool:             &PgPool,
 	role_code:        &str,
 	permission_codes: &[String],
 ) -> Result<RolePermissionsUpdate, sqlx::Error> {
-	let known: Vec<String> =
-		sqlx::query_scalar("SELECT code FROM permissions WHERE code = ANY($1) AND is_active AND status = 'active'")
-			.bind(permission_codes)
-			.fetch_all(pool)
-			.await?;
-	let unknown: Vec<String> = permission_codes.iter().filter(|code| !known.contains(code)).cloned().collect();
+	let unknown = unknown_permissions(pool, permission_codes).await?;
 	if !unknown.is_empty() {
 		return Ok(RolePermissionsUpdate::UnknownPermissions(unknown));
 	}
 
 	let mut transaction = pool.begin().await?;
-	// The lock makes two simultaneous edits of one role apply one after the other.
-	let role: Option<i64> =
-		sqlx::query_scalar("SELECT roles_id FROM roles WHERE code = $1 AND is_active AND status = 'active' FOR UPDATE")
-			.bind(role_code)
-			.fetch_optional(&mut *transaction)
-			.await?;
-	let Some(roles_id) = role else {
+	let Some((roles_id, _)) = lock_role(&mut transaction, role_code).await? else {
 		return Ok(RolePermissionsUpdate::UnknownRole);
 	};
 	sqlx::query(
@@ -189,19 +336,8 @@ pub async fn set_role_permissions(
 	.bind(permission_codes)
 	.execute(&mut *transaction)
 	.await?;
-	sqlx::query(
-		"INSERT INTO role_permissions (roles_id, permissions_id)
-		 SELECT $1, permissions_id FROM permissions WHERE code = ANY($2)
-		 ON CONFLICT (roles_id, permissions_id) DO UPDATE SET is_active = true, status = 'active'",
-	)
-	.bind(roles_id)
-	.bind(permission_codes)
-	.execute(&mut *transaction)
-	.await?;
-	let holders = sqlx::query_scalar("SELECT users_id FROM user_roles WHERE roles_id = $1")
-		.bind(roles_id)
-		.fetch_all(&mut *transaction)
-		.await?;
+	grant(&mut transaction, roles_id, permission_codes).await?;
+	let holders = holders(&mut transaction, roles_id).await?;
 	transaction.commit().await?;
 	Ok(RolePermissionsUpdate::Saved(holders))
 }
