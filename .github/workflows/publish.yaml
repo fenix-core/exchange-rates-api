@@ -10,8 +10,8 @@ env:
   DOCKER_HUB_REPOSITORY: ${{ vars.DOCKER_HUB_REPOSITORY || format('{0}/exchange-rates-api', vars.DOCKER_HUB_USERNAME) }}
 
 jobs:
-  # Same checks as every PR (build, unit + integration tests, clippy,
-  # dependency report): an image is only published from code that passes.
+  # Same checks as every PR (unit + integration tests, clippy): an image is
+  # only published from code that passes.
   ci:
     name: CI
     uses: ./.github/workflows/ci.yaml
@@ -49,16 +49,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Debian: `vX.Y.Z` + `latest`.
-          - variant: debian
-            tags: |
-              type=ref,event=tag
-              type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
-          # Alpine (static musl): `vX.Y.Z-alpine` + `alpine`.
+          # Debian: `vX.Y.Z`. Disabled to save Actions minutes: nothing deploys it.
+          # `latest` is now the Alpine image; do not publish it from both.
+          # - variant: debian
+          #   tags: |
+          #     type=ref,event=tag
+          # Alpine (static musl): `vX.Y.Z-alpine` + `alpine` + `latest`.
           - variant: alpine
             tags: |
               type=ref,event=tag,suffix=-alpine
               type=raw,value=alpine,enable=${{ !github.event.release.prerelease }}
+              type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
 
     steps:
       - name: Check out the repo

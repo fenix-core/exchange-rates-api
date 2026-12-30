@@ -31,38 +31,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always # Setup Cargo output
 
+# One job on purpose: private repos pay per job, rounded up to the minute, and a
+# second job would compile the whole crate again.
 jobs:
   build-and-test:
     name: Build and Test
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out the repo
-        uses: actions/checkout@v7.0.1
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.101.0 # Keep in sync with rust-toolchain.toml
-        with:
-          components: clippy
-
-      - name: Cache Cargo build
-        uses: Swatinem/rust-cache@v2.9.3
-
-      - name: Build
-        run: cargo build --verbose
-
-      - name: Run tests
-        run: cargo test --verbose
-
-      - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
-
-      # Enable once the codebase is formatted (separate PR: `cargo fmt --all`).
-      # - name: Run Rustfmt
-      #   run: cargo fmt --all --check
-
-  integration:
-    name: Integration Tests (Postgres + Redis)
     runs-on: ubuntu-latest
 
     services:
@@ -97,9 +70,14 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@1.101.0 # Keep in sync with rust-toolchain.toml
+        with:
+          components: clippy
 
       - name: Cache Cargo build
         uses: Swatinem/rust-cache@v2.9.3
+
+      - name: Run tests
+        run: cargo test --verbose
 
       # Project roles + search_path required by the migrations (see the
       # header of the SQL file). `psql` ships with the ubuntu runner image.
@@ -109,24 +87,9 @@ jobs:
       - name: Run integration tests
         run: cargo test --verbose -- --ignored
 
-  dependencies:
-    name: Dependency licenses and advisories (warning only)
-    runs-on: ubuntu-latest
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
 
-    steps:
-      - name: Check out the repo
-        uses: actions/checkout@v7.0.1
-
-      # Reported, never blocking: a new RustSec advisory must not stop a merge
-      # or a release by itself. The step may fail; the job stays green and a
-      # warning annotation points at the findings. See deny.toml.
-      - name: cargo deny (licenses + advisories)
-        id: deny
-        continue-on-error: true
-        uses: EmbarkStudios/cargo-deny-action@v2.1.5
-        with:
-          command: check licenses advisories
-
-      - name: Report findings as a warning
-        if: steps.deny.outcome == 'failure'
-        run: echo "::warning title=cargo deny::Dependency license/advisory findings (non-blocking). See the 'cargo deny' step log and deny.toml."
+      # Enable once the codebase is formatted (separate PR: `cargo fmt --all`).
+      # - name: Run Rustfmt
+      #   run: cargo fmt --all --check
