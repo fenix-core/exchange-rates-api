@@ -101,6 +101,9 @@ pub const ROUTE_PERMISSIONS: &[(Method, &str, &str)] = &[
 	(Method::GET, "/admin/users/{id}/staff-roles", "users:read"),
 	(Method::PUT, "/admin/users/{id}/staff-roles", "roles:assign"),
 	(Method::GET, "/admin/roles", "roles:read"),
+	(Method::POST, "/admin/roles", "roles:create"),
+	(Method::PUT, "/admin/roles/{code}", "roles:update"),
+	(Method::DELETE, "/admin/roles/{code}", "roles:delete"),
 	(Method::GET, "/admin/permissions", "roles:read"),
 	(Method::PUT, "/admin/roles/{code}/permissions", "roles:permissions"),
 ];

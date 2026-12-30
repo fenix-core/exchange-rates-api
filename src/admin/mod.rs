@@ -16,6 +16,7 @@ pub mod imports;
 pub mod limits;
 pub mod notifications;
 pub mod providers;
+pub mod roles;
 pub mod users;
 
 use std::sync::Arc;
@@ -51,9 +52,10 @@ pub fn router(state: AppState) -> Router<AppState> {
 		.route("/admin/users/{id}/status", put(users::put_status))
 		.route("/admin/users/{id}/role", put(users::put_role))
 		.route("/admin/users/{id}/staff-roles", get(users::get_staff_roles).put(users::put_staff_roles))
-		.route("/admin/roles", get(users::list_roles))
-		.route("/admin/roles/{code}/permissions", put(users::put_role_permissions))
-		.route("/admin/permissions", get(users::list_permissions))
+		.route("/admin/roles", get(roles::list_roles).post(roles::create_role))
+		.route("/admin/roles/{code}", put(roles::put_role).delete(roles::delete_role))
+		.route("/admin/roles/{code}/permissions", put(roles::put_role_permissions))
+		.route("/admin/permissions", get(roles::list_permissions))
 		.route("/admin/providers/{code}/import", post(imports::start_import_handler))
 		.route("/admin/imports/{id}", get(imports::get_import_handler))
 		.route(

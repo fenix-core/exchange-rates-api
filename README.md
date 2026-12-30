@@ -287,7 +287,9 @@ GET /admin/me, GET /admin/roles         → Caller's roles, active role and its 
                                          (`X-Staff-Role: <code>` acts with another assigned role)
 GET /admin/permissions, PUT /admin/roles/{code}/permissions → Permission catalog; what a role grants
                                          (needs `roles:permissions`, and adds only what the caller has; `super_admin` only by itself, and it keeps
-                                         `users:read` and every `roles:*`)
+                                         `users:read` and `roles:read|assign|permissions`)
+POST /admin/roles                      → Create a role ({name, description?, permissions}), only with permissions the caller has
+PUT|DELETE /admin/roles/{code}         → Rename ({name, description?}) / delete (409 while an account holds it); not the built-in ones
 PUT /admin/me/default-role              → Which of the caller's own roles they start with
 GET /admin/users[?status=&email=&role=&skip=&limit=], GET /admin/users/{id}
 POST /admin/users                      → Create an account ({email, password, locale?}), without staff roles
