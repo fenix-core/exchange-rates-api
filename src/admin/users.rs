@@ -5,6 +5,7 @@
 //   GET /admin/me                         → caller's kind, roles, active role and its permissions
 //   PUT /admin/me/default-role            ← {"role": "…"}  (one of the caller's own roles)
 //   GET /admin/users?status=&email=&role=&skip=&limit=
+//   POST /admin/users                     ← {"email", "password", "locale"?}  → 201, without staff roles
 //   GET /admin/users/{id}                 → account + staff roles + limits
 //   PUT /admin/users/{id}/status          ← {"status": "active|suspended|banned|deleted"}
 //   PUT /admin/users/{id}/role            ← {"role": "user|developer|admin"}   (business role)
@@ -16,22 +17,25 @@
 //
 // Taking an account out of `active` revokes its sessions and evicts its
 // API keys and permissions from the cache, so it loses access at once.
-// Staff cannot change their own status or staff roles (no self-lockout,
-// no self-escalation); the break-glass token can. Choosing which of their
-// own roles they start with is neither, so any staff member may.
+// Staff cannot change their own status, nor their own staff roles unless
+// they act as `super_admin` and keep it (no self-lockout, no
+// self-escalation); the break-glass token can. Choosing which of their own
+// roles they start with is neither, so any staff member may.
 
 use std::collections::{BTreeSet, HashMap};
 
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value as JsonValue};
 use tracing::info;
 use uuid::Uuid;
 
-use super::access::{evict_permissions, AdminPrincipal};
+use super::access::{evict_permissions, AdminPrincipal, DELETE_USERS};
 use crate::app_state::AppState;
 use crate::auth::extract::evict_api_key;
+use crate::auth::handlers::{create_account, RegisterRequest, UserView};
 use crate::error::AppError;
 use crate::repository::rbac_repo::{self, AssignedRole, RolePermissionsUpdate};
 use crate::repository::{api_keys_repo, refresh_tokens_repo, users_repo};
@@ -43,7 +47,7 @@ const STATUSES: &[&str] = &["active", "suspended", "banned", "deleted"];
 /// [`SUPER_ADMIN_PERMISSIONS`]: with those it can grant itself the rest back,
 /// so no edit leaves the system without someone able to manage roles.
 const SUPER_ADMIN: &str = "super_admin";
-const SUPER_ADMIN_PERMISSIONS: &[&str] = &["users:read", "roles:write"];
+const SUPER_ADMIN_PERMISSIONS: &[&str] = &["users:read", "roles:read", "roles:assign", "roles:permissions"];
 const BUSINESS_ROLES: &[&str] = &["user", "developer", "admin"];
 
 #[derive(Debug, Deserialize)]
@@ -169,6 +173,18 @@ pub async fn list_users(
 	Ok(Json(json!({ "data": users, "meta": { "total": total, "skip": skip, "limit": limit } })))
 }
 
+/// The account starts active and without staff roles: granting them needs
+/// `roles:assign`, through `PUT /admin/users/{id}/staff-roles`.
+pub async fn create_user(
+	State(state): State<AppState>,
+	Extension(principal): Extension<AdminPrincipal>,
+	Json(body): Json<RegisterRequest>,
+) -> Result<(StatusCode, Json<JsonValue>), AppError> {
+	let user = create_account(pool(&state)?, body).await?;
+	info!(target: "audit", user = %user.uuid, by = ?principal.users_id(), "account created");
+	Ok((StatusCode::CREATED, Json(json!({ "data": UserView::from(&user) }))))
+}
+
 pub async fn get_user(State(state): State<AppState>, Path(id): Path<Uuid>) -> Result<Json<JsonValue>, AppError> {
 	let pool = pool(&state)?;
 	let user = user_by_uuid(pool, id).await?;
@@ -202,6 +218,9 @@ pub async fn put_status(
 	let status = body.status.trim();
 	if !STATUSES.contains(&status) {
 		return Err(AppError::bad_request("invalid-status", format!("`status` must be one of {STATUSES:?}")));
+	}
+	if status == "deleted" && !principal.has(DELETE_USERS) {
+		return Err(AppError::Forbidden(format!("requires the `{DELETE_USERS}` permission")));
 	}
 	let pool = pool(&state)?;
 	let user = user_by_uuid(pool, id).await?;
@@ -249,10 +268,15 @@ pub async fn put_staff_roles(
 ) -> Result<Json<JsonValue>, AppError> {
 	let pool = pool(&state)?;
 	let user = user_by_uuid(pool, id).await?;
-	ensure_not_self(&principal, user.users_id, "staff roles")?;
+	if !principal.acts_as(SUPER_ADMIN) {
+		ensure_not_self(&principal, user.users_id, "staff roles")?;
+	}
 	let mut roles: Vec<String> = body.roles.iter().map(|role| role.trim().to_string()).filter(|role| !role.is_empty()).collect();
 	roles.sort();
 	roles.dedup();
+	if principal.users_id() == Some(user.users_id) && !roles.iter().any(|role| role == SUPER_ADMIN) {
+		return Err(AppError::Forbidden(format!("staff cannot remove their own `{SUPER_ADMIN}` role")));
+	}
 	let default_role = body.default_role.as_deref().map(str::trim).filter(|role| !role.is_empty());
 	if let Some(role) = default_role
 		&& !roles.iter().any(|assigned| assigned == role)
