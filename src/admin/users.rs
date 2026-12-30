@@ -17,8 +17,8 @@
 //
 // Taking an account out of `active` revokes its sessions and evicts its
 // API keys and permissions from the cache, so it loses access at once.
-// Only `super_admin` gives or takes away that role: `roles:assign` alone
-// cannot create one nor remove one.
+// Only `super_admin` gives or takes away that role, or changes the status of
+// an account that holds it: `roles:assign` and `users:status` alone cannot.
 // Staff cannot change their own status, nor their own staff roles unless
 // they act as `super_admin` and keep it (no self-lockout, no
 // self-escalation); the break-glass token can. Choosing which of their own
@@ -82,6 +82,10 @@ fn pool(state: &AppState) -> Result<&sqlx::PgPool, AppError> {
 
 async fn user_by_uuid(pool: &sqlx::PgPool, id: Uuid) -> Result<users_repo::UserRow, AppError> {
 	users_repo::find_by_uuid(pool, id).await?.ok_or_else(|| AppError::NotFound(format!("user `{id}` not found")))
+}
+
+async fn holds_super_admin(pool: &sqlx::PgPool, users_id: i64) -> Result<bool, AppError> {
+	Ok(rbac_repo::roles_for_user(pool, users_id).await?.iter().any(|role| role.code == SUPER_ADMIN))
 }
 
 fn ensure_not_self(principal: &AdminPrincipal, users_id: i64, what: &str) -> Result<(), AppError> {
@@ -227,6 +231,9 @@ pub async fn put_status(
 	let pool = pool(&state)?;
 	let user = user_by_uuid(pool, id).await?;
 	ensure_not_self(&principal, user.users_id, "status")?;
+	if !principal.acts_as(SUPER_ADMIN) && holds_super_admin(pool, user.users_id).await? {
+		return Err(AppError::Forbidden(format!("only `{SUPER_ADMIN}` can change the status of a `{SUPER_ADMIN}` account")));
+	}
 
 	users_repo::set_status(pool, id, status).await?;
 	if status != "active" {
@@ -279,11 +286,10 @@ pub async fn put_staff_roles(
 	if principal.users_id() == Some(user.users_id) && !roles.iter().any(|role| role == SUPER_ADMIN) {
 		return Err(AppError::Forbidden(format!("staff cannot remove their own `{SUPER_ADMIN}` role")));
 	}
-	if !principal.acts_as(SUPER_ADMIN) {
-		let holds = rbac_repo::roles_for_user(pool, user.users_id).await?.iter().any(|role| role.code == SUPER_ADMIN);
-		if holds != roles.iter().any(|role| role == SUPER_ADMIN) {
-			return Err(AppError::Forbidden(format!("only `{SUPER_ADMIN}` can give or take away the `{SUPER_ADMIN}` role")));
-		}
+	if !principal.acts_as(SUPER_ADMIN)
+		&& holds_super_admin(pool, user.users_id).await? != roles.iter().any(|role| role == SUPER_ADMIN)
+	{
+		return Err(AppError::Forbidden(format!("only `{SUPER_ADMIN}` can give or take away the `{SUPER_ADMIN}` role")));
 	}
 	let default_role = body.default_role.as_deref().map(str::trim).filter(|role| !role.is_empty());
 	if let Some(role) = default_role

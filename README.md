@@ -291,7 +291,8 @@ GET /admin/permissions, PUT /admin/roles/{code}/permissions → Permission catal
 PUT /admin/me/default-role              → Which of the caller's own roles they start with
 GET /admin/users[?status=&email=&role=&skip=&limit=], GET /admin/users/{id}
 POST /admin/users                      → Create an account ({email, password, locale?}), without staff roles
-PUT /admin/users/{id}/status|role      → Suspend/ban (revokes sessions and keys at once) / business role
+PUT /admin/users/{id}/status|role      → Suspend/ban (revokes sessions and keys at once) / business role;
+                                         the status of a `super_admin` account, only by `super_admin`
 GET|PUT /admin/users/{id}/staff-roles  → Staff roles (RBAC: super_admin, provider_manager, user_manager,
                                          billing_manager, read_only_auditor); PUT needs `roles:assign`;
                                          only `super_admin` gives or takes away `super_admin`

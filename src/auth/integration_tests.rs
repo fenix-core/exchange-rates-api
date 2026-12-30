@@ -800,6 +800,32 @@ async fn only_super_admins_give_or_take_away_that_role(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
+async fn only_super_admins_change_the_status_of_one(pool: PgPool) {
+	let state = auth_state(pool).with_admin_token(Some(std::sync::Arc::from(ADMIN_TOKEN)));
+	let (sam, sam_token, _) = account(&state, "sam@example.com").await;
+	let (kim, _, _) = account(&state, "kim@example.com").await;
+	let (mia, mia_token, _) = account(&state, "mia@example.com").await;
+	for (user, role) in [(&sam, "super_admin"), (&kim, "super_admin"), (&mia, "user_manager")] {
+		let uri = format!("/admin/users/{user}/staff-roles");
+		let assign = admin_request("PUT", &uri, ADMIN_TOKEN, Some(json!({"roles": [role]})));
+		assert_eq!(send(state.clone(), assign).await.0, StatusCode::OK);
+	}
+	let set = |bearer: &str, user: &str, status: &str| {
+		let uri = format!("/admin/users/{user}/status");
+		send(state.clone(), admin_request("PUT", &uri, bearer, Some(json!({"status": status}))))
+	};
+
+	for status in ["suspended", "banned", "deleted", "active"] {
+		assert_eq!(set(&mia_token, &kim, status).await.0, StatusCode::FORBIDDEN, "{status}");
+	}
+	assert_eq!(set(&sam_token, &kim, "suspended").await.0, StatusCode::OK);
+	assert_eq!(set(&mia_token, &kim, "active").await.0, StatusCode::FORBIDDEN, "nor bring one back");
+	assert_eq!(set(&sam_token, &mia, "suspended").await.0, StatusCode::OK);
+	assert_eq!(set(ADMIN_TOKEN, &kim, "active").await.0, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
 async fn admin_routes_mount_with_accounts_even_without_the_shared_token(pool: PgPool) {
 	let state = auth_state(pool);
 	let (_, token, _) = account(&state, "user@example.com").await;
