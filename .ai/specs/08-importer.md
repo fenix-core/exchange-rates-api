@@ -347,7 +347,7 @@ Toda importación guarda su efecto en `bulk_imports`; con `dry_run` es el efecto
 - `rates_new`, `rates_changed`, `rates_unchanged`: agregadas, sobrescritas con otro valor e iguales. `NULL` si el job no terminó o es anterior a estas columnas.
 - `change_log`: `{"changes": [{currency, trade_side, value_date, old_rate, new_rate}], "truncated"}`, máx. 1000. Es el único registro del valor anterior.
 
-Los contadores salen en `GET /admin/imports` y `GET /admin/imports/{id}`; la lista, solo en el segundo. El valor anterior lo devuelve la misma sentencia que escribe (`RETURNING old`, Postgres 18+). Si solo difieren los metadatos (`source_hash`, `raw`) cuenta como igual.
+Los contadores salen en `GET /admin/imports` y `GET /admin/imports/{id}`; la lista, solo en el segundo. El valor anterior se lee con la fila bloqueada, en la misma transacción que escribe. No se usa `RETURNING old`: exige Postgres 18 y producción usa el 15. Si solo difieren los metadatos (`source_hash`, `raw`) cuenta como igual.
 
 ### Seed BCV v2 (vigente)
 

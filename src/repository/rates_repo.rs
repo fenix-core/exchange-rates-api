@@ -228,13 +228,27 @@ impl UpsertOutcome {
 /// strategy"): an existing row for the same `(provider, currency,
 /// published_at, trade_side)` is overwritten only when its `source_hash` differs, so
 /// re-importing the same file is a no-op and a corrected file fixes
-/// history. The replaced value comes from the same statement (`RETURNING
-/// old`), so a concurrent write cannot falsify it.
+/// history. The replaced value is read with the row locked, in the same
+/// transaction, so a concurrent update cannot falsify it. `RETURNING old`
+/// would do it in one statement, but needs Postgres 18 and production runs 15.
 pub async fn upsert_rate(
 	pool:  &PgPool,
 	input: InsertRate,
 ) -> Result<UpsertOutcome, sqlx::Error> {
-	let row: Option<(Option<Decimal>, Decimal)> = sqlx::query_as(
+	let mut transaction = pool.begin().await?;
+	let old_rate: Option<Decimal> = sqlx::query_scalar(
+		"SELECT rate FROM rates
+		 WHERE providers_id = $1 AND currencies_id = $2 AND published_at = $3 AND trade_side = $4
+		 FOR UPDATE",
+	)
+	.bind(input.providers_id)
+	.bind(input.currencies_id)
+	.bind(input.published_at)
+	.bind(input.trade_side)
+	.fetch_optional(&mut *transaction)
+	.await?;
+
+	let new_rate: Option<Decimal> = sqlx::query_scalar(
 		"INSERT INTO rates (
 		     providers_id, currencies_id, base_currencies_id,
 		     rate, inverted_rate,
@@ -251,7 +265,7 @@ pub async fn upsert_rate(
 		     raw           = EXCLUDED.raw,
 		     fetched_at    = now()
 		 WHERE rates.source_hash IS DISTINCT FROM EXCLUDED.source_hash
-		 RETURNING old.rate, new.rate",
+		 RETURNING rate",
 	)
 	.bind(input.providers_id)
 	.bind(input.currencies_id)
@@ -265,10 +279,11 @@ pub async fn upsert_rate(
 	.bind(input.raw)
 	.bind(input.contributing_sources)
 	.bind(input.trade_side)
-	.fetch_optional(pool)
+	.fetch_optional(&mut *transaction)
 	.await?;
+	transaction.commit().await?;
 
-	Ok(row.map_or(UpsertOutcome::Unchanged, |(old, new)| UpsertOutcome::from_rates(old, new)))
+	Ok(new_rate.map_or(UpsertOutcome::Unchanged, |new_rate| UpsertOutcome::from_rates(old_rate, new_rate)))
 }
 
 /// What [`upsert_rate`] would do now, without writing. The new value is
