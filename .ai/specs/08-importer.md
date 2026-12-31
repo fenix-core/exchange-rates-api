@@ -365,7 +365,7 @@ Precisan o corrigen el borrador de arriba:
 
 - **ON CONFLICT**: la constraint real es `(providers_id, currencies_id, published_at)`. `rates_repo::upsert_rate` actualiza `rate`, `inverted_rate`, ventana de validez, `source_hash`, `raw` y `fetched_at` solo `WHERE rates.source_hash IS DISTINCT FROM EXCLUDED.source_hash`. El hash es `{currency}|{rate}|{published_at}` (`providers::rate_source_hash`), el mismo que usa el scrape, así que reimportar un dato ya scrapeado es no-op.
 - **Fechas futuras**: se aceptan hasta **7 días** adelante. El BCV publica el viernes la tasa del lunes ("fecha valor"); "fecha futura → error" rechazaría datos reales.
-- **Estado final** (contrato del enum `import_progress`): `completed` = sin errores de fila ni de hoja, `failed` = error fatal o ninguna fila válida, `partial` = el resto. Reemplaza la regla "> 10 % de errores → partial".
+- **Estado final** (contrato del enum `import_progress`): `completed` = sin errores de fila ni de hoja y con todas las tasas guardadas, `failed` = error fatal, ninguna fila válida o ninguna tasa guardada, `partial` = el resto. Una tasa que la base rechaza va en `error_log` con `row_n` 0, su moneda y su fecha; la causa, solo al log del servidor. Reemplaza la regla "> 10 % de errores → partial".
 - **`error_log`** inline en `GET /admin/imports/{id}` (`{"errors": [...], "truncated": bool, "rows_skipped": n}`, máx. 1000 errores); no hay endpoint `/errors` aparte.
 - **Caché**: si la importación por HTTP escribió tasas, se borra la caché del provider y se recalcula el promedio.
 - **Batching**: progreso en `bulk_imports` cada 500 filas; las filas se escriben con un statement por fila (sin multi-row `INSERT` todavía).

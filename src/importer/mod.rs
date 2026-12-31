@@ -63,7 +63,8 @@ const MAX_FUTURE_DAYS: i64 = 7;
 // Types
 // =====================================================================
 
-/// One rejected row (or, with `row_n = 0`, a whole sheet).
+/// One rejected row (or, with `row_n = 0`, a whole sheet or a rate that could
+/// not be saved).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RowError {
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -182,6 +183,8 @@ pub struct ImportSummary {
 	pub rates_new:       u32,
 	pub rates_changed:   u32,
 	pub rates_unchanged: u32,
+	/// Valid rates the database rejected, each one also in `errors`.
+	pub rates_failed:    u32,
 	pub changes:         Vec<ReplacedRate>,
 	pub errors:          Vec<RowError>,
 	pub errors_truncated: bool,
@@ -201,6 +204,7 @@ impl ImportSummary {
 			rates_new:       0,
 			rates_changed:   0,
 			rates_unchanged: 0,
+			rates_failed:    0,
 			changes:         Vec::new(),
 			errors:          Vec::new(),
 			errors_truncated: false,
@@ -220,10 +224,12 @@ impl ImportSummary {
 	/// Terminal state per the `import_progress` enum contract: `completed`
 	/// = nothing failed, `failed` = nothing usable, `partial` otherwise. A
 	/// skipped sheet has no failed rows, only its error: without looking at
-	/// both, a day would be lost with the job marked as completed.
+	/// both, a day would be lost with the job marked as completed. Rows that
+	/// parse are not usable either when none of their rates could be saved.
 	fn finalise(&mut self, fatal: bool) {
 		let has_errors = self.rows_err > 0 || !self.errors.is_empty();
-		self.progress = if fatal || (self.rows_ok == 0 && has_errors) {
+		let none_saved = self.rates_failed > 0 && self.rates_new + self.rates_changed + self.rates_unchanged == 0;
+		self.progress = if fatal || none_saved || (self.rows_ok == 0 && has_errors) {
 			"failed"
 		} else if has_errors {
 			"partial"
@@ -441,6 +447,7 @@ async fn close(pool: &PgPool, job: &ImportJob, mut summary: ImportSummary, fatal
 		rows_err = summary.rows_err,
 		rates_written = summary.rates_written,
 		rates_changed = summary.rates_changed,
+		rates_failed = summary.rates_failed,
 		dry_run = summary.dry_run,
 		"Bulk import finished."
 	);
@@ -467,6 +474,14 @@ async fn flush(pool: &PgPool, job: &ImportJob, batch: &mut Vec<RawRate>, summary
 		summary.rates_new += outcome.new;
 		summary.rates_changed += to_u32(outcome.changes.len());
 		summary.rates_unchanged += outcome.unchanged;
+		summary.rates_failed += to_u32(outcome.failures.len());
+		summary.push_errors(outcome.failures.into_iter().map(|failure| RowError {
+			sheet:   None,
+			row_n:   0,
+			column:  None,
+			value:   Some(failure.rate.normalize().to_string()),
+			message: format!("the database rejected the {} rate of {}", failure.currency, failure.value_date),
+		}));
 		outcome.changes.truncate(MAX_LOGGED_CHANGES - summary.changes.len());
 		summary.changes.append(&mut outcome.changes);
 	}

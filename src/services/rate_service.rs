@@ -359,6 +359,15 @@ pub struct ReplacedRate {
 	pub new_rate:   Decimal,
 }
 
+/// A rate the database rejected; the cause is in the log.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FailedRate {
+	pub currency:   String,
+	/// Local date the rate takes effect, the one official files show.
+	pub value_date: NaiveDate,
+	pub rate:       Decimal,
+}
+
 /// What [`persist_rates`] did, or would do in [`WriteMode::Preview`].
 #[derive(Debug, Clone, Default)]
 pub struct PersistOutcome {
@@ -368,6 +377,8 @@ pub struct PersistOutcome {
 	/// Includes the rows where only metadata differs.
 	pub unchanged: u32,
 	pub changes:   Vec<ReplacedRate>,
+	/// The rest of the batch is written anyway.
+	pub failures:  Vec<FailedRate>,
 }
 
 /// Persist every `RawRate` returned by a provider. Idempotent via
@@ -473,12 +484,19 @@ pub async fn persist_rates(
 				outcome.unchanged += 1;
 				debug!(providers_id, currency = raw.currency, "Rate already persisted with the same value.");
 			}
-			Err(error) => warn!(
-				providers_id,
-				currency = raw.currency,
-				%error,
-				"Failed to insert rate — skipping this row."
-			),
+			Err(error) => {
+				warn!(
+					providers_id,
+					currency = raw.currency,
+					%error,
+					"Failed to insert rate — skipping this row."
+				);
+				outcome.failures.push(FailedRate {
+					currency:   raw.currency.clone(),
+					value_date: validity.calendar.local_date(window.valid_from),
+					rate:       raw.rate,
+				});
+			}
 		}
 	}
 

@@ -50,6 +50,18 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # Production still runs this major version.
+      postgres15:
+        image: postgres:15.20-alpine3.24
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
       redis:
         image: redis:8.12.2-alpine3.23
         ports:
@@ -62,6 +74,7 @@ jobs:
 
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      DATABASE_URL_PG15: postgres://postgres:postgres@localhost:5433/postgres
       REDIS_TEST_URL: redis://localhost:6379
 
     steps:
@@ -82,10 +95,16 @@ jobs:
       # Project roles + search_path required by the migrations (see the
       # header of the SQL file). `psql` ships with the ubuntu runner image.
       - name: Bootstrap test database roles
-        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f .github/ci/test-db-roles.sql
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f .github/ci/test-db-roles.sql
+          psql "$DATABASE_URL_PG15" -v ON_ERROR_STOP=1 -f .github/ci/test-db-roles.sql
 
       - name: Run integration tests
         run: cargo test --verbose -- --ignored
+
+      # Same binaries, so it costs only the run.
+      - name: Run integration tests on Postgres 15
+        run: DATABASE_URL="$DATABASE_URL_PG15" cargo test --verbose -- --ignored
 
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings
