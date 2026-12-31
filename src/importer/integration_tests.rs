@@ -205,6 +205,45 @@ async fn a_skipped_sheet_is_never_reported_as_completed(pool: PgPool) {
 	assert_eq!(summary.progress, "failed");
 }
 
+/// Make the database reject the rates that match `condition`.
+async fn reject_rates(pool: &PgPool, condition: &str) {
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE FUNCTION app.reject_rate() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+		 BEGIN RAISE EXCEPTION 'rejected by the test'; END $$;
+		 CREATE TRIGGER reject_rate BEFORE INSERT ON app.rates
+		 FOR EACH ROW WHEN ({condition}) EXECUTE FUNCTION app.reject_rate();"
+	)))
+	.execute(pool)
+	.await
+	.unwrap();
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn an_import_that_saves_nothing_fails(pool: PgPool) {
+	reject_rates(&pool, "TRUE").await;
+	let summary = run_import(&pool, job(&pool, BCV_XLS, ImportFormat::Native, false).await).await;
+	assert_eq!(summary.progress, "failed");
+	assert_eq!((summary.rates_written, summary.rates_failed), (0, 10));
+	assert_eq!(summary.errors.len(), 10);
+
+	let row = bulk_imports_repo::find_by_id(&pool, summary.bulk_imports_id).await.unwrap().unwrap();
+	assert_eq!(row.progress, "failed");
+	let log = row.error_log.unwrap().to_string();
+	assert!(log.contains("the database rejected the USD rate of 2026-10-05"), "{log}");
+	assert!(!log.contains("rejected by the test"), "the cause stays in the server log");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires Postgres (DATABASE_URL)"]
+async fn an_import_that_loses_some_rates_is_partial(pool: PgPool) {
+	reject_rates(&pool, "NEW.rate = 871.3689").await;
+	let summary = run_import(&pool, job(&pool, BCV_XLS, ImportFormat::Native, false).await).await;
+	assert_eq!(summary.progress, "partial");
+	assert_eq!((summary.rates_written, summary.rates_failed), (9, 1));
+	assert_eq!(stored_rate(&pool, "USD", "2026-10-02T12:00:00Z").await, Some(dec("866.5612")));
+}
+
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires Postgres (DATABASE_URL)"]
 async fn generic_file_without_required_headers_fails(pool: PgPool) {
